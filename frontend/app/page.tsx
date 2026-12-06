@@ -5,7 +5,7 @@ import { ArrowRight, ArrowUp, Brain, CalendarDays, Check, Code2, Image, LockKeyh
 import AgentWorkspace from "./AgentWorkspace";
 import {
   API_BASE, api, streamApi, Approval, AuditItem, CalendarEvent, Conversation, DocumentItem, formatBytes,
-  formatDate, GeneratedImage, Integration, Memory, Message, OrchestratorAgentId, OrchestratorRun, User,
+  formatDate, GeneratedImage, ImageModelInfo, ImageModelList, imageModelLabel, IMAGE_MODEL_STORAGE_KEY, Integration, Memory, Message, OrchestratorAgentId, OrchestratorRun, User,
 } from "@/lib/api";
 
 type View = "chat" | "orchestrator" | "memory" | "calendar" | "code" | "images" | "settings";
@@ -61,6 +61,17 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: (token: string, user
   </main>;
 }
 
+function ImageProgress({ model, elapsed }: { model?: ImageModelInfo; elapsed: number }) {
+  const eta = model?.eta_seconds ?? 30;
+  const percent = Math.min(95, Math.round((elapsed / (eta + 10)) * 100));
+  const over = elapsed > eta + 10;
+  return <div className="image-progress" role="status" aria-live="polite">
+    <div className="image-progress-bar"><span style={{ width: `${over ? 95 : percent}%` }} className={over ? "indeterminate" : ""} /></div>
+    <p><strong>{model?.name ?? "그림"} 생성 중… {elapsed}초 경과</strong>{" "}
+      {over ? "예상보다 조금 더 걸리고 있어요. 이 화면을 닫지 말고 기다려 주세요." : `보통 약 ${eta}초 걸립니다. 모델을 바꿨다면 불러오는 데 10~20초가 더 걸릴 수 있어요.`}</p>
+  </div>;
+}
+
 export default function Home() {
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
@@ -96,6 +107,9 @@ export default function Home() {
   const [images, setImages] = useState<GeneratedImage[]>([]);
   const [imagePreviews, setImagePreviews] = useState<Record<string, string>>({});
   const [imageBusy, setImageBusy] = useState(false);
+  const [imageModels, setImageModels] = useState<ImageModelInfo[]>([]);
+  const [imageModel, setImageModel] = useState("");
+  const [imageElapsed, setImageElapsed] = useState(0);
   const [orchestratorPrompt, setOrchestratorPrompt] = useState("");
   const [orchestratorTargets, setOrchestratorTargets] = useState<OrchestratorAgentId[]>(["calendar", "code", "image"]);
   const [orchestrationResult, setOrchestrationResult] = useState<OrchestratorRun | null>(null);
@@ -155,6 +169,26 @@ export default function Home() {
       void refreshCalendar();
     }
   }, [token, refreshCalendar]);
+
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
+    api<ImageModelList>("/api/images/models", token).then(list => {
+      if (!active) return;
+      setImageModels(list.models);
+      let saved = "";
+      try { saved = window.localStorage.getItem(IMAGE_MODEL_STORAGE_KEY) || ""; } catch {}
+      setImageModel(list.models.some(model => model.id === saved) ? saved : list.default);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [token]);
+
+  useEffect(() => {
+    if (!imageBusy) { setImageElapsed(0); return; }
+    const started = Date.now();
+    const timer = window.setInterval(() => setImageElapsed(Math.floor((Date.now() - started) / 1000)), 500);
+    return () => window.clearInterval(timer);
+  }, [imageBusy]);
 
   useEffect(() => {
     if (!token) return;
@@ -348,12 +382,17 @@ export default function Home() {
     catch { setError("클립보드에 복사하지 못했습니다. 코드 편집기에서 직접 선택해 복사해 주세요."); }
   }
 
+  function chooseImageModel(id: string) {
+    setImageModel(id);
+    try { window.localStorage.setItem(IMAGE_MODEL_STORAGE_KEY, id); } catch {}
+  }
+
   async function generateImage(event: FormEvent) {
     event.preventDefault();
     if (!token || !imagePrompt.trim() || imageBusy) return;
     setImageBusy(true); setError("");
     try {
-      const result = await api<GeneratedImage>("/api/images/generate", token, { method: "POST", body: JSON.stringify({ prompt: imagePrompt.trim(), size: "1024x1024" }) });
+      const result = await api<GeneratedImage>("/api/images/generate", token, { method: "POST", body: JSON.stringify({ prompt: imagePrompt.trim(), size: "1024x1024", ...(imageModel ? { model: imageModel } : {}) }) });
       const response = await fetch(`${API_BASE}${result.url}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
       if (!response.ok) throw new Error("생성된 이미지를 불러오지 못했습니다.");
       const preview = URL.createObjectURL(await response.blob());
@@ -465,7 +504,7 @@ export default function Home() {
 
         {view === "images" && <section className="page-panel">
           <div className="page-heading"><div><div className="eyebrow">IMAGE STUDIO</div><h1>그림 생성</h1><p>텍스트 설명으로 이미지를 만들고 이 계정의 저장된 결과를 확인합니다.</p></div><span className="page-icon image-icon"><Icon name="image" /></span></div>
-          <form className="image-prompt-form" onSubmit={generateImage}><label className="field-label">그림 설명<textarea value={imagePrompt} onChange={e => setImagePrompt(e.target.value)} placeholder="예: 새벽의 서울 골목, 비에 젖은 네온사인, 따뜻한 시네마틱 일러스트" rows={4} maxLength={2000} /></label><div className="form-footer"><span>{health?.image_generation_configured ? "이미지 API 설정됨 · 생성 요청 시 외부 API 요금이 발생할 수 있습니다." : "이미지 API 자격증명을 설정하면 생성할 수 있습니다."}</span><button className="primary-btn" disabled={!imagePrompt.trim() || !health?.image_generation_configured || imageBusy}>{imageBusy ? "그림 생성 중…" : "그림 생성"}<Icon name="image" /></button></div></form>
+          <form className="image-prompt-form" onSubmit={generateImage}><label className="field-label">그림 설명<textarea value={imagePrompt} onChange={e => setImagePrompt(e.target.value)} placeholder="예: 새벽의 서울 골목, 비에 젖은 네온사인, 따뜻한 시네마틱 일러스트" rows={4} maxLength={2000} /></label>{imageModels.length > 0 && <label className="field-label">그림 모델<select value={imageModel} onChange={e => chooseImageModel(e.target.value)} disabled={imageBusy}>{imageModels.map(model => <option key={model.id} value={model.id}>{imageModelLabel(model)}</option>)}</select></label>}{imageBusy && <ImageProgress model={imageModels.find(model => model.id === imageModel)} elapsed={imageElapsed} />}<div className="form-footer"><span>{health?.image_generation_configured ? "이미지 API 설정됨 · 생성 요청 시 외부 API 요금이 발생할 수 있습니다." : "이미지 API 자격증명을 설정하면 생성할 수 있습니다."}</span><button className="primary-btn" disabled={!imagePrompt.trim() || !health?.image_generation_configured || imageBusy}>{imageBusy ? "그림 생성 중…" : "그림 생성"}<Icon name="image" /></button></div></form>
           {!health?.image_generation_configured && <div className="info-banner"><span className="info-mark">i</span><p><strong>설정이 필요합니다</strong> 백엔드에 IMAGE_API_KEY를 설정하세요. 제공자에 따라 IMAGE_API_BASE와 IMAGE_MODEL도 지정할 수 있습니다. 자격증명이 없으면 이 앱은 이미지 API를 호출하지 않습니다.</p></div>}
           <div className="section-title-row"><div><h2>저장된 그림</h2><span>{images.length}개</span></div></div>
           {images.length ? <div className="generated-image-grid">{images.map(image => <article className="generated-image-card" key={image.id}>{imagePreviews[image.id] ? <img src={imagePreviews[image.id]} alt={image.prompt} /> : <div className="image-placeholder">미리보기를 불러오는 중…</div>}<p>{image.prompt}</p>{imagePreviews[image.id] && <a className="text-button" href={imagePreviews[image.id]} download={`generated-${image.id}.png`}>다운로드</a>}</article>)}</div> : <div className="empty-state compact"><div className="empty-state-icon"><Icon name="image" /></div><strong>아직 생성한 그림이 없습니다</strong><span>이미지 제공자를 설정한 뒤 설명을 입력해 보세요.</span></div>}

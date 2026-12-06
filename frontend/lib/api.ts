@@ -9,7 +9,15 @@ export type Memory = { id: string; content: string; source: string; created_at: 
 export type CalendarEvent = { id: string; title: string; starts_at: string; ends_at: string; notes: string; created_at: string };
 export type Approval = { id: string; kind: string; status: "pending" | "approved" | "rejected"; payload: { title: string; starts_at: string; ends_at: string; notes: string; destination: string; reversible: boolean }; result?: { message?: string }; created_at: string };
 export type Integration = { provider: string; name: string; connected: boolean; configured?: boolean; scopes: string[]; is_demo: boolean; notice: string; updated_at?: string | null };
-export type GeneratedImage = { id: string; prompt: string; url: string; created_at: string; size?: string };
+export type GeneratedImage = { id: string; prompt: string; url: string; created_at: string; size?: string; model?: string };
+export type ImageModelInfo = { id: string; name: string; hint: string | null; eta_seconds: number | null; default: boolean };
+export type ImageModelList = { default: string; models: ImageModelInfo[]; timeout_seconds: number };
+export const IMAGE_MODEL_STORAGE_KEY = "morrow.imageModel";
+/** "FLUX.2 Klein (기본, 균형 잡힌 품질, 약 20초)" style label for the model dropdown. */
+export function imageModelLabel(model: ImageModelInfo): string {
+  const notes = [model.default ? "기본" : null, model.hint].filter(Boolean).join(", ");
+  return notes ? `${model.name} (${notes})` : model.name;
+}
 export type AuditItem = { id: string; action: string; details: Record<string, unknown>; created_at: string };
 export type OrchestratorAgentId = "calendar" | "code" | "image";
 export type OrchestratorAgent = {
