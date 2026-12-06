@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowRight, ArrowUp, Brain, CalendarDays, Check, Code2, Image, LockKeyhole, MessageSquareText, Paperclip, Plus, Search, Settings2, Sparkles, X, type LucideIcon } from "lucide-react";
 import AgentWorkspace from "./AgentWorkspace";
 import {
   API_BASE, api, Approval, AuditItem, CalendarEvent, Conversation, DocumentItem, formatBytes,
@@ -10,24 +11,14 @@ import {
 type View = "chat" | "orchestrator" | "memory" | "calendar" | "code" | "images" | "settings";
 
 function Icon({ name }: { name: string }) {
-  const paths: Record<string, string> = {
-    chat: "M4 5h16v11H9l-5 4V5Z M8 9h8 M8 12h5",
-    plus: "M12 5v14 M5 12h14",
-    search: "M20 20l-4.5-4.5 M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0Z",
-    memory: "M5 4h14v16H5z M8 8h8 M8 12h8 M8 16h5",
-    calendar: "M4 6h16v14H4z M8 3v6 M16 3v6 M4 10h16",
-    settings: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-1.8 1.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5v.2h-2.6v-.2a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1-1.8-1.8.1-.1A1.7 1.7 0 0 0 8 15a1.7 1.7 0 0 0-1.5-1H6.3v-2.6h.2A1.7 1.7 0 0 0 8 10a1.7 1.7 0 0 0-.3-1.9l-.1-.1 1.8-1.8.1.1a1.7 1.7 0 0 0 1.9.3 1.7 1.7 0 0 0 1-1.5v-.2H15v.2a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1 1.8 1.8-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.5 1h.2v2.6h-.2a1.7 1.7 0 0 0-1.5 1Z",
-    send: "M22 2 11 13 M22 2 15 22l-4-9-9-4 20-7Z",
-    clip: "M21 11.5 12 20.5a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5",
-    close: "M18 6 6 18 M6 6l12 12",
-    check: "m5 12 4 4L19 6",
-    arrow: "M5 12h14 M13 6l6 6-6 6",
-    lock: "M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3",
-    code: "m8 8-4 4 4 4 M16 8l4 4-4 4 M14 5l-4 14",
-    image: "M4 5h16v14H4z M4 15l4-4 4 4 3-3 5 5 M9 9h.01",
-    agents: "M12 3v5 M12 16v5 M3 12h5 M16 12h5 M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z M5 5h.01 M19 5h.01 M5 19h.01 M19 19h.01",
+  const icons: Record<string, LucideIcon> = {
+    chat: MessageSquareText, plus: Plus, search: Search, memory: Brain,
+    calendar: CalendarDays, settings: Settings2, send: ArrowUp, clip: Paperclip,
+    close: X, check: Check, arrow: ArrowRight, lock: LockKeyhole,
+    code: Code2, image: Image, agents: Sparkles,
   };
-  return <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d={paths[name] || paths.chat} /></svg>;
+  const IconComponent = icons[name] || MessageSquareText;
+  return <IconComponent className="icon" aria-hidden="true" strokeWidth={1.7} />;
 }
 
 function BrandMark() {
@@ -63,6 +54,7 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: (token: string, user
         {error && <div className="inline-error" role="alert">{error}</div>}
         <button className="primary-btn full-btn" disabled={busy}>{busy ? "확인 중…" : mode === "signup" ? "계정 만들기" : "로그인"}<Icon name="arrow" /></button>
         <div className="auth-switch">{mode === "signup" ? "이미 계정이 있나요?" : "처음이신가요?"} <button type="button" onClick={() => { setMode(mode === "signup" ? "login" : "signup"); setError(""); }}>{mode === "signup" ? "로그인" : "계정 만들기"}</button></div>
+        <a className="auth-preview-link" href="/demo">계정 없이 앱 미리보기 <span>→</span></a>
         <div className="privacy-note"><Icon name="lock" /><span>개발용 MVP입니다. 계정과 데이터는 이 서버의 로컬 SQLite에 저장됩니다.</span></div>
       </form>
     </div>
@@ -400,6 +392,12 @@ export default function Home() {
     { id: "calendar" as View, label: "일정", icon: "calendar" },
     { id: "settings" as View, label: "설정", icon: "settings" },
   ];
+  const mobileTabs = [
+    { id: "chat" as View, label: "대화", icon: "chat" },
+    { id: "orchestrator" as View, label: "에이전트", icon: "agents" },
+    { id: "calendar" as View, label: "일정", icon: "calendar" },
+    { id: "memory" as View, label: "기억", icon: "memory" },
+  ];
 
   return <main className="app-shell">
     <aside className={`sidebar ${mobileMenu ? "sidebar-open" : ""}`}>
@@ -417,11 +415,11 @@ export default function Home() {
     {mobileMenu && <button className="sidebar-scrim" onClick={() => setMobileMenu(false)} aria-label="메뉴 닫기" />}
 
     <section className="main-area">
-      <header className="topbar"><button className="mobile-menu-button icon-button" onClick={() => setMobileMenu(true)} aria-label="메뉴 열기"><span className="hamburger">☰</span></button><div className="breadcrumb"><span>개인 공간</span><span className="crumb-sep">/</span><strong>{nav.find(item => item.id === view)?.label}</strong></div><div className="topbar-right"><span className={`system-status ${health?.status === "ok" ? "" : "status-warning"}`}><i />{health?.status === "ok" ? (health.is_mock ? "모의 API 연결됨" : health.model_configured ? "AI 연결됨" : "데모 모드") : "API 연결 확인"}</span><button className="top-avatar" onClick={() => setView("settings")} title="설정">{user.email.slice(0, 1).toUpperCase()}</button></div></header>
+      <header className="topbar"><button className="mobile-menu-button icon-button" onClick={() => setMobileMenu(true)} aria-label="전체 메뉴"><span className="hamburger">☰</span></button><div className="breadcrumb"><span>개인 공간</span><span className="crumb-sep">/</span><strong>{nav.find(item => item.id === view)?.label}</strong></div><div className="topbar-right"><span className={`system-status ${health?.status === "ok" ? "" : "status-warning"}`}><i />{health?.status === "ok" ? (health.is_mock ? "모의 API 연결됨" : health.model_configured ? "AI 연결됨" : "데모 모드") : "API 연결 확인"}</span><button className="topbar-new-chat icon-button" onClick={startNewChat} aria-label="새 대화"><Icon name="plus" /></button><button className="top-avatar" onClick={() => setView("settings")} title="설정">{user.email.slice(0, 1).toUpperCase()}</button></div></header>
       {error && <div className="toast-error" role="alert"><span>{error}</span><button className="icon-button" onClick={() => setError("")} aria-label="오류 닫기"><Icon name="close" /></button></div>}
       <div className="content-area">
         {view === "chat" && <section className={`chat-workspace ${messages.length ? "has-messages" : ""}`}>
-          {messages.length === 0 ? <div className="welcome-block"><div className="welcome-mark"><BrandMark /></div><div className="eyebrow">THINK CLEAR. DO MORE.</div><h1>무엇을 도와드릴까요?</h1><p>질문하고, 자료를 올리고, 다음 일을 함께 정리해요.</p><div className="suggestion-grid">
+          {messages.length === 0 ? <div className="welcome-block"><div className="welcome-mark"><BrandMark /></div><div className="eyebrow">YOUR DAY, IN ONE PLACE</div><h1>오늘은 무엇부터 시작할까요?</h1><p>계획부터 문서 정리까지, 필요한 일을 한 대화에서.</p><div className="suggestion-grid">
             <button onClick={() => setDraft("요즘 생성형 AI의 최신 주요 동향을 출처와 함께 검색해줘.")}><span className="suggestion-icon violet">⌕</span><span><strong>최신 정보 조사</strong><small>출처가 표시된 웹 검색</small></span><Icon name="arrow" /></button>
             <button onClick={() => fileInput.current?.click()}><span className="suggestion-icon blue">▤</span><span><strong>문서 요약</strong><small>PDF·텍스트 파일 이해</small></span><Icon name="arrow" /></button>
             <button onClick={() => { setView("calendar"); if (!integration?.connected) setError(integration?.configured ? "Google Calendar를 먼저 연결해 주세요." : "Google OAuth 설정이 필요합니다."); }}><span className="suggestion-icon green">◷</span><span><strong>일정 정리</strong><small>승인 후 일정 반영</small></span><Icon name="arrow" /></button>
@@ -492,6 +490,10 @@ export default function Home() {
           onRun={runOrchestration}
         />}
       </div>
+      <nav className="mobile-tab-bar" aria-label="빠른 메뉴">
+        {mobileTabs.map(item => <button type="button" key={item.id} className={`mobile-tab ${view === item.id ? "active" : ""}`} onClick={() => { setView(item.id); setMobileMenu(false); }}><Icon name={item.icon} /><span>{item.label}</span></button>)}
+        <button type="button" className={`mobile-tab ${mobileMenu ? "active" : ""}`} onClick={() => setMobileMenu(true)} aria-label="전체 메뉴"><span className="mobile-more-icon">···</span><span>전체</span></button>
+      </nav>
     </section>
   </main>;
 }
