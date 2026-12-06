@@ -673,7 +673,7 @@ def default_image_model() -> str:
 
 def image_model_catalog() -> list[dict[str, Any]]:
     """Models the user may pick. Order: IMAGE_MODELS allowlist, else the provider's /models (only when a
-    custom IMAGE_API_BASE is set), else just IMAGE_MODEL. The default model is always included."""
+    custom IMAGE_API_BASE is set), else just IMAGE_MODEL. The default model is always included and listed first."""
     default = default_image_model()
     entries: list[tuple[str, str | None]] = []
     configured = [part.strip() for part in os.getenv("IMAGE_MODELS", "").split(",") if part.strip()]
@@ -706,7 +706,8 @@ def image_model_catalog() -> list[dict[str, Any]]:
             # redundant variants are accepted by the API but hidden in the UI unless listed in IMAGE_MODELS
             "hidden": bool(known.get("hidden")) and not explicit and model_id != default,
         })
-    return catalog
+    # default first in the dropdown; remaining order follows the allowlist or provider list
+    return [item for item in catalog if item["default"]] + [item for item in catalog if not item["default"]]
 
 
 @app.get("/api/images/models")

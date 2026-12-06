@@ -537,7 +537,7 @@ def test_image_models_come_from_provider_with_labels_and_hidden_variants(tmp_pat
     monkeypatch.setattr(api.httpx, "get", _fake_models_response(["sdxl-turbo", "flux2-klein", "flux2-klein-q4", "z-image-turbo", "mystery-model"]))
     data = client.get("/api/images/models", headers=headers).json()
     ids = [m["id"] for m in data["models"]]
-    assert ids == ["sdxl-turbo", "flux2-klein", "z-image-turbo", "mystery-model"]  # q4 variant hidden
+    assert ids == ["flux2-klein", "sdxl-turbo", "z-image-turbo", "mystery-model"]  # default first, q4 variant hidden
     by_id = {m["id"]: m for m in data["models"]}
     assert by_id["flux2-klein"]["default"] and not by_id["z-image-turbo"]["default"]
     assert by_id["z-image-turbo"]["name"] == "Z-Image Turbo" and by_id["z-image-turbo"]["eta_seconds"] == 90
