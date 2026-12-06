@@ -40,9 +40,11 @@ def _audit(user_id: str, action: str, details: dict[str, Any]) -> None:
         logger.warning("could not write agent audit entry: %s", type(exc).__name__)
 
 
-def _parse_stream_response(response: httpx.Response) -> dict[str, Any]:
+def _stream_response_events(response: httpx.Response) -> Iterator[dict[str, Any]]:
     content_parts: list[str] = []
     calls: dict[int, dict[str, Any]] = {}
+    pending_prefix = ""
+    streaming_content = False
     for line in response.iter_lines():
         if not line.startswith("data:"):
             continue
@@ -54,9 +56,6 @@ def _parse_stream_response(response: httpx.Response) -> dict[str, Any]:
         except (ValueError, TypeError, AttributeError):
             continue
         delta = choice.get("delta") or {}
-        text = delta.get("content")
-        if isinstance(text, str) and text:
-            content_parts.append(text)
         for fragment in delta.get("tool_calls") or []:
             if not isinstance(fragment, dict):
                 continue
@@ -73,11 +72,34 @@ def _parse_stream_response(response: httpx.Response) -> dict[str, Any]:
                 current["function"]["name"] += function["name"]
             if isinstance(function.get("arguments"), str):
                 current["function"]["arguments"] += function["arguments"]
-    return {
-        "content": "".join(content_parts),
-        "content_chunks": content_parts,
-        "tool_calls": [calls[index] for index in sorted(calls)],
+        text = delta.get("content")
+        if isinstance(text, str) and text:
+            content_parts.append(text)
+            if not calls:
+                if streaming_content:
+                    yield {"event": "delta", "text": text}
+                else:
+                    pending_prefix += text
+                    if pending_prefix.strip():
+                        streaming_content = True
+                        yield {"event": "delta", "text": pending_prefix}
+                        pending_prefix = ""
+    yield {
+        "event": "complete",
+        "response": {
+            "content": "".join(content_parts),
+            "content_chunks": content_parts,
+            "tool_calls": [calls[index] for index in sorted(calls)],
+        },
     }
+
+
+def _parse_stream_response(response: httpx.Response) -> dict[str, Any]:
+    parsed: dict[str, Any] = {}
+    for event in _stream_response_events(response):
+        if event.get("event") == "complete":
+            parsed = event["response"]
+    return parsed
 
 
 def _request_completion(
@@ -106,6 +128,22 @@ def _request_completion(
         "content_chunks": [],
         "tool_calls": message.get("tool_calls") or [],
     }
+
+
+def _request_stream_completion(
+    client: httpx.Client,
+    messages: list[dict[str, Any]],
+    registry: ToolRegistry,
+    *,
+    image_paths: list[Path] | None = None,
+) -> Iterator[dict[str, Any]]:
+    endpoint, headers, body = _model_request(messages, image_paths)
+    body["tools"] = registry.openai_tools()
+    body["tool_choice"] = "auto"
+    body["stream"] = True
+    with client.stream("POST", endpoint, headers=headers, json=body) as response:
+        response.raise_for_status()
+        yield from _stream_response_events(response)
 
 
 def _decode_text_tool_call(content: str, registry: ToolRegistry) -> list[dict[str, Any]]:
@@ -214,13 +252,26 @@ def run_agent_loop(
         with client:
             while True:
                 try:
-                    response = _request_completion(
-                        client,
-                        working,
-                        selected_registry,
-                        stream=stream,
-                        image_paths=image_paths if tool_steps == 0 else None,
-                    )
+                    if stream:
+                        response = {}
+                        for stream_event in _request_stream_completion(
+                            client,
+                            working,
+                            selected_registry,
+                            image_paths=image_paths if tool_steps == 0 else None,
+                        ):
+                            if stream_event.get("event") == "delta":
+                                yield {"event": "delta", "data": {"text": stream_event["text"]}}
+                            elif stream_event.get("event") == "complete":
+                                response = stream_event["response"]
+                    else:
+                        response = _request_completion(
+                            client,
+                            working,
+                            selected_registry,
+                            stream=False,
+                            image_paths=image_paths if tool_steps == 0 else None,
+                        )
                 except Exception as exc:
                     logger.warning("native tool calling failed: %s", type(exc).__name__)
                     if tool_steps == 0:
@@ -240,6 +291,12 @@ def run_agent_loop(
 
                 if not calls:
                     if tool_steps == 0:
+                        answer = str(response.get("content") or "")
+                        if answer.strip():
+                            if not stream:
+                                yield from _completion_events(answer, stream=False)
+                            yield {"event": "complete", "data": {"answer": answer, "sources": collected_sources, "tool_events": tool_events, "tool_records": tool_records}}
+                            return
                         logger.warning("model returned no native tool calls; falling back to legacy chat path")
                         _audit(ctx.user_id, "agent.fallback", {"conversation_id": ctx.conversation_id, "reason": "no_tool_calls"})
                         yield {"event": "fallback", "reason": "no_tool_calls"}
@@ -247,7 +304,8 @@ def run_agent_loop(
                     answer = str(response.get("content") or "").strip()
                     if not answer:
                         answer = "도구 결과를 정리하지 못했습니다. 한 번 더 구체적으로 물어봐 주세요."
-                    yield from _completion_events(answer, stream=stream, content_chunks=response.get("content_chunks"))
+                    if not stream or not str(response.get("content") or "").strip():
+                        yield from _completion_events(answer, stream=stream, content_chunks=response.get("content_chunks"))
                     yield {"event": "complete", "data": {"answer": answer, "sources": collected_sources, "tool_events": tool_events, "tool_records": tool_records}}
                     return
 
@@ -301,10 +359,10 @@ def run_agent_loop(
                     call_key = json.dumps([name, validated_args or args], sort_keys=True, ensure_ascii=False, default=str, separators=(",", ":"))
                     trace_id = secrets.token_hex(16)
                     started = time.monotonic()
-                    base_event = {"id": call_id, "name": name or "unknown_tool", "args_summary": args_summary, "status": "running"}
+                    base_event = {"id": call_id, "name": name or "unknown_tool", "args_summary": args_summary, "status": "running", "step": tool_steps, "index": index}
                     tool_events.append(dict(base_event))
-                    _audit(ctx.user_id, "tool.invoked", {"tool": name or "unknown_tool", "call_id": call_id, "conversation_id": ctx.conversation_id})
-                    yield {"event": "tool_call", "data": {"id": call_id, "name": name or "unknown_tool", "args_summary": args_summary}}
+                    _audit(ctx.user_id, "tool.invoked", {"tool": name or "unknown_tool", "call_id": call_id, "conversation_id": ctx.conversation_id, "step": tool_steps, "index": index})
+                    yield {"event": "tool_call", "data": {"id": call_id, "name": name or "unknown_tool", "args_summary": args_summary, "step": tool_steps, "index": index}}
 
                     approval_id: str | None = None
                     if call_key in seen_calls:
@@ -373,6 +431,8 @@ def run_agent_loop(
                     event_patch: dict[str, Any] = {
                         "id": call_id,
                         "name": name or "unknown_tool",
+                        "step": tool_steps,
+                        "index": index,
                         "ok": result.ok,
                         "summary": result.summary[:500],
                         "status": status,
@@ -388,9 +448,12 @@ def run_agent_loop(
                         yield {
                             "event": "approval_required",
                             "data": {
+                                "tool_call_id": call_id,
                                 "approval_id": result.approval_id,
                                 "kind": result.approval_kind,
                                 "preview": result.approval_preview or {"label": "승인 요청", "requires_review": True},
+                                "step": tool_steps,
+                                "index": index,
                             },
                         }
                     for existing in tool_events:
@@ -398,7 +461,7 @@ def run_agent_loop(
                             existing.update(event_patch)
                             break
                     record["event_json"] = json.dumps(
-                        {key: event_patch[key] for key in ("id", "name", "args_summary", "ok", "summary", "status", "approval") if key in event_patch},
+                        {key: event_patch[key] for key in ("id", "name", "args_summary", "ok", "summary", "status", "approval", "step", "index") if key in event_patch},
                         ensure_ascii=False,
                         separators=(",", ":"),
                     )
@@ -409,7 +472,7 @@ def run_agent_loop(
                         action = "tool.completed"
                     else:
                         action = "tool.failed"
-                    _audit(ctx.user_id, action, {"tool": name or "unknown_tool", "call_id": call_id, "status": status, "duration_ms": duration_ms})
+                    _audit(ctx.user_id, action, {"tool": name or "unknown_tool", "call_id": call_id, "status": status, "duration_ms": duration_ms, "step": tool_steps, "index": index})
                     tool_payload = {"ok": result.ok, "result": result.content}
                     working.append({
                         "role": "tool",

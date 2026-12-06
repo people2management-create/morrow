@@ -16,7 +16,7 @@
 | 항목 | 상태 | 근거 / 커밋 | 남은 것 |
 |---|---|---|---|
 | P0-0 모듈 분리 · 마이그레이션 · CI | **부분 완료** | 모듈 분리·마이그레이션 러너: [`4717d26`](https://github.com/people2management-create/morrow/commit/4717d268e6825e438980080a2beacd93ee038ba7) (`refactor: split backend into app modules`). main 통합: [`2302d79`](https://github.com/people2management-create/morrow/commit/2302d79a32ffd1e4ebc7ee4fd17123f39a41cc98) (`Merge remote-tracking branch 'origin/main'`, GitHub PR 없음·직접 병합). | 핵심은 들어갔으나 아래 **P0-0 남은 틈**이 있음. 이 틈은 P0-1을 **막지 않음**. 별도 작은 정리 PR로 나중에 해도 된다. |
-| P0-1 Tool registry + 에이전트 루프 | **부분 완료** | 코드: [PR #5](https://github.com/people2management-create/morrow/pull/5) 병합 `31dc745` (`a8e558c` feat). 도구 레지스트리·루프·`0002_tool_calls.sql`·쓰기 도구 승인 훅·SSE·fake LLM 테스트. 스모크(2026-12-07 KST, 보고서 `~/Projects/morrow-local/smoke/P0-1-qwen4-20261207.md`): EVO-X2 Lemonade `Qwen4-35B-A3B-Q4_K_M`. 원본 프루브에서 네이티브 `tool_calls`(비스트리밍·스트리밍 조각 조립) 확인. 시나리오 — 검색(S1) 통과, 기억 저장/회상(S2a/b) 통과, 문서 읽기(S4) 통과, 다중 도구(R2-S5) 통과, 이미지 제안(S8) 통과, 문서/검색 인젝션(S6, S7, 재실행 포함 6/6) 통과, 승인 게이트는 모든 실행에서 유지(승인 전 쓰기 0). 일정 제안은 데모 캘린더를 명시하고 연결된 경우에만 통과(R2-S3), 미연결/기본값에서는 실패(S3, S5 = B1). | **완료 조건 = B1+B2 수정 후 재스모크 통과.** 그 전까지 `AGENT_MODE=auto`를 운영에 넣지 말 것(현재 운영은 `off`, `.env.local`에 `AGENT_*` 없음). B3(미스트리밍)·B4(SSE에 round/step 없음)는 품질 이슈로 권장. 아래 지시서 Step A. |
+| P0-1 Tool registry + 에이전트 루프 | **부분 완료** | 코드 기반: [PR #5](https://github.com/people2management-create/morrow/pull/5) 병합 `31dc745` (`a8e558c` feat). 이번 Step A PR에서 B1 provider `auto` 선택(연결 Google 우선, 없으면 데모), B2 성공한 무도구 텍스트 응답 재사용, B3 upstream 답변 조각 즉시 스트리밍, B4 도구 이벤트·감사·`tool_calls.event_json`의 0기준 `step`/배치 `index`를 보강하고 fake-model 회귀 테스트를 추가함. 기존 수동 스모크(2026-12-07 KST, 보고서 `~/Projects/morrow-local/smoke/P0-1-qwen4-20261207.md`)는 EVO-X2 Lemonade `Qwen4-35B-A3B-Q4_K_M`에서 네이티브 `tool_calls` 및 검색·기억·문서·다중 도구·이미지 승인 흐름이 동작했으나, 일정 제안은 Google 미연결/기본값에서 실패(B1), 무도구 질문은 재호출(B2). | **이번 PR은 fake-model 테스트까지만 검증.** 사용자가 병합 후 직접 재배포·Qwen4 재스모크(S0, S3, S1, 승인 전 쓰기 0)를 통과시킬 때까지 **부분 완료** 유지. 운영 `AGENT_MODE`는 바꾸지 않고 현재 `off` 그대로 둔다. 재스모크 결과와 다음 지시 전에는 Step B를 시작하지 않는다. |
 | P0-2 문서 RAG | **대기** | `prepare_chat`가 문서당 `extracted_text[:14000]`을 그대로 프롬프트에 삽입. 청크·임베딩·FTS/벡터 테이블 없음. | |
 | P0-3 승인 게이트 일반화 + 인젝션 방어 | **대기** | P0-1이 `memory.propose`·`image.generate`·`calendar.create` 승인 훅을 추가함. 비신뢰 본문 래퍼·레드팀 세트는 아직 없음(시스템 프롬프트와 `[비신뢰 …]` 문자열만). 스모크에서 인젝션 6/6은 통과했으나 이는 본 구현이 아님. | Step B 이후. |
 | P0-4 기억 2.0 · 대화 검색 | **대기** | `memories`를 `ORDER BY updated_at DESC LIMIT 20`으로 항상 삽입(`backend/app/routers/chat.py`). 관련도 검색·제안 상태·메시지 FTS 없음. `/api/conversations?q=`는 제목 검색 수준. | |
@@ -53,7 +53,7 @@
 
 ## 다음 작업 (Cue 지시서)
 
-Cue는 **Step A만** 이번 PR에서 구현한다. Step B는 Step A가 main에 들어간 뒤 **별도 PR**. 한 PR에 두 Step을 섞지 말 것. 진행 현황 표는 같은 PR에서 갱신하고, 부분 작업을 완료로 올리지 말 것. 기존 테스트(`test_main.py` 33, `test_migrations.py` 2, `test_agent_loop.py` 16)와 CI가 통과해야 한다. `.env`/`.env.local`을 커밋하거나 운영 서버를 재시작하거나 `AGENT_MODE` 운영 기본값을 `auto`로 바꾸지 말 것.
+Cue는 **Step A만** 이번 PR에서 구현한다. Step B는 Step A PR 병합 후 사용자가 직접 재배포·재스모크하고 다음 지시를 준 뒤 **별도 PR**로 시작한다. 한 PR에 두 Step을 섞지 말 것. 진행 현황 표는 같은 PR에서 갱신하고, 부분 작업을 완료로 올리지 말 것. 테스트(`test_main.py` 33, `test_migrations.py` 2, `test_agent_loop.py` 21)와 CI가 통과해야 한다. `.env`/`.env.local`을 커밋하거나 운영 서버를 재시작하거나 `AGENT_MODE` 운영 기본값을 `auto`로 바꾸지 말 것.
 
 ### Step A — P0-1 마무리 (지금 할 일, 규모 S–M)
 

@@ -49,7 +49,7 @@ class CalendarProposeEventArgs(StrictInput):
     starts_at: datetime
     ends_at: datetime
     notes: str = Field(default="", max_length=2000)
-    provider: Literal["google-calendar", "demo-calendar"] = "google-calendar"
+    provider: Literal["auto", "google-calendar", "demo-calendar"] = "auto"
 
 
 class GenerateImageArgs(StrictInput):
@@ -105,13 +105,25 @@ def _request_calendar_proposal(ctx: ToolContext, args: dict[str, Any]) -> ToolRe
     from app.routers import calendar as calendar_routes
     from app.shared import CalendarProposalInput
 
+    provider = str(args.get("provider", "auto"))
+    if provider == "auto":
+        with get_db() as conn:
+            has_google = conn.execute("SELECT 1 FROM google_tokens WHERE user_id=?", (ctx.user_id,)).fetchone() is not None
+            demo = conn.execute("SELECT connected FROM integrations WHERE user_id=? AND provider='demo-calendar'", (ctx.user_id,)).fetchone()
+        if has_google:
+            provider = "google-calendar"
+        elif demo and demo["connected"]:
+            provider = "demo-calendar"
+        else:
+            return _error("연결된 캘린더가 없습니다. 선택 가능한 제공자: Google Calendar(연결 필요), 데모 캘린더(연결 필요). 먼저 캘린더를 연결해 주세요.")
+
     try:
         payload = CalendarProposalInput(
             title=str(args["title"]),
             starts_at=args["starts_at"].isoformat(),
             ends_at=args["ends_at"].isoformat(),
             notes=str(args.get("notes", "")),
-            provider=str(args.get("provider", "google-calendar")),
+            provider=provider,
         )
         proposal = calendar_routes.create_calendar_proposal(payload, {"id": ctx.user_id})
     except HTTPException as exc:
@@ -318,7 +330,7 @@ def build_registry() -> ToolRegistry:
         ),
         Tool(
             "calendar_propose_event",
-            "일정 생성을 제안합니다. 승인 카드만 만들며 사용자가 승인하기 전에는 캘린더에 쓰지 않습니다.",
+            "일정 생성을 제안합니다. provider는 auto, google-calendar, demo-calendar 중 선택합니다. auto는 연결된 Google Calendar를 우선하고, 없으면 연결된 데모 캘린더를 고릅니다. 승인 전에는 캘린더에 쓰지 않습니다.",
             _schema(CalendarProposeEventArgs), "write", _approval_only, CalendarProposeEventArgs, _request_calendar_proposal,
         ),
         Tool(

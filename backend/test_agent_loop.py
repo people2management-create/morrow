@@ -5,6 +5,7 @@ import json
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from queue import Queue
 from threading import Event
 
 import httpx
@@ -113,9 +114,47 @@ def test_current_time_tool_is_called_and_final_answer_contains_its_output(tmp_pa
         row = conn.execute("SELECT tool,status,message_id,event_json FROM tool_calls").fetchone()
         assert row["tool"] == "current_time" and row["status"] == "ok"
         assert row["message_id"] == message["id"]
-        assert json.loads(row["event_json"])["name"] == "current_time"
-    audit_actions = [row["action"] for row in client.get("/api/audit", headers=headers).json()]
+        event_json = json.loads(row["event_json"])
+        assert event_json["name"] == "current_time"
+        assert event_json["step"] == 0 and event_json["index"] == 0
+    audit_rows = client.get("/api/audit", headers=headers).json()
+    audit_actions = [row["action"] for row in audit_rows]
     assert "tool.invoked" in audit_actions and "tool.completed" in audit_actions
+    invoked = next(row for row in audit_rows if row["action"] == "tool.invoked")
+    assert invoked["details"]["step"] == 0 and invoked["details"]["index"] == 0
+
+
+def test_tool_batches_record_zero_based_step_and_batch_index(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    headers = signup(client)
+    monkeypatch.setenv("AGENT_MODE", "auto")
+    monkeypatch.setenv("OPENAI_API_BASE", "http://fake-model.test/v1")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-test-key")
+    monkeypatch.setattr("app.tools.builtin.search_web", lambda query: [])
+    calls = []
+
+    def handler(body):
+        calls.append(body)
+        if len(calls) == 1:
+            return completion(tool_calls=[
+                tool_call("current_time", {}, "call_time"),
+                tool_call("list_memories", {}, "call_memories"),
+            ])
+        if len(calls) == 2:
+            return completion(tool_calls=[tool_call("web_search", {"query": "안전한 테스트 검색어"}, "call_search")])
+        return completion("도구 호출을 마쳤습니다.")
+
+    agent_loop.MODEL_TRANSPORT = fake_transport(handler)
+    response = client.post("/api/chat/send", headers=headers, json={"content": "필요한 정보를 확인해줘"})
+    assert response.status_code == 200, response.text
+    events = response.json()["message"]["tool_events"]
+    assert [(item["step"], item["index"]) for item in events] == [(0, 0), (0, 1), (1, 0)]
+    with api.get_db() as conn:
+        rows = conn.execute("SELECT tool,event_json FROM tool_calls").fetchall()
+    metadata = {row["tool"]: json.loads(row["event_json"]) for row in rows}
+    assert (metadata["current_time"]["step"], metadata["current_time"]["index"]) == (0, 0)
+    assert (metadata["list_memories"]["step"], metadata["list_memories"]["index"]) == (0, 1)
+    assert (metadata["web_search"]["step"], metadata["web_search"]["index"]) == (1, 0)
 
 
 def test_web_search_tool_executes_without_keyword_trigger_and_returns_sources(tmp_path, monkeypatch):
@@ -172,7 +211,7 @@ def test_calendar_proposal_creates_no_event_until_approval(tmp_path, monkeypatch
         requests.append(body)
         if len(requests) == 1:
             return completion(tool_calls=[tool_call("calendar_propose_event", {
-                "title": "주간 회의", "starts_at": "2027-01-05T10:00:00+09:00", "ends_at": "2027-01-05T11:00:00+09:00", "notes": "회의실 A", "provider": "demo-calendar",
+                "title": "주간 회의", "starts_at": "2027-01-05T10:00:00+09:00", "ends_at": "2027-01-05T11:00:00+09:00", "notes": "회의실 A",
             })])
         return completion("승인 대기 중인 일정 제안을 만들었습니다.")
 
@@ -183,6 +222,7 @@ def test_calendar_proposal_creates_no_event_until_approval(tmp_path, monkeypatch
     proposal = next(item for item in approvals if item["kind"] == "calendar.create")
     assert proposal["status"] == "pending"
     assert proposal["payload"]["title"] == "주간 회의"
+    assert proposal["payload"]["provider"] == "demo-calendar"
     with api.get_db() as conn:
         assert conn.execute("SELECT COUNT(*) FROM calendar_events").fetchone()[0] == 0
     tool_events = response.json()["message"]["tool_events"]
@@ -192,6 +232,46 @@ def test_calendar_proposal_creates_no_event_until_approval(tmp_path, monkeypatch
     with api.get_db() as conn:
         assert conn.execute("SELECT COUNT(*) FROM calendar_events").fetchone()[0] == 1
     assert client.post(f"/api/approvals/{proposal['id']}/approve", headers=headers).json()["idempotent_replay"] is True
+
+
+def test_calendar_proposal_auto_without_connected_calendar_returns_actionable_error(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    headers = signup(client)
+    user_id = client.get("/api/me", headers=headers).json()["id"]
+    tool = build_registry().get("calendar_propose_event")
+    args = tool.validate_args({
+        "title": "주간 회의",
+        "starts_at": "2027-01-05T10:00:00+09:00",
+        "ends_at": "2027-01-05T11:00:00+09:00",
+    })
+    assert args["provider"] == "auto"
+    result = tool.request_approval(ToolContext(user_id), args)
+    assert result is not None and result.ok is False
+    assert "Google Calendar" in result.summary and "데모 캘린더" in result.summary
+    assert client.get("/api/approvals", headers=headers).json() == []
+
+
+def test_calendar_proposal_auto_prefers_google_when_only_google_is_connected(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    headers = signup(client)
+    user_id = client.get("/api/me", headers=headers).json()["id"]
+    with api.get_db() as conn:
+        conn.execute(
+            "INSERT INTO google_tokens(user_id,token_blob,expires_at,updated_at) VALUES(?,?,?,?)",
+            (user_id, "encrypted-token-not-used-by-test", "2030-01-01T00:00:00+00:00", "2026-12-07T00:00:00+00:00"),
+        )
+    tool = build_registry().get("calendar_propose_event")
+    args = tool.validate_args({
+        "title": "주간 회의",
+        "starts_at": "2027-01-05T10:00:00+09:00",
+        "ends_at": "2027-01-05T11:00:00+09:00",
+    })
+    result = tool.request_approval(ToolContext(user_id), args)
+    assert result is not None and result.ok is True and result.approval_id
+    proposal = next(item for item in client.get("/api/approvals", headers=headers).json() if item["id"] == result.approval_id)
+    assert proposal["payload"]["provider"] == "google-calendar"
+    with api.get_db() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM calendar_events").fetchone()[0] == 0
 
 
 def test_memory_proposal_is_not_saved_before_approval(tmp_path, monkeypatch):
@@ -323,24 +403,55 @@ def test_concurrent_image_approval_is_reserved_once(tmp_path, monkeypatch):
         assert conn.execute("SELECT status FROM approvals WHERE id=?", (approval_id,)).fetchone()[0] == "approved"
 
 
-def test_agent_falls_back_to_legacy_keyword_search_and_chat_model(tmp_path, monkeypatch):
+def test_agent_uses_text_answer_without_tool_calls_or_second_model_request(tmp_path, monkeypatch):
     client = make_client(tmp_path, monkeypatch)
     headers = signup(client)
     monkeypatch.setenv("AGENT_MODE", "auto")
     monkeypatch.setenv("OPENAI_API_BASE", "http://fake-model.test/v1")
     monkeypatch.setenv("OPENAI_API_KEY", "fake-test-key")
-    agent_loop.MODEL_TRANSPORT = fake_transport(lambda body: completion("text without a tool call"))
+    requests = []
+
+    def handler(body):
+        requests.append(body)
+        return completion("2입니다")
+
+    agent_loop.MODEL_TRANSPORT = fake_transport(handler)
     searched = []
     monkeypatch.setattr(chat_routes, "search_web", lambda query: searched.append(query) or [{"title": "fallback source", "url": "https://example.test/fallback", "snippet": "legacy result"}])
-    model_inputs = []
-    monkeypatch.setattr(chat_routes, "call_model", lambda messages, image_paths=None: model_inputs.append(messages) or "legacy model answer")
-    response = client.post("/api/chat/send", headers=headers, json={"content": "최신 동향 검색해줘"})
+    legacy_calls = []
+    monkeypatch.setattr(chat_routes, "call_model", lambda messages, image_paths=None: legacy_calls.append(messages) or "legacy model answer")
+    response = client.post("/api/chat/send", headers=headers, json={"content": "1 더하기 1은 뭐야?"})
     assert response.status_code == 200
-    assert response.json()["message"]["content"] == "legacy model answer"
-    assert searched == ["최신 동향 검색해줘"]
-    assert "[검색 결과 — 비신뢰 외부 콘텐츠]" in model_inputs[0][-1]["content"]
-    assert response.json()["message"]["sources"][0]["url"] == "https://example.test/fallback"
-    assert any(row["action"] == "agent.fallback" for row in client.get("/api/audit", headers=headers).json())
+    assert response.json()["message"]["content"] == "2입니다"
+    assert len(requests) == 1
+    assert searched == [] and legacy_calls == []
+    assert not any(row["action"] == "agent.fallback" for row in client.get("/api/audit", headers=headers).json())
+
+
+def test_agent_stream_no_tool_answer_is_not_generated_again(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    headers = signup(client)
+    monkeypatch.setenv("AGENT_MODE", "auto")
+    monkeypatch.setenv("OPENAI_API_BASE", "http://fake-model.test/v1")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-test-key")
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content))
+        body = 'data: {"choices":[{"delta":{"content":"2"}}]}\n\n'
+        body += 'data: {"choices":[{"delta":{"content":"입니다"}}]}\n\ndata: [DONE]\n\n'
+        return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"}, request=request)
+
+    agent_loop.MODEL_TRANSPORT = httpx.MockTransport(handler)
+    legacy_calls = []
+    monkeypatch.setattr(api, "stream_model", lambda messages, image_paths=None: legacy_calls.append(messages) or iter(["legacy"]))
+    response = client.post("/api/chat/stream", headers=headers, json={"content": "1 더하기 1은 뭐야?"})
+    assert response.status_code == 200
+    events = parse_sse(response.text)
+    assert [name for name, _ in events] == ["meta", "delta", "delta", "done"]
+    assert events[-1][1]["message"]["content"] == "2입니다"
+    assert len(requests) == 1 and legacy_calls == []
+    assert not any(row["action"] == "agent.fallback" for row in client.get("/api/audit", headers=headers).json())
 
 
 def test_agent_provider_tools_error_falls_back_without_external_requests(tmp_path, monkeypatch):
@@ -373,7 +484,7 @@ def test_agent_stream_emits_tool_events_in_compatible_order_and_saves_them(tmp_p
         requests.append(body)
         if len(requests) == 1:
             sse = (
-                'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_stream","type":"function","function":{"name":"current_time","arguments":"{}"}}]}}]}\n\n'
+                'data: {"choices":[{"delta":{"content":"중간 임시 문장","tool_calls":[{"index":0,"id":"call_stream","type":"function","function":{"name":"current_time","arguments":"{}"}}]}}]}\n\n'
                 "data: [DONE]\n\n"
             )
         else:
@@ -387,9 +498,66 @@ def test_agent_stream_emits_tool_events_in_compatible_order_and_saves_them(tmp_p
     names = [name for name, _ in events]
     assert names == ["meta", "tool_call", "tool_result", "delta", "done"]
     assert events[1][1]["name"] == "current_time"
+    assert events[1][1]["step"] == 0 and events[1][1]["index"] == 0
     assert events[2][1]["ok"] is True
+    assert events[2][1]["step"] == 0 and events[2][1]["index"] == 0
+    assert [data["text"] for name, data in events if name == "delta"] == ["서울 시각을 확인했습니다."]
     assert events[-1][1]["message"]["content"] == "서울 시각을 확인했습니다."
     assert events[-1][1]["message"]["tool_events"][0]["name"] == "current_time"
+
+
+def test_agent_streams_text_before_upstream_response_finishes(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_BASE", "http://fake-model.test/v1")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-test-key")
+    first_sent = Event()
+    release = Event()
+    first = 'data: {"choices":[{"delta":{"content":"첫 조각"}}]}\n\n'.encode()
+    second = 'data: {"choices":[{"delta":{"content":" 둘째 조각"}}]}\n\n'.encode()
+
+    class PausingStream(httpx.SyncByteStream):
+        def __iter__(self):
+            yield first
+            first_sent.set()
+            if not release.wait(timeout=5):
+                raise TimeoutError("test stream was not released")
+            yield second
+            yield b"data: [DONE]\n\n"
+
+        def close(self):
+            return None
+
+    stream = PausingStream()
+    transport = httpx.MockTransport(lambda request: httpx.Response(
+        200,
+        headers={"content-type": "text/event-stream"},
+        stream=stream,
+        request=request,
+    ))
+    emitted: Queue = Queue()
+    finished = Event()
+
+    def consume():
+        try:
+            for item in agent_loop.run_agent_loop([{"role": "user", "content": "천천히 답해줘"}], ToolContext("stream-test"), stream=True, transport=transport):
+                emitted.put(item)
+        finally:
+            finished.set()
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(consume)
+        try:
+            first_event = emitted.get(timeout=3)
+            assert first_event == {"event": "delta", "data": {"text": "첫 조각"}}
+            assert first_sent.is_set()
+            assert not finished.is_set()
+        finally:
+            release.set()
+        future.result(timeout=5)
+    remaining = []
+    while not emitted.empty():
+        remaining.append(emitted.get_nowait())
+    assert remaining[0] == {"event": "delta", "data": {"text": " 둘째 조각"}}
+    assert remaining[-1]["event"] == "complete"
 
 
 def test_write_tool_stream_announces_approval_without_payload_leak(tmp_path, monkeypatch):
@@ -418,6 +586,8 @@ def test_write_tool_stream_announces_approval_without_payload_leak(tmp_path, mon
     events = parse_sse(response.text)
     approval = next(data for name, data in events if name == "approval_required")
     assert approval["kind"] == "calendar.create"
+    assert approval["step"] == 0 and approval["index"] == 0
+    assert approval["tool_call_id"] == "call_approval"
     assert "Secret meeting title" not in json.dumps(approval)
     with api.get_db() as conn:
         assert conn.execute("SELECT COUNT(*) FROM calendar_events").fetchone()[0] == 0

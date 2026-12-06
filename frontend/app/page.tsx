@@ -298,7 +298,7 @@ export default function Home() {
         } else if (name === "tool_call") {
           const event = { id: data.id || `tool-${Date.now()}`, name: data.name || "unknown_tool", args_summary: data.args_summary, status: "running" };
           streamToolEvents = [...streamToolEvents.filter(item => item.id !== event.id), event];
-          setMessages(prev => prev.map(item => item.id === streamId ? { ...item, tool_events: streamToolEvents } : item));
+          setMessages(prev => prev.map(item => item.id === streamId ? { ...item, content: "", tool_events: streamToolEvents } : item));
         } else if (name === "tool_result") {
           const event = data.tool_event || data;
           streamToolEvents = [...streamToolEvents.filter(item => item.id !== event.id), event];
@@ -307,6 +307,8 @@ export default function Home() {
           const approval = { approval_id: data.approval_id, kind: data.kind, status: "pending", preview: data.preview };
           streamToolEvents = streamToolEvents.map(item => item.id === data.tool_call_id || item.approval?.approval_id === data.approval_id ? { ...item, status: "approval_pending", approval } : item);
           setMessages(prev => prev.map(item => item.id === streamId ? { ...item, tool_events: streamToolEvents } : item));
+        } else if (name === "fallback") {
+          setMessages(prev => prev.map(item => item.id === streamId ? { ...item, content: "" } : item));
         } else if (name === "done") {
           finalMessage = { ...data.message, tool_events: data.message?.tool_events || data.tool_events || streamToolEvents };
         }
