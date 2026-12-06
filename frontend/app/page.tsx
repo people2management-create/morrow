@@ -4,7 +4,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "re
 import { ArrowRight, ArrowUp, Brain, CalendarDays, Check, Code2, Image, LockKeyhole, MessageSquareText, Paperclip, Plus, Search, Settings2, Sparkles, X, type LucideIcon } from "lucide-react";
 import AgentWorkspace from "./AgentWorkspace";
 import {
-  API_BASE, api, Approval, AuditItem, CalendarEvent, Conversation, DocumentItem, formatBytes,
+  API_BASE, api, streamApi, Approval, AuditItem, CalendarEvent, Conversation, DocumentItem, formatBytes,
   formatDate, GeneratedImage, Integration, Memory, Message, OrchestratorAgentId, OrchestratorRun, User,
 } from "@/lib/api";
 
@@ -209,14 +209,28 @@ export default function Home() {
     setSending(true); setError(""); setDraft("");
     const optimistic: Message = { id: `local-${Date.now()}`, role: "user", content, sources: [], created_at: new Date().toISOString() };
     setMessages(prev => [...prev, optimistic]);
+    const streamId = `stream-${Date.now()}`;
+    let finalMessage: Message | null = null;
+    let streamConversationId: string | null = null;
     try {
-      const result = await api<{ conversation_id: string; message: Message }>("/api/chat/send", token, { method: "POST", body: JSON.stringify({ conversation_id: activeId, content, document_ids: selectedDocs }) });
-      if (result.conversation_id !== activeId) setActiveId(result.conversation_id);
-      setMessages(prev => [...prev.filter(item => item.id !== optimistic.id), optimistic, result.message]);
+      await streamApi("/api/chat/stream", token, { conversation_id: activeId, content, document_ids: selectedDocs }, (name, data) => {
+        if (name === "meta") {
+          streamConversationId = data.conversation_id;
+          setMessages(prev => [...prev, { id: streamId, role: "assistant", content: "", sources: data.sources || [], status: "streaming", created_at: new Date().toISOString() }]);
+        } else if (name === "delta") {
+          setMessages(prev => prev.map(item => item.id === streamId ? { ...item, content: item.content + data.text } : item));
+        } else if (name === "done") {
+          finalMessage = data.message;
+        }
+      });
+      if (!finalMessage) throw new Error("응답이 완료되기 전에 연결이 끊어졌습니다.");
+      const doneMessage: Message = finalMessage;
+      if (streamConversationId && streamConversationId !== activeId) setActiveId(streamConversationId);
+      setMessages(prev => [...prev.filter(item => item.id !== optimistic.id && item.id !== streamId), optimistic, doneMessage]);
       await refreshConversations();
       setSelectedDocs([]); await refreshOther();
     } catch (err) {
-      setMessages(prev => prev.filter(item => item.id !== optimistic.id)); setDraft(content);
+      setMessages(prev => prev.filter(item => item.id !== optimistic.id && item.id !== streamId)); setDraft(content);
       setError(err instanceof Error ? err.message : "메시지를 보내지 못했습니다.");
     } finally { setSending(false); }
   }
@@ -313,10 +327,16 @@ export default function Home() {
     if (!token || !codePrompt.trim() || codeBusy) return;
     setCodeBusy(true); setError("");
     try {
-      const result = await api<{ answer: string; language: string }>("/api/code/generate", token, { method: "POST", body: JSON.stringify({ prompt: codePrompt.trim(), language: codeLanguage }) });
-      setCodeAnswer(result.answer);
-      const match = result.answer.match(/```[^\n]*\n([\s\S]*?)```/);
-      setCodeDraft(match?.[1]?.trim() || result.answer);
+      let answer = "";
+      setCodeAnswer(""); setCodeDraft("");
+      await streamApi("/api/code/generate/stream", token, { prompt: codePrompt.trim(), language: codeLanguage }, (name, data) => {
+        if (name === "delta") { answer += data.text; setCodeAnswer(answer); }
+        else if (name === "done") { answer = data.answer; }
+        else if (name === "error") { throw new Error(data.detail || "코드 초안을 만들지 못했습니다."); }
+      });
+      setCodeAnswer(answer);
+      const match = answer.match(/```[^\n]*\n([\s\S]*?)```/);
+      setCodeDraft(match?.[1]?.trim() || answer);
       await refreshOther();
     } catch (err) { setError(err instanceof Error ? err.message : "코드 초안을 만들지 못했습니다."); }
     finally { setCodeBusy(false); }
@@ -424,7 +444,7 @@ export default function Home() {
             <button onClick={() => fileInput.current?.click()}><span className="suggestion-icon blue">▤</span><span><strong>문서 요약</strong><small>PDF·텍스트 파일 이해</small></span><Icon name="arrow" /></button>
             <button onClick={() => { setView("calendar"); if (!integration?.connected) setError(integration?.configured ? "Google Calendar를 먼저 연결해 주세요." : "Google OAuth 설정이 필요합니다."); }}><span className="suggestion-icon green">◷</span><span><strong>일정 정리</strong><small>승인 후 일정 반영</small></span><Icon name="arrow" /></button>
             <button onClick={() => setView("memory")}><span className="suggestion-icon amber">✳</span><span><strong>나에 대해 기억하기</strong><small>직접 확인하고 관리</small></span><Icon name="arrow" /></button>
-          </div></div> : <div className="message-scroll"><div className="thread-heading"><span className="thread-kicker">대화</span><h2>{activeConversation?.title || "새 대화"}</h2></div>{messages.map(message => <article key={message.id} className={`message-row ${message.role}`}><div className={`message-avatar ${message.role}`}>{message.role === "assistant" ? <BrandMark /> : user.email.slice(0, 1).toUpperCase()}</div><div className="message-body"><div className="message-meta"><strong>{message.role === "assistant" ? "morrow" : "나"}</strong><time>{formatDate(message.created_at, { hour: "2-digit", minute: "2-digit" })}</time></div><div className="message-content">{message.content}</div>{message.sources?.length > 0 && <div className="sources-block"><div className="sources-title">참고한 출처 <span>{message.sources.length}</span></div><div className="source-list">{message.sources.map((source, index) => <a key={`${source.url || source.document_id}-${index}`} href={source.url || (source.document_id ? `#document-${source.document_id}` : undefined)} target={source.url ? "_blank" : undefined} rel="noreferrer" className="source-card"><span className="source-number">{source.index || index + 1}</span><span><strong>{source.title}</strong><small>{source.url || "업로드한 문서"}</small></span><Icon name="arrow" /></a>)}</div></div>}</div></article>)}{sending && <div className="typing-row"><div className="message-avatar assistant"><BrandMark /></div><div className="typing-dots"><i /><i /><i /><span>응답을 준비하고 있어요</span></div></div>}<div ref={bottomRef} /></div>}
+          </div></div> : <div className="message-scroll"><div className="thread-heading"><span className="thread-kicker">대화</span><h2>{activeConversation?.title || "새 대화"}</h2></div>{messages.map(message => <article key={message.id} className={`message-row ${message.role}`}><div className={`message-avatar ${message.role}`}>{message.role === "assistant" ? <BrandMark /> : user.email.slice(0, 1).toUpperCase()}</div><div className="message-body"><div className="message-meta"><strong>{message.role === "assistant" ? "morrow" : "나"}</strong><time>{formatDate(message.created_at, { hour: "2-digit", minute: "2-digit" })}</time></div><div className="message-content">{message.content}</div>{message.sources?.length > 0 && <div className="sources-block"><div className="sources-title">참고한 출처 <span>{message.sources.length}</span></div><div className="source-list">{message.sources.map((source, index) => <a key={`${source.url || source.document_id}-${index}`} href={source.url || (source.document_id ? `#document-${source.document_id}` : undefined)} target={source.url ? "_blank" : undefined} rel="noreferrer" className="source-card"><span className="source-number">{source.index || index + 1}</span><span><strong>{source.title}</strong><small>{source.url || "업로드한 문서"}</small></span><Icon name="arrow" /></a>)}</div></div>}</div></article>)}{sending && !messages.some(item => item.status === "streaming" && item.content) && <div className="typing-row"><div className="message-avatar assistant"><BrandMark /></div><div className="typing-dots"><i /><i /><i /><span>응답을 준비하고 있어요</span></div></div>}<div ref={bottomRef} /></div>}
           <div className="composer-wrap"><div className="composer-hint"><span className="hint-dot" /> 외부 작업은 미리 확인하고 승인한 뒤에만 실행돼요.</div><form className="composer" onSubmit={sendMessage}>
             {selectedDocs.length > 0 && <div className="selected-files">{documents.filter(doc => selectedDocs.includes(doc.id)).map(doc => <span className="file-chip" key={doc.id}><span className="file-chip-dot" />{doc.file_name}<button type="button" onClick={() => setSelectedDocs(prev => prev.filter(id => id !== doc.id))} aria-label="첨부 해제"><Icon name="close" /></button></span>)}</div>}
             <textarea value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendMessage(); } }} placeholder="무엇이든 물어보세요…" rows={2} aria-label="메시지 입력" />

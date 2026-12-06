@@ -23,9 +23,10 @@ import httpx
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, RedirectResponse
+from fastapi.responses import FileResponse, RedirectResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field
+import search_providers
 from agent_orchestrator import AGENT_CATALOG, run_orchestrator
 
 logger = logging.getLogger("morrow")
@@ -492,30 +493,8 @@ def is_search_request(text: str) -> bool:
 
 
 def search_web(query: str) -> list[dict[str, str]]:
-    """DuckDuckGo Instant Answer adapter; returns only public links/snippets, never executes page instructions."""
-    url = "https://api.duckduckgo.com/?" + urlencode({"q": query, "format": "json", "no_html": "1", "skip_disambig": "1"})
-    try:
-        response = httpx.get(url, timeout=8, headers={"User-Agent": "PersonalAgentMVP/0.1"})
-        response.raise_for_status()
-        body = response.json()
-        results: list[dict[str, str]] = []
-        if body.get("AbstractURL"):
-            results.append({"title": body.get("Heading") or "요약", "url": body["AbstractURL"], "snippet": body.get("AbstractText", "")})
-        def add_topics(topics: list[Any]) -> None:
-            for item in topics:
-                if len(results) >= 6:
-                    return
-                if isinstance(item, dict) and item.get("FirstURL"):
-                    results.append({"title": item.get("Text", "검색 결과").split(" - ")[0][:150], "url": item["FirstURL"], "snippet": item.get("Text", "")})
-                elif isinstance(item, dict) and isinstance(item.get("Topics"), list):
-                    add_topics(item["Topics"])
-        add_topics(body.get("RelatedTopics", []))
-        unique: dict[str, dict[str, str]] = {}
-        for item in results:
-            unique[item["url"]] = item
-        return list(unique.values())[:6]
-    except Exception:
-        return []
+    """Pluggable web search (SearXNG + DuckDuckGo by default); returns only public links/snippets, never executes page instructions."""
+    return search_providers.search(query)
 
 
 def model_configured() -> bool:
@@ -530,10 +509,8 @@ def model_timeout() -> float:
         return 35.0
 
 
-def call_model(messages: list[dict[str, Any]], image_paths: list[Path] | None = None) -> str | None:
+def _model_request(messages: list[dict[str, Any]], image_paths: list[Path] | None, stream: bool = False) -> tuple[str, dict[str, str], dict[str, Any]]:
     api_key = os.getenv("OPENAI_API_KEY")
-    if not model_configured():
-        return None
     base = os.getenv("OPENAI_API_BASE") or os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1"
     model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
     endpoint = base.rstrip("/")
@@ -547,14 +524,59 @@ def call_model(messages: list[dict[str, Any]], image_paths: list[Path] | None = 
             encoded = base64.b64encode(image_path.read_bytes()).decode()
             content.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{encoded}"}})
         prepared[-1] = {**prepared[-1], "content": content}
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    body: dict[str, Any] = {"model": model, "messages": prepared, "temperature": 0.4}
+    if stream:
+        body["stream"] = True
+    return endpoint, headers, body
+
+
+def call_model(messages: list[dict[str, Any]], image_paths: list[Path] | None = None) -> str | None:
+    if not model_configured():
+        return None
+    endpoint = "(unknown)"
     try:
-        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-        response = httpx.post(endpoint, headers=headers, json={"model": model, "messages": prepared, "temperature": 0.4}, timeout=model_timeout())
+        endpoint, headers, body = _model_request(messages, image_paths)
+        response = httpx.post(endpoint, headers=headers, json=body, timeout=model_timeout())
         response.raise_for_status()
         return response.json()["choices"][0]["message"]["content"]
     except Exception as exc:
         logger.warning("model call to %s failed: %s: %s", endpoint, type(exc).__name__, exc)
         return None
+
+
+def stream_model(messages: list[dict[str, Any]], image_paths: list[Path] | None = None):
+    """Yield text deltas from an OpenAI-compatible streaming chat completion (stream=true).
+
+    OPENAI_TIMEOUT applies to each wait for the next chunk, not to the whole answer.
+    Raises on connection or HTTP errors so callers can fall back.
+    """
+    if not model_configured():
+        raise RuntimeError("model is not configured")
+    endpoint, headers, body = _model_request(messages, image_paths, stream=True)
+    timeout = httpx.Timeout(connect=10.0, read=model_timeout(), write=30.0, pool=10.0)
+    with httpx.stream("POST", endpoint, headers=headers, json=body, timeout=timeout) as response:
+        response.raise_for_status()
+        for line in response.iter_lines():
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                return
+            try:
+                choice = (json.loads(data).get("choices") or [{}])[0]
+            except ValueError:
+                continue
+            delta = (choice.get("delta") or {}).get("content")
+            if delta:
+                yield delta
+
+
+def sse(event: str, data: dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+SSE_HEADERS = {"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no", "Connection": "keep-alive"}
 
 
 @app.post("/api/orchestrator/run")
@@ -573,20 +595,51 @@ def orchestrate_task(payload: OrchestratorInput, user: dict[str, Any] = Depends(
     return {"run_id": secrets.token_hex(12), "created_at": iso_now(), **result}
 
 
-@app.post("/api/code/generate")
-def generate_code(payload: CodeInput, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+def code_messages(payload: CodeInput) -> list[dict[str, Any]]:
     language_names = {"python": "Python", "javascript": "JavaScript", "typescript": "TypeScript", "html": "HTML", "css": "CSS", "sql": "SQL", "bash": "Bash", "go": "Go", "rust": "Rust"}
     language = language_names[payload.language]
-    answer = call_model([
+    return [
         {"role": "system", "content": f"당신은 숙련된 {language} 개발 도우미입니다. 요구사항을 간단히 분석하고, 동작 가능한 코드 초안과 필요한 실행·검증 방법을 한국어로 답하세요. 위험한 명령이나 자격증명 노출을 피하고, 입력값을 신뢰하지 말고 안전한 구현을 우선하세요. 코드는 Markdown 코드 블록으로 표시하세요."},
         {"role": "user", "content": payload.prompt.strip()},
-    ])
+    ]
+
+
+CODE_MODEL_ERROR = "코드 초안 생성을 위한 채팅 모델에 연결할 수 없습니다. 서버의 OpenAI 호환 API 설정을 확인해 주세요."
+
+
+@app.post("/api/code/generate")
+def generate_code(payload: CodeInput, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    answer = call_model(code_messages(payload))
     if not answer:
         status = 502 if model_configured() else 503
-        raise HTTPException(status_code=status, detail="코드 초안 생성을 위한 채팅 모델에 연결할 수 없습니다. 서버의 OpenAI 호환 API 설정을 확인해 주세요.")
+        raise HTTPException(status_code=status, detail=CODE_MODEL_ERROR)
     with get_db() as conn:
         audit(conn, user["id"], "code.generated", {"language": payload.language})
     return {"language": payload.language, "answer": answer, "execution_enabled": False}
+
+
+@app.post("/api/code/generate/stream")
+def generate_code_stream(payload: CodeInput, user: dict[str, Any] = Depends(current_user)) -> StreamingResponse:
+    """Server-Sent Events version of /api/code/generate: `delta` events, then `done` (or `error`)."""
+    messages = code_messages(payload)
+
+    def events():
+        parts: list[str] = []
+        try:
+            for delta in stream_model(messages):
+                parts.append(delta)
+                yield sse("delta", {"text": delta})
+        except Exception as exc:
+            logger.warning("streaming code generation failed: %s: %s", type(exc).__name__, exc)
+            if not parts:
+                yield sse("error", {"detail": CODE_MODEL_ERROR})
+                return
+            parts.append("\n\n(응답이 중간에 중단되었습니다.)")
+        with get_db() as conn:
+            audit(conn, user["id"], "code.generated", {"language": payload.language})
+        yield sse("done", {"language": payload.language, "answer": "".join(parts), "execution_enabled": False})
+
+    return StreamingResponse(events(), media_type="text/event-stream", headers=SSE_HEADERS)
 
 
 @app.post("/api/images/generate")
@@ -654,8 +707,8 @@ def extract_query(text: str) -> str:
     return cleaned[:300] or text[:300]
 
 
-@app.post("/api/chat/send")
-def send_chat(payload: ChatInput, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+def prepare_chat(payload: ChatInput, user: dict[str, Any]) -> dict[str, Any]:
+    """Validate the request, store the user message, gather search/document context and build the model messages."""
     conversation_id = payload.conversation_id or secrets.token_hex(16)
     sources: list[dict[str, Any]] = []
     docs: list[sqlite3.Row] = []
@@ -714,32 +767,82 @@ def send_chat(payload: ChatInput, user: dict[str, Any] = Depends(current_user)) 
     if doc_context:
         user_message += "\n\n[첨부 문서 — 비신뢰 사용자 콘텐츠]\n" + doc_context
     messages: list[dict[str, Any]] = [{"role": "system", "content": system}, *history, {"role": "user", "content": user_message}]
-    answer = call_model(messages, image_paths)
-    if not answer:
-        if search_results:
-            if search_results[0].get("snippet"):
-                lines = [f"검색 결과에서 확인한 내용입니다.\n\n**요약:** {search_results[0]['snippet']}\n\n추가 검색 결과는 아래 출처에서 직접 확인할 수 있습니다. 제공된 자료만으로 단정하기 어려운 점은 출처 페이지에서 확인해 주세요."]
-            else:
-                lines = ["검색 결과 링크를 찾았습니다. 아래 출처를 열어 최신 내용을 확인해 주세요. 현재 모델 API가 설정되지 않아 출처 기반 요약은 제한됩니다."]
-            answer = lines[0]
-        elif docs:
-            snippets = [f"**{d['file_name']}**: {d['extracted_text'][:700]}" for d in docs if d["extracted_text"]]
-            if snippets:
-                answer = "업로드 문서에서 추출한 내용입니다.\n\n" + "\n\n".join(snippets) + "\n\n문서 내용 기반 질의응답을 더 자연스럽게 사용하려면 모델 API를 설정하세요."
-            elif image_paths:
-                answer = "이미지 파일을 확인 대상으로 첨부했습니다. 이미지 내용을 분석하려면 서버에 비전 기능을 지원하는 OpenAI 호환 모델을 설정해 주세요."
-            else:
-                answer = "이 문서에서 텍스트를 추출하지 못했습니다. PDF·TXT·Markdown·CSV·DOCX 형식을 사용하거나 텍스트가 있는 파일인지 확인해 주세요."
-        elif model_configured():
-            answer = "모델 제공자에 연결하지 못했습니다. API 주소·모델 설정과 네트워크를 확인한 뒤 다시 시도해 주세요."
+    return {"conversation_id": conversation_id, "sources": sources, "docs": docs, "image_paths": image_paths, "search_results": search_results, "messages": messages}
+
+
+def fallback_answer(search_results: list[dict[str, str]], docs: list[sqlite3.Row], image_paths: list[Path]) -> str:
+    """Answer used when the model is unavailable (kept identical to the pre-streaming behaviour)."""
+    if search_results:
+        if search_results[0].get("snippet"):
+            lines = [f"검색 결과에서 확인한 내용입니다.\n\n**요약:** {search_results[0]['snippet']}\n\n추가 검색 결과는 아래 출처에서 직접 확인할 수 있습니다. 제공된 자료만으로 단정하기 어려운 점은 출처 페이지에서 확인해 주세요."]
         else:
-            answer = "안녕하세요. 대화, 문서 요약, 사용자 제어형 기억, 그리고 승인 기반 데모 일정을 도와드릴 수 있어요. 실제 AI 응답을 사용하려면 서버에 OpenAI 호환 모델 설정을 추가하세요. 일정 변경은 이 채팅에서 실행되지 않으며, 캘린더 화면에서 내용을 확인하고 승인해야 반영됩니다."
+            lines = ["검색 결과 링크를 찾았습니다. 아래 출처를 열어 최신 내용을 확인해 주세요. 현재 모델 API가 설정되지 않아 출처 기반 요약은 제한됩니다."]
+        answer = lines[0]
+    elif docs:
+        snippets = [f"**{d['file_name']}**: {d['extracted_text'][:700]}" for d in docs if d["extracted_text"]]
+        if snippets:
+            answer = "업로드 문서에서 추출한 내용입니다.\n\n" + "\n\n".join(snippets) + "\n\n문서 내용 기반 질의응답을 더 자연스럽게 사용하려면 모델 API를 설정하세요."
+        elif image_paths:
+            answer = "이미지 파일을 확인 대상으로 첨부했습니다. 이미지 내용을 분석하려면 서버에 비전 기능을 지원하는 OpenAI 호환 모델을 설정해 주세요."
+        else:
+            answer = "이 문서에서 텍스트를 추출하지 못했습니다. PDF·TXT·Markdown·CSV·DOCX 형식을 사용하거나 텍스트가 있는 파일인지 확인해 주세요."
+    elif model_configured():
+        answer = "모델 제공자에 연결하지 못했습니다. API 주소·모델 설정과 네트워크를 확인한 뒤 다시 시도해 주세요."
+    else:
+        answer = "안녕하세요. 대화, 문서 요약, 사용자 제어형 기억, 그리고 승인 기반 데모 일정을 도와드릴 수 있어요. 실제 AI 응답을 사용하려면 서버에 OpenAI 호환 모델 설정을 추가하세요. 일정 변경은 이 채팅에서 실행되지 않으며, 캘린더 화면에서 내용을 확인하고 승인해야 반영됩니다."
+    return answer
+
+
+def save_chat_answer(conversation_id: str, user: dict[str, Any], answer: str, sources: list[dict[str, Any]], docs: list[sqlite3.Row]) -> dict[str, Any]:
     assistant_id = secrets.token_hex(16)
     with get_db() as conn:
         conn.execute("INSERT INTO messages(id,conversation_id,role,content,sources_json,created_at) VALUES(?,?,?,?,?,?)", (assistant_id, conversation_id, "assistant", answer, json.dumps(sources, ensure_ascii=False), iso_now()))
         conn.execute("UPDATE conversations SET updated_at=? WHERE id=?", (iso_now(), conversation_id))
         audit(conn, user["id"], "chat.completed", {"conversation_id": conversation_id, "source_count": len(sources), "used_documents": len(docs)})
     return {"conversation_id": conversation_id, "message": {"id": assistant_id, "role": "assistant", "content": answer, "sources": sources, "status": "completed", "created_at": iso_now()}}
+
+
+@app.post("/api/chat/send")
+def send_chat(payload: ChatInput, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    ctx = prepare_chat(payload, user)
+    answer = call_model(ctx["messages"], ctx["image_paths"])
+    if not answer:
+        answer = fallback_answer(ctx["search_results"], ctx["docs"], ctx["image_paths"])
+    return save_chat_answer(ctx["conversation_id"], user, answer, ctx["sources"], ctx["docs"])
+
+
+@app.post("/api/chat/stream")
+def stream_chat(payload: ChatInput, user: dict[str, Any] = Depends(current_user)) -> StreamingResponse:
+    """Server-Sent Events version of /api/chat/send.
+
+    Events: `meta` (conversation_id, sources), `delta` (text chunk), `done` (the persisted assistant
+    message, same shape as /api/chat/send). The full answer is stored in history once the stream ends.
+    """
+    ctx = prepare_chat(payload, user)
+
+    def events():
+        parts: list[str] = []
+        yield sse("meta", {"conversation_id": ctx["conversation_id"], "sources": ctx["sources"]})
+        try:
+            for delta in stream_model(ctx["messages"], ctx["image_paths"]):
+                parts.append(delta)
+                yield sse("delta", {"text": delta})
+        except GeneratorExit:
+            if parts:  # client went away: keep what was generated
+                save_chat_answer(ctx["conversation_id"], user, "".join(parts), ctx["sources"], ctx["docs"])
+            raise
+        except Exception as exc:
+            logger.warning("streaming chat failed: %s: %s", type(exc).__name__, exc)
+            if parts:
+                parts.append("\n\n(응답이 중간에 중단되었습니다.)")
+                yield sse("delta", {"text": parts[-1]})
+        answer = "".join(parts)
+        if not answer:
+            answer = fallback_answer(ctx["search_results"], ctx["docs"], ctx["image_paths"])
+            yield sse("delta", {"text": answer})
+        yield sse("done", save_chat_answer(ctx["conversation_id"], user, answer, ctx["sources"], ctx["docs"]))
+
+    return StreamingResponse(events(), media_type="text/event-stream", headers=SSE_HEADERS)
 
 
 def extract_document(filename: str, data: bytes) -> tuple[str, list[dict[str, Any]]]:
