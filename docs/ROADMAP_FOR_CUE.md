@@ -1,22 +1,261 @@
 # morrow 개선 로드맵 — Cue(코딩 에이전트)용 작업 명세
 
-> 작성일: 2026-12-07 (Asia/Seoul) · 기준 코드: `main` @ `a930044` (PR #2 병합 직후)
+> 작성일: 2026-12-07 (Asia/Seoul) · 상태 갱신: 2026-12-07 (Asia/Seoul)
+> 기준 코드: 맥미니 운영 `main` @ [`4746f52`](https://github.com/people2management-create/morrow/commit/4746f529566fa2b30eac240c1502281cd333a01f) (로드맵 최초 병합 `a26b40e` 이후 Cue 작업 반영)
 > 목적: 오픈소스 AI 비서/에이전트 프로젝트와 비교해 morrow에서 **더 발전시켜야 할 기능**을 찾고, Cue가 그대로 구현할 수 있는 **작업 단위(Task)** 로 정리한다.
+> Cue는 이 문서를 읽고 **「다음 작업 (Cue 지시서)」** 한 항목만 구현한다. 끝난 뒤에는 같은 PR에서 아래 진행 현황 표를 갱신한다.
 > 근거 표기: ✅ = 해당 저장소 README/공식 문서/디렉터리에서 직접 확인함 · ❓ = 확인하지 못했거나 문서가 모호함(구현 전에 직접 확인할 것) · ❌ = 없음.
-> 모든 저장소 링크는 `…/tree/HEAD/…`(기본 브랜치) 형식이다. 스타 수·최근 푸시 시각은 2026-12-06 GitHub API 기준이다.
+> 모든 저장소 링크는 `…/tree/HEAD/…`(기본 브랜치) 형식이다. 스타 수·최근 푸시 시각은 2026-12-06 GitHub API 기준이다. 진행 현황은 2026-12-07 `main` 코드 리뷰 기준이다.
+
+---
+
+## 진행 현황
+
+상태 값: **완료** / **부분 완료** / **진행 중** / **대기**. 부분만 된 작업을 완료로 표기하지 말 것. 확인 기준은 `main` @ `4746f52` 소스(맥미니 `~/Projects/morrow`와 동일)이다.
+
+| 항목 | 상태 | 근거 / 커밋 | 남은 것 |
+|---|---|---|---|
+| P0-0 모듈 분리 · 마이그레이션 · CI | **부분 완료** | 모듈 분리·마이그레이션 러너: [`4717d26`](https://github.com/people2management-create/morrow/commit/4717d268e6825e438980080a2beacd93ee038ba7) (`refactor: split backend into app modules`). main 통합: [`2302d79`](https://github.com/people2management-create/morrow/commit/2302d79a32ffd1e4ebc7ee4fd17123f39a41cc98) (`Merge remote-tracking branch 'origin/main'`, GitHub PR 없음·직접 병합). | 핵심은 들어갔으나 아래 **P0-0 남은 틈**이 있음. 이 틈은 P0-1을 **막지 않음**. 별도 작은 정리 PR로 나중에 해도 된다. |
+| P0-1 Tool registry + 에이전트 루프 | **대기** | `backend/app/tools/`·`agent_loop` 없음. 검색은 여전히 `is_search_request` 정규식. `/api/orchestrator/run`은 `backend/agent_orchestrator.py` 모의 작업자. `_model_request`/`stream_model`(`backend/app/shared.py`)은 `tools`/`tool_calls`를 보내지 않고 `delta.content`만 스트리밍. | **다음 작업** (아래 지시서). |
+| P0-2 문서 RAG | **대기** | `prepare_chat`가 문서당 `extracted_text[:14000]`을 그대로 프롬프트에 삽입. 청크·임베딩·FTS/벡터 테이블 없음. | |
+| P0-3 승인 게이트 일반화 + 인젝션 방어 | **대기** | 승인은 캘린더만. `approve_action`이 `kind != "calendar.create"`면 400. 웹/문서는 시스템 프롬프트와 `[비신뢰 … 콘텐츠]` 문자열 연결만. | P0-1은 쓰기 도구에 **기존 `approvals` 훅만** 연결하고, 이 항목의 본 구현(인젝션 래퍼·레드팀)은 다음으로 둔다. |
+| P0-4 기억 2.0 · 대화 검색 | **대기** | `memories`를 `ORDER BY updated_at DESC LIMIT 20`으로 항상 삽입(`backend/app/routers/chat.py`). 관련도 검색·제안 상태·메시지 FTS 없음. `/api/conversations?q=`는 제목 검색 수준. | |
+| P0-5 인증·운영 보안 하드닝 | **대기** | `current_user`는 `Authorization: Bearer`만 인정. 프런트는 `localStorage("personal-agent-token")` (`frontend/app/page.tsx`). CORS `allow_credentials=False`. 로그인 속도 제한·`SIGNUP_MODE`·HttpOnly 쿠키·CSRF 없음. | P0-1의 선행 조건이 아님(아래 판단). |
+| P1-1 MCP | **대기** | — | |
+| P1-2 예약 작업 · 리마인더 | **대기** | — | |
+| P1-3 PWA · 웹 푸시 | **대기** | — | |
+| P1-4 일정 조회 도구화 · 메일 읽기 | **대기** | `/api/calendar/google-events`는 있으나 에이전트 도구가 아님. 메일 연동 없음. | P0-1의 `calendar_list_events`가 조회를 도구로 노출하는 첫 단계. 메일·충돌 검사 UI는 이 항목에서. |
+| P1-5 관측 · 평가 | **대기** | `audit_log`만 있음. `llm_calls` 테이블·evals 하네스 없음. | |
+| P1-6 컨텍스트 Compact | **대기** | 최근 메시지 12개 고정. | |
+| P2-1~P2-7 | **대기** | §4 원문 유지. | |
+| (로드맵 외) 생성 이미지 삭제 | **완료** | [`4746f52`](https://github.com/people2management-create/morrow/commit/4746f529566fa2b30eac240c1502281cd333a01f) — 확인 후 본인 이미지만 삭제, 경로 이탈 거부, 테스트 포함. | 로드맵 P0/P1 항목은 아님. |
+
+### P0-0에서 된 것과 남은 틈 (코드 확인)
+
+**된 것**
+
+- 백엔드가 `backend/app/` 패키지로 분리됨. 진입점은 그대로 `uvicorn main:app` (`backend/main.py`가 `from app import app`을 re-export).
+- 현재 모듈: `app/__init__.py`(`create_app`, CORS, 라우터 등록, `lifespan`에서 `init_db`), `app/config.py`, `app/database.py`, `app/shared.py`, `app/routers/{auth,calendar,chat,conversations,documents,integrations,memories,system}.py`.
+- 버전 있는 SQL 마이그레이션: `app/database.py`의 `init_db()`가 `app/migrations/NNNN_*.sql`을 번호 순으로 적용하고, `schema_migrations(version,name,applied_at)`에 기록한다. 기존·비어 있지 않은 DB는 적용 전 `data/backups/*.pre-migration-vNNNN-…`로 백업. 재실행은 멱등. (당초 초안의 `PRAGMA user_version` 대신 테이블을 썼으며, 동작상 동등하고 테스트가 있다.)
+- 마이그레이션 파일은 현재 `0001_initial_schema.sql` 하나.
+- 테스트: `backend/test_migrations.py` — (a) 빈 DB → version 1, 빈 파일 백업 없음, 재실행 멱등 (b) 레거시 `users` 테이블만 있는 DB → 백업 후 데이터 보존·version 1, 재실행 시 백업이 늘지 않음.
+- CI: [`.github/workflows/ci.yml`](https://github.com/people2management-create/morrow/blob/main/.github/workflows/ci.yml) — GitHub-hosted `ubuntu-latest`에서 backend `pytest -q`, frontend `npm ci` + `npm run typecheck` + `npm run build`. 맥미니 self-hosted runner는 쓰지 않음.
+
+**남은 틈** (완료로 보지 말 것. P0-1 차단 사유는 아님)
+
+- CI에 초안이 요구한 `ruff check`가 없고, `ruff`도 `requirements.txt`에 없음.
+- `test_openapi_unchanged`(`/openapi.json` 경로 스냅샷)와 공용 `conftest.py` 픽스처가 없음. 테스트는 여전히 각 함수에서 `tmp_path` + `monkeypatch`로 DB를 바꾼다. `backend/test_main.py` 33개 + `test_migrations.py` 2개.
+- 분리 입도가 초안보다 거침: `app/services/`, `deps.py`가 없고, LLM·검색·OAuth·세션 헬퍼가 `app/shared.py`(약 320줄)에 모여 있으며 라우터마다 `from app.shared import *`를 쓴다. 기능 추가는 가능하나 이후 정리 대상.
+- 레거시 마이그레이션 테스트 픽스처는 `users` 테이블만 만든다. **이미 전체 스키마가 있는** 구 `CREATE TABLE IF NOT EXISTS` DB가 `0001_initial_schema.sql`을 통과하며 모든 테이블 데이터를 보존하는지는 별도 테스트가 없다. (`IF NOT EXISTS`라 실사용은 될 가능성이 크지만, 검증은 안 됨.)
+
+---
+
+## 다음 작업 (Cue 지시서)
+
+**이번에 할 일: P0-1 — Tool registry + 에이전트 루프(native function calling).** 규모 L. 상세 배경·참고 구현은 §4 P0-1도 그대로 유효하며, 아래는 **현재 `backend/app/` 구조에 맞춘 구현 지시**이다.
+
+### Cue 작업 규칙 (이번 PR)
+
+- **로드맵 항목 하나**만 구현한다. P0-2 RAG, P0-3 인젝션 본구현, P0-4 기억 검색, P0-5 쿠키 인증, MCP, 모의 오케스트레이터 삭제, `AGENT_MODE` 기본값 `auto` 전환을 이 PR에 넣지 말 것.
+- 같은 PR에서 이 문서의 **진행 현황 표**를 갱신한다. 부분만 되면 **부분 완료**로 두고 남은 것을 적는다. 완료로 올리려면 아래 수용 기준을 모두 충족해야 한다.
+- 기존 테스트(`backend/test_main.py` 33개, `test_migrations.py` 2개)와 CI(frontend typecheck/build 포함)가 통과해야 한다. 유료·실제 외부 API는 테스트에서 호출하지 않는다.
+- `uvicorn main:app` 진입점과 기존 REST 경로를 깨지 말 것. 맥미니에서 돌고 있는 morrow 서버를 재시작하거나 `.env`/`.env.local`을 커밋하지 말 것.
+- 새 환경 변수는 `backend/.env.example`과 `README.md`에 문서화하고, 기본값은 안전한 쪽(`AGENT_MODE=off`).
+
+### 왜 다음이 P0-1인가 (P0-5를 먼저 하지 않는 이유)
+
+P0-0의 핵심(모듈·마이그레이션·CI)이 이미 있어 도구 루프를 `app/tools/`, `app/services/`에 추가할 수 있다. P0-5(HttpOnly 쿠키·CSRF·가입 제한)는 Tailscale로 폰에 열려 있어 **중요하지만**, 인증 방식과 프런트 `localStorage`를 크게 바꾸므로 도구 루프와 섞이면 리뷰·롤백이 어렵다. 에이전트 루프는 기존 Bearer 세션으로도 동작한다. 쓰기 도구는 아래처럼 **이미 있는 `/api/approvals`** 에 훅만 연결하면 되고, 쿠키 전환을 기다릴 필요는 없다.
+
+### 현재 코드에서 손댈 곳
+
+| 파일 / 모듈 | 할 일 |
+|---|---|
+| **신규** `backend/app/tools/__init__.py`, `base.py`, `builtin.py` | 레지스트리와 1차 내장 도구. |
+| **신규** `backend/app/services/__init__.py`, `agent_loop.py` | 루프 본체. 패키지 `services/`는 이번에 만들어도 된다. |
+| `backend/app/shared.py` — `_model_request`, `call_model`, `stream_model` | `tools` / `tool_choice`를 요청 body에 넣을 수 있게 확장. 스트리밍은 `delta.content`뿐 아니라 `delta.tool_calls`(id, index, function.name, function.arguments 조각)를 조립할 수 있어야 한다. 기존 `stream_model`이 문자열만 `yield`하는 계약은 호환 유지(새 함수를 추가하는 편이 안전). |
+| `backend/app/routers/chat.py` — `send_chat`, `stream_chat` | `AGENT_MODE=auto`일 때 루프를 타고, `off`이거나 모델이 tool-call을 못 하면 **현재 키워드 검색 경로**로 폴백. |
+| `backend/app/routers/calendar.py` — `approve_action` | `calendar.create` 외 이번 항목에서 추가하는 `kind`(아래)를 처리할 수 있게 확장. 승인 전에는 외부 부작용이 없어야 한다. |
+| `backend/app/migrations/0002_tool_calls.sql` | `tool_calls` 테이블. 러너는 이미 있으므로 파일만 추가. |
+| `backend/app/config.py`, `backend/.env.example` | `AGENT_MODE`, `AGENT_MAX_STEPS`, `AGENT_TOOL_TIMEOUT` 읽기. |
+| `frontend/lib/api.ts` | `streamApi`는 이미 임의 SSE 이벤트 이름을 넘긴다. 변경은 보통 불필요. |
+| `frontend/app/page.tsx` | `/api/chat/stream` 콜백에서 `tool_call` / `tool_result` / `approval_required`를 접이식 "도구 사용" 카드·승인 안내로 표시. |
+| `backend/test_agent_loop.py` (신규) | 단위 + fake 모델 통합 테스트. |
+| `docs/ROADMAP_FOR_CUE.md` | 진행 현황 표 갱신. |
+| `README.md` | 에이전트 모드·SSE 이벤트·환경 변수 설명. |
+
+기존 `backend/agent_orchestrator.py`와 `POST /api/orchestrator/run`는 **유지**하고 UI에 "시연용"임만 분명히 한다. 삭제는 P2-7.
+
+### 레지스트리 설계 (시그니처)
+
+```python
+# backend/app/tools/base.py
+@dataclass
+class ToolContext:
+    user_id: str
+    conversation_id: str | None
+    # get_db(), audit(), 현재 사용자 행 등 접근. 도구는 이 user_id 외의 데이터에 접근하면 안 된다.
+
+@dataclass
+class ToolResult:
+    ok: bool
+    content: Any          # 모델에 돌아갈 JSON-직렬화 가능 값
+    summary: str          # UI·audit용 짧은 한국어 요약
+    sources: list[dict] = field(default_factory=list)  # 검색 출처 등
+    approval_id: str | None = None  # 승인 대기일 때
+
+class Tool:
+    name: str
+    description: str          # 모델이 고를 수 있는 한국어+영어 설명
+    parameters: dict          # JSON Schema object
+    risk: Literal["read", "write", "external"]
+
+    def run(self, ctx: ToolContext, args: dict[str, Any]) -> ToolResult: ...
+
+class ToolRegistry:
+    def register(self, tool: Tool) -> None: ...
+    def get(self, name: str) -> Tool: ...
+    def openai_tools(self) -> list[dict]:  # Chat Completions `tools` 배열
+        ...
+```
+
+도구 인자는 pydantic(또는 동등한 JSON Schema 검증)으로 검사하고, 모르는 필드는 거부한다.
+
+### 1차 내장 도구 (`builtin.py`)
+
+이번 범위에 **넣는 것**:
+
+| name | risk | 동작 |
+|---|---|---|
+| `web_search` | read | 기존 `search_providers.search` / `search_web`. 키워드 트리거 없이 모델이 호출. |
+| `read_document` | read | 현재 사용자 소유 `documents`만. 본문은 기존 `extracted_text` 사용(앞부분 제한 유지). **RAG·청킹은 하지 않음**(P0-2). |
+| `list_memories` | read | 현재 사용자의 active 기억 목록(기존 테이블). |
+| `save_memory_proposal` | write | `memories`에 바로 INSERT하지 않는다. `approvals.kind="memory.propose"` 행을 만들고 승인 후에만 저장. |
+| `calendar_list_events` | read | 연결된 제공자(Google 또는 데모)의 구간 조회. 기존 `/api/calendar/google-events`, `/api/calendar/events` 로직 재사용. 미연결이면 도구 결과로 안내하고 예외로 루프를 죽이지 말 것. |
+| `calendar_propose_event` | write | 기존 `create_calendar_proposal`과 동일하게 `approvals.kind="calendar.create"`를 만들고 **승인 전에는 일정을 만들지 않음**. |
+| `generate_image` | write | 에이전트가 호출한 경우에만 승인(`approvals.kind="image.generate"`) 후 기존 `generate_image` 경로 실행. 사용자가 그림 탭에서 버튼을 누르는 현재 API는 그대로(이미 명시적 요청). |
+| `current_time` | read | 기본 시간대 `Asia/Seoul`. |
+
+이번 범위에서 **빼는 것**(P0-2/P1/P2): `search_documents`(RAG), MCP 도구, 메일, 코드 실행, 일정 수정/삭제, 자동 기억 추출.
+
+### 에이전트 루프
+
+`app/services/agent_loop.py` 제안 시그니처:
+
+```python
+def run_agent_loop(
+    messages: list[dict[str, Any]],
+    ctx: ToolContext,
+    *,
+    stream: bool = False,
+    image_paths: list[Path] | None = None,
+) -> Iterator[dict[str, Any]]:
+    # Yield event dicts: tool_call / tool_result / approval_required / delta / done / fallback.
+    # Non-stream callers can drain until done.
+    ...
+```
+
+동작:
+
+1. `registry.openai_tools()`를 붙여 OpenAI 호환 `POST {OPENAI_API_BASE}/chat/completions` 호출 (`tool_choice: "auto"`).
+2. 응답 `message.tool_calls`가 있으면 각 호출을 검증·실행하고 `role: "tool", tool_call_id, content` 메시지를 추가한 뒤 반복.
+3. 최종 텍스트만 남으면 그걸 답으로 사용. `stream=True`이면 **도구 라운드는 조립(비스트리밍 또는 tool_call 델타 조립)** 하고, 최종 조수 텍스트는 기존처럼 `event: delta`로 흘린다.
+4. 한도: `AGENT_MAX_STEPS`(기본 6). 도구당 `AGENT_TOOL_TIMEOUT`(기본 30초). 같은 도구+같은 인자 반복이면 중단하고 한국어 안내.
+5. `risk`가 `write`/`external`인 도구는 실행하지 않고 `approvals`를 만든 뒤 `approval_required` 이벤트를 내고, 그 라운드의 도구 결과로 "승인 대기"를 모델에 돌려준다. 루프는 그 턴을 정상 종료해도 된다(승인 후 자동 재개는 P0-3에서). 승인 API로 실제 부작용이 일어나기 전에는 캘린더·이미지·기억 쓰기가 0회여야 한다.
+6. 모델이 `tool_calls`를 안 주고, 지원 오류(4xx "tools not supported" 등)를 내거나, 텍스트만 주면 **기존 `is_search_request` 경로로 폴백**하고 로그를 남긴다(`logger.warning`). 폴백도 감사에 기록.
+7. 계정 격리: 도구는 `ctx.user_id` 소유 행만. 다른 사용자 문서/일정 ID는 404/403 성격의 `ToolResult(ok=False)` (프로세스 예외로 루프를 깨지 말 것).
+
+### Lemonade / llama.cpp / Qwen4 tool-call 형식
+
+운영 LLM은 EVO-X2 Lemonade의 OpenAI 호환 API(`OPENAI_API_BASE`, 모델 Qwen4-35B-A3B)이다. 다음을 **가정하지 말고** 방어적으로 구현한다. 확인되지 않은 서버 버릇은 ❓.
+
+- 정상 경로: Chat Completions의 `tools` + 응답 `choices[0].message.tool_calls` (OpenAI 스키마: `id`, `type:"function"`, `function: {name, arguments}` — `arguments`는 JSON **문자열**).
+- 스트리밍 시 많은 호환 서버가 `delta.tool_calls[]`를 조각으로 보낸다(`index`로 이어 붙이기). 완성되기 전에 `json.loads`하지 말 것.
+- llama.cpp/Lemonade는 채팅 템플릿이 도구를 모르면 `tools`를 **무시**하고 본문에 Qwen/Hermes 스타일 텍스트(예: `<tool_call>…` 또는 JSON 코드펜스)를 넣을 수 있다 ❓. **본문에서 도구 호출을 파싱하는 얇은 폴백**을 두되, 확실한 형식만 인정하고 애매하면 폴백 경로로 간다. 임의 XML을 실행하지 말 것.
+- 도구 스키마는 작게, `description`은 한국어 예시 포함(로컬 모델이 선택하기 쉽게).
+- 이 PR에서 `AGENT_MODE` 기본값은 **`off`**. Qwen4 수동 스모크(한국어로 `web_search`/`current_time`이 실제로 호출되는지) 결과를 PR 설명에 적어 두되, 성공해도 기본값을 `auto`로 바꾸지 말 것(운영자가 env로 켠다).
+
+### SSE 이벤트 (기존 스트림 확장)
+
+`POST /api/chat/stream`은 지금 `meta` → `delta`* → `done` 이다 (`stream_chat`, 프런트 `page.tsx` 콜백). 호환을 깨지 말고 끼워 넣는다:
+
+- `meta` — 기존(conversation_id, sources). 도구가 출처를 모으면 이후 `sources`를 갱신해도 된다(선택).
+- `tool_call` — name, 인자 요약(민감 값 제거), id
+- `tool_result` — name, ok, summary, id
+- `approval_required` — approval_id, kind, payload 미리보기(민감 값 제외)
+- `delta` / `done` — 기존. `done` 본문은 지금처럼 저장된 assistant 메시지.
+
+`POST /api/chat/send`(비스트리밍)도 같은 루프를 쓰되, 최종 메시지만 반환하고 `tool_calls` 요약은 응답 필드 또는 저장된 메타로 남긴다(스키마를 깨지 말고 필드는 추가만).
+
+### 데이터 모델 · 감사 · 환경 변수
+
+`0002_tool_calls.sql` 예시 컬럼:
+
+```sql
+CREATE TABLE IF NOT EXISTS tool_calls (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  conversation_id TEXT,
+  message_id TEXT,
+  tool TEXT NOT NULL,
+  args_json TEXT NOT NULL,
+  result_summary TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL, -- ok|error|approval_pending|denied|timeout
+  duration_ms INTEGER,
+  created_at TEXT NOT NULL
+);
+```
+
+`audit()`로 남길 액션 예: `tool.invoked`, `tool.completed`, `tool.failed`, `tool.approval_pending`, `agent.fallback`. 인자·결과에 API 키나 긴 문서 전문을 넣지 말 것.
+
+환경 변수:
+
+- `AGENT_MODE=off|auto` (기본 `off`)
+- `AGENT_MAX_STEPS=6`
+- `AGENT_TOOL_TIMEOUT=30` (초)
+
+### 테스트
+
+`backend/test_agent_loop.py` (httpx `MockTransport` 또는 동등한 fake LLM. 실 Lemonade 호출 금지):
+
+- 단위: 레지스트리 JSON Schema 검증, 알 수 없는 도구명 거부, `openai_tools()` 형식, 반복 호출 차단, `AGENT_MAX_STEPS` 초과 시 중단.
+- 통합(fake 모델이 고정 `tool_calls`를 반환): "지금 서울 시간" → `current_time` → 최종 답변에 시각 포함; "검색해서 알려줘 …" → `web_search`가 호출되고 출처가 답/소스로 연결; 다른 사용자 문서 ID로 `read_document` → `ok=False`, 데이터 미노출.
+- 쓰기: fake 모델이 `calendar_propose_event`를 호출해도 승인 전 일정 INSERT/Google 호출 0회, `approvals` 행과 `approval_required` 발생.
+- 폴백: 모델이 `tools`를 거부하거나 `tool_calls` 없이 텍스트만 주면 기존 키워드 검색 경로로 가고 200 응답.
+- SSE 순서: `meta` → (`tool_call` → `tool_result`)* → `delta`* → `done`.
+- 마이그레이션: 새 DB와 기존 version 1 DB에 `0002`가 적용되고, 재실행 멱등.
+
+프론트는 최소: 알 수 없는 SSE 이벤트 때문에 채팅이 깨지지 않을 것(이벤트를 무시하거나 카드로 표시).
+
+### 수용 기준
+
+- `AGENT_MODE=off`(기본)에서 기존 채팅·검색·스트리밍 동작이 회귀 테스트상 동일.
+- `AGENT_MODE=auto` + fake 모델에서 위 통합 테스트가 통과.
+- 쓰기 도구는 승인 없이 부작용 0.
+- 도구 호출이 `tool_calls` 테이블과 `audit_log`에 남음.
+- 진행 현황 표가 이 PR에서 갱신됨. 기본값 `off`이거나 수동 스모크가 없으면 P0-1을 **완료**로 올리지 말고, 루프·테스트·플래그가 들어갔으면 **부분 완료**로 두고 "Qwen4 스모크 후 `AGENT_MODE=auto` 운영 기본값 검토"를 남긴다. (권장: 코드+테스트가 수용 기준을 충족하면 **부분 완료**가 정직하다. `off`가 기본인 한 "운영에서 도구를 쓴다"는 완료가 아니다.)
+
+### 이번 범위 밖 (Out of scope)
+
+- 문서 청킹/임베딩/하이브리드 검색(P0-2), 프롬프트 인젝션 래퍼·레드팀 세트(P0-3 본문), 관련도 기억·대화 FTS(P0-4), 쿠키 세션/CSRF/가입 제한(P0-5).
+- MCP, 스케줄러, 음성, 코드 실행 샌드박스, 모의 오케스트레이터 제거.
+- `AGENT_MODE` 기본값을 `auto`로 바꾸는 것, 유료 검색/이미지 API 호출.
+- `shared.py` 전체 분해나 ruff CI 추가(P0-0 잔여)를 이 PR에 묶지 말 것.
+
+구현이 끝나면 §4 P0-1 본문의 "구현 명세"와 충돌하는 세부(파일명 등)는 이 지시서(현재 트리 기준)를 우선하고, 같은 PR에서 한 줄로 맞추면 된다.
 
 ---
 
 ## 0. Cue를 위한 읽는 법
 
-1. **§1–§2**: 현재 morrow가 무엇을 하고 무엇이 비어 있는지.
-2. **§3**: 벤치마크 대상(실존 확인한 저장소)과 기능 비교표.
-3. **§4**: 우선순위별 작업 명세(P0 → P1 → P2). 각 Task는 *왜 / 참고 구현 / 구현 명세 / 수용 기준·테스트 / 규모* 순서이며, **Task 단위로 PR 1개**를 권장한다.
-4. **§5**: 마일스톤 순서, **§6**: 반드시 지킬 제약, **§7**: 확인이 필요한 불확실 항목.
+1. 상단 **진행 현황**과 **다음 작업 (Cue 지시서)** 가 구현 순서의 소스이다. Cue는 지시서 한 항목만 구현하고, 같은 PR에서 진행 현황 표를 갱신한다. 부분 작업을 완료로 표기하지 말 것.
+2. **§1–§2**: 현재 morrow가 무엇을 하고 무엇이 비어 있는지(경로는 `4746f52` 기준).
+3. **§3**: 벤치마크 대상(실존 확인한 저장소)과 기능 비교표.
+4. **§4**: 우선순위별 작업 명세(P0 → P1 → P2). 배경·참고 구현·수용 기준. 파일 경로·시그니처는 상단 지시서가 현재 트리 기준으로 우선한다.
+5. **§5**: 마일스톤 순서, **§6**: 반드시 지킬 제약, **§7**: 확인이 필요한 불확실 항목.
 
 작업 규칙(모든 Task 공통):
 
-- 한 PR = 한 Task. 기존 테스트(`backend/test_main.py`, 31개)와 `cd frontend && npm run build`가 계속 통과해야 한다.
+- 한 PR = 한 Task. 기존 테스트(`backend/test_main.py` 33개, `backend/test_migrations.py` 2개)와 CI의 frontend typecheck/build가 계속 통과해야 한다.
 - 새 기능은 **환경 변수로 끌 수 있게**(기본값은 안전한 쪽) 만들고, `backend/.env.example`과 `README.md`에 문서화한다.
 - 외부 변경(일정 생성, 메일 발송, 파일 쓰기 등)은 **항상 승인 게이트**를 거친다(§4 P0-3).
 - 테스트에서 실제 외부 API·유료 API를 호출하지 않는다(mock/respx/fake LLM 사용).
@@ -24,32 +263,35 @@
 
 ---
 
-## 1. 현재 상태 요약 (morrow @ `a930044`)
+## 1. 현재 상태 요약 (morrow @ `4746f52`)
+
+코드 위치는 2026-12-07 모듈 분리 이후 경로다. 기능 격차는 진행 현황 표와 같다.
 
 | 영역 | 구현된 것 | 코드 위치 |
 |---|---|---|
-| 스택 | FastAPI + SQLite(`sqlite3` 직접 사용), Next.js 16 / React 19 | `backend/main.py`(약 1,250줄 단일 파일), `frontend/app/page.tsx`(약 530줄) |
-| 인증 | 이메일 + PBKDF2-SHA256, 서버 발급 opaque bearer 세션(SHA-256 해시 저장), 계정별 데이터 분리 | `main.py` `signup/login/current_user`; 프런트는 `localStorage("personal-agent-token")` |
-| 채팅 | 대화 기록(최근 12개 메시지만 프롬프트에 포함), SSE 스트리밍 `/api/chat/stream` | `prepare_chat`, `stream_chat`, `stream_model` |
-| LLM | OpenAI 호환 API 1개(`OPENAI_API_BASE/MODEL/TIMEOUT`), 키 없는 로컬 서버 허용. 현재 EVO-X2 Lemonade의 Qwen4-35B-A3B | `_model_request`, `call_model` |
-| 웹 검색 | SearXNG + DuckDuckGo(ddgs) **병렬** 조회·URL 중복 제거, Brave/Tavily 선택, 출처 카드 + `[1]` 인용. 단, **정규식 키워드(`검색|찾아|최신|출처…`)로만 검색을 트리거** | `search_providers.py`, `is_search_request` |
+| 스택 | FastAPI + SQLite, Next.js 16 / React 19. 백엔드는 `backend/app/` 패키지 + `uvicorn main:app` 호환 진입점. 스키마는 `app/migrations/` + `schema_migrations` 테이블 | `backend/app/__init__.py`, `database.py`, `backend/main.py`, `frontend/app/page.tsx` |
+| 인증 | 이메일 + PBKDF2-SHA256, opaque bearer 세션(SHA-256 해시 저장), 계정별 데이터 분리. **쿠키/CSRF/가입 제한 없음** | `app/routers/auth.py`, `app/shared.py` `current_user`; 프런트는 `localStorage("personal-agent-token")` |
+| 채팅 | 대화 기록(최근 12개 메시지만 프롬프트에 포함), SSE 스트리밍 `/api/chat/stream` (`meta`/`delta`/`done`) | `app/routers/chat.py` `prepare_chat`, `stream_chat`; `app/shared.py` `stream_model` |
+| LLM | OpenAI 호환 API 1개(`OPENAI_API_BASE/MODEL/TIMEOUT`), 키 없는 로컬 서버 허용. 현재 EVO-X2 Lemonade의 Qwen4-35B-A3B. **tools 파라미터 없음** | `app/shared.py` `_model_request`, `call_model` |
+| 웹 검색 | SearXNG + DuckDuckGo(ddgs) **병렬** 조회·URL 중복 제거, Brave/Tavily 선택, 출처 카드 + `[1]` 인용. 단, **정규식 키워드(`검색|찾아|최신|출처…`)로만 검색을 트리거** | `backend/search_providers.py`, `is_search_request` |
 | 문서 | PDF/DOCX/TXT/MD/CSV/JSON/HTML 텍스트 추출 → **문서당 앞 14,000자를 그대로 프롬프트에 삽입**(청크·임베딩 없음) | `extract_document`, `prepare_chat` |
-| 기억 | 사용자가 직접 추가/수정/삭제하는 `memories` 테이블, **최근 수정 20개를 항상 삽입**(관련도 검색 없음), on/off 토글 | `memories` 라우트, `prepare_chat` |
-| 일정 | Google Calendar OAuth(`calendar.events.owned`), Fernet으로 토큰 암호화, **승인 후에만** 이벤트 생성·재시도 중복 방지, 데모 캘린더 병존 | `/api/integrations/google-calendar/*`, `/api/approvals/*` |
-| 에이전트 | `agent_orchestrator.py`는 **모의(mock) 작업자 3개(캘린더/코드/이미지)** 가 키워드 라우팅으로 병렬 실행되는 시연용. 실제 도구 호출 없음 | `agent_orchestrator.py` |
-| 코드 | 코드 초안 생성(스트리밍), 서버에서 실행하지 않음 | `/api/code/generate[/stream]` |
-| 이미지 | OpenAI 호환 이미지 API(현재 맥미니 로컬 shim). 요청마다 모델 선택(`z-image-turbo` 기본, `flux2-klein`, `sdxl-turbo` …), `IMAGE_MODELS` 허용 목록 | `/api/images/*`, `KNOWN_IMAGE_MODELS` |
+| 기억 | 사용자가 직접 추가/수정/삭제하는 `memories` 테이블, **최근 수정 20개를 항상 삽입**(관련도 검색 없음), on/off 토글 | `app/routers/memories.py`, `prepare_chat` |
+| 일정 | Google Calendar OAuth(`calendar.events.owned`), Fernet으로 토큰 암호화, **승인 후에만** 이벤트 생성·재시도 중복 방지, 데모 캘린더 병존. `approve_action`은 `calendar.create`만 처리 | `app/routers/integrations.py`, `app/routers/calendar.py` |
+| 에이전트 | `agent_orchestrator.py`는 **모의(mock) 작업자 3개(캘린더/코드/이미지)** 가 키워드 라우팅으로 병렬 실행되는 시연용. 실제 도구 호출 없음 | `backend/agent_orchestrator.py`, `POST /api/orchestrator/run` |
+| 코드 | 코드 초안 생성(스트리밍), 서버에서 실행하지 않음 | `/api/code/generate[/stream]` (`app/routers/system.py`) |
+| 이미지 | OpenAI 호환 이미지 API(맥미니 로컬 shim). 요청마다 모델 선택(`z-image-turbo` 기본, `flux2-klein`, `sdxl-turbo` …). 본인 이미지 확인 후 삭제 | `/api/images/*`, `KNOWN_IMAGE_MODELS`, `DELETE /api/images/{image_id}` |
 | 감사/데이터 | `audit_log`, JSON 내보내기, 계정·대화 삭제 | `/api/audit`, `/api/export` |
+| 테스트/CI | backend pytest 35개(본 테스트 33 + 마이그레이션 2), GitHub Actions(ubuntu-latest) | `backend/test_main.py`, `backend/test_migrations.py`, `.github/workflows/ci.yml` |
 | 운영 | 맥미니에서 `start.sh`로 구동, Tailscale Serve로 `:8443` 공개(tailnet 한정) | 저장소 밖(`~/Projects/morrow-local`) |
 
 ### 1.1 핵심 격차(한 줄 요약)
 
-1. LLM이 **도구를 스스로 고르지 못한다**(키워드 규칙 + 모의 오케스트레이터).
+1. LLM이 **도구를 스스로 고르지 못한다**(키워드 규칙 + 모의 오케스트레이터). ← **다음(P0-1)**
 2. 문서·기억이 **검색(RAG)이 아니라 통째 삽입/최근순 삽입**이다 → 문서가 길면 잘리고, 기억이 많아지면 관련 없는 것이 들어간다.
-3. 실제 외부 연동이 **Google Calendar 쓰기 1개**뿐이다(조회·메일·알림 없음).
+3. 실제 외부 연동이 **Google Calendar 쓰기 1개**뿐이다(조회 API는 있으나 도구화·메일·알림 없음).
 4. **예약 작업/알림/PWA**가 없어 "비서"처럼 먼저 말을 걸지 못한다.
-5. 음성·관측(observability)·평가(eval)·보안 하드닝이 없다.
-6. 코드 구조(`main.py` 단일 파일, `CREATE TABLE IF NOT EXISTS` 만으로 스키마 관리)가 기능을 더 얹기엔 한계에 가깝다.
+5. 음성·관측(observability)·평가(eval)·인증 하드닝(쿠키/CSRF/속도 제한)이 없다.
+6. 백엔드 모듈 분리와 버전 마이그레이션·CI는 들어왔으나(`부분 완료`), `shared.py` 집중·ruff/OpenAPI 스냅샷 등 정리 항목이 남아 있다.
 
 ---
 
@@ -126,18 +368,20 @@
 ## 4. 우선순위별 작업 명세
 
 규모 기준: **S** ≤ 0.5일 · **M** 1–2일 · **L** 3–5일 · **XL** > 1주 (Cue 기준 대략치).
-순서 규칙: P0는 위에서 아래로 의존한다(P0-0 → P0-1 → …).
+순서 규칙: P0-0의 핵심이 끝난 뒤의 **다음 구현은 P0-1**이다. P0-2는 도구 `read_document`의 검색 품질을 높이므로 P0-1 다음이 자연스럽다. P0-3은 P0-1이 만든 승인 훅을 일반화한다. P0-4·P0-5는 P0-1과 **병렬로 가능**하나, 한 PR에는 넣지 않는다. P0-5(인증 하드닝)는 P0-1의 선행 조건이 아니다.
+구현 시 파일 경로·시그니처는 문서 상단 **다음 작업 (Cue 지시서)** 가 현재 트리 기준이므로 그걸 우선하고, 아래 각 Task의 배경·참고 구현·수용 기준은 그대로 따른다.
 
 ### P0 — 이것부터 (기반 + 비서다움의 핵심)
 
 #### P0-0. 기반 정리: 모듈 분리 · 스키마 마이그레이션 · CI  (규모 M)
 
+- **상태 (2026-12-07):** **부분 완료** — 모듈 분리, `schema_migrations` 러너, 마이그레이션 테스트, GitHub Actions(pytest + frontend typecheck/build)가 [`4717d26`](https://github.com/people2management-create/morrow/commit/4717d268e6825e438980080a2beacd93ee038ba7) / [`2302d79`](https://github.com/people2management-create/morrow/commit/2302d79a32ffd1e4ebc7ee4fd17123f39a41cc98)에 들어갔다. 남은 틈(ruff CI, OpenAPI 스냅샷, `conftest.py`, `shared.py` 추가 분해, 전체 스키마 레거시 DB 픽스처)은 상단 진행 현황을 본다. **이 잔여는 P0-1을 막지 않으며, P0-1 PR에 섞지 말 것.**
 - **왜**: `main.py`(약 1,250줄)에 라우트·DB·OAuth·모델 호출이 모두 들어 있고, 스키마는 `CREATE TABLE IF NOT EXISTS`뿐이라 컬럼 추가가 불가능하다. 이후 모든 Task(새 테이블 다수)의 선행 조건.
 - **참고**: Open WebUI는 `backend/open_webui/{routers,models,utils,migrations}`로 분리하고 alembic을 쓴다 ([`backend/open_webui`](https://github.com/open-webui/open-webui/tree/HEAD/backend/open_webui)). morrow는 SQLite 소규모이므로 alembic 대신 경량 방식을 권장.
 - **구현 명세**
   - `backend/` 구조를 `app/{main.py,deps.py,db.py,config.py}`, `app/routers/{auth,chat,documents,memories,calendar,images,code,agent,admin}.py`, `app/services/{llm.py,search.py,calendar_google.py,images.py}`로 분리. `uvicorn main:app` 진입점은 호환 유지(`backend/main.py`가 `app.main:app`을 re-export) — 맥미니 `start.sh`가 깨지면 안 된다.
   - `app/db.py`에 `PRAGMA user_version` 기반 마이그레이션 러너: `app/migrations/0001_baseline.sql`, `0002_*.sql` … 순차 적용, 기존 DB(스키마만 있고 `user_version=0`)는 baseline으로 간주. 시작 시 적용 + 적용 전 `*.sqlite3.bak` 백업.
-  - 테스트용 `conftest.py`로 임시 DB 픽스처 공통화. 기존 31개 테스트는 동작 변경 없이 통과.
+  - 테스트용 `conftest.py`로 임시 DB 픽스처 공통화. 기존 테스트는 동작 변경 없이 통과.
   - GitHub Actions `.github/workflows/ci.yml`: backend `pytest -q`, `ruff check`, frontend `npm ci && npm run build`. (Mac mini self-hosted runner는 쓰지 않는다 — GitHub-hosted만.)
   - 환경 변수: 없음(순수 리팩터링).
 - **수용 기준·테스트**
@@ -148,6 +392,7 @@
 
 #### P0-1. Tool registry + 에이전트 루프(native function calling)  (규모 L)
 
+- **상태 (2026-12-07):** **대기** — 구현은 문서 상단 **다음 작업 (Cue 지시서)** 를 따른다(현재 `backend/app/` 경로·시그니처 기준).
 - **왜**: 현재 검색은 정규식 키워드(`is_search_request`)가 켜고, "에이전트" 화면은 모의 작업자다. 비서의 핵심은 모델이 **필요할 때 스스로 도구를 고르고 결과를 보고 다음 행동을 정하는 것**이다. Open WebUI·LibreChat·AnythingLLM·Hermes·Leon 모두 이 구조다.
 - **참고 구현**
   - Open WebUI 네이티브 function calling — [기능 문서](https://docs.openwebui.com/features/)("With native function calling, models autonomously search, browse…")
@@ -172,6 +417,7 @@
 
 #### P0-2. 문서 RAG: 청킹 + 임베딩 + 하이브리드 검색  (규모 L)
 
+- **상태 (2026-12-07):** **대기**
 - **왜**: 지금은 문서 앞 14,000자만 프롬프트에 넣어(`prepare_chat`) 긴 PDF는 뒤쪽이 사라지고, 여러 문서를 동시에 물으면 컨텍스트가 터진다. 인용도 "파일 단위"뿐이다(README의 제한 사항).
 - **참고 구현**
   - Open WebUI 하이브리드 검색(BM25 + vector + cross-encoder rerank), "Always Use Full Text" 옵션 — [문서](https://docs.openwebui.com/features/), 코드 [`retrieval/`](https://github.com/open-webui/open-webui/tree/HEAD/backend/open_webui/retrieval)
@@ -196,6 +442,7 @@
 
 #### P0-3. 승인 게이트 일반화 + 프롬프트 인젝션 방어  (규모 M)
 
+- **상태 (2026-12-07):** **대기**
 - **왜**: 도구 호출(P0-1)이 생기면 "승인 기반"이 캘린더 한 곳이 아니라 **모든 쓰기·외부 행동의 공통 규칙**이어야 한다. 또한 웹/문서/메일 본문은 비신뢰 입력이다(현재 시스템 프롬프트 문구로만 방어).
 - **참고 구현**: Hermes [`approval/`](https://github.com/NousResearch/hermes-agent/tree/HEAD/approval) (`gate.py`, `threat_patterns.py`, `write_approval.py`), LibreChat의 도구 승인 UX(v0.8.9 "clearer approvals"), OpenClaw의 "inbound 메시지는 비신뢰, 미승인 발신자 페어링" 원칙 ([Security](https://github.com/openclaw/openclaw#security)), n8n human approvals.
 - **구현 명세**
@@ -212,6 +459,7 @@
 
 #### P0-4. 기억(Memory) 2.0: 검색형 기억 + 자동 "제안" + 대화 검색  (규모 M–L)
 
+- **상태 (2026-12-07):** **대기**
 - **왜**: 기억이 20개를 넘으면 관련 없는 기억이 프롬프트를 채우고, 사용자는 모든 기억을 손으로 입력해야 한다. 대화 기록도 검색이 제목뿐이다(`/api/conversations?q=`).
 - **참고 구현**: mem0 — 단일 패스 추출, 엔티티 링킹, semantic+BM25+entity 병렬 검색 ([README](https://github.com/mem0ai/mem0#readme), [`mem0/memory/`](https://github.com/mem0ai/mem0/tree/HEAD/mem0/memory)); Hermes — FTS5 세션 검색 + 에이전트 관리형 메모리 ([README](https://github.com/NousResearch/hermes-agent#readme)); AnythingLLM — 자동/수동 Memories ([문서](https://docs.anythingllm.com/features/memories)); Leon — 임시/영구/일일 요약 다층 구조.
 - **구현 명세**
@@ -229,6 +477,7 @@
 
 #### P0-5. 인증·운영 보안 하드닝  (규모 M)
 
+- **상태 (2026-12-07):** **대기**
 - **왜**: 맥미니에서 Tailscale Serve로 휴대폰에 열려 있고(`:8443`), README도 "운영 서비스에는 HttpOnly 쿠키, CSRF, 속도 제한, 토큰 회전이 필요"라고 명시한다. 현재 토큰은 `localStorage`(XSS 시 탈취)이고 로그인 시도 제한이 없다.
 - **참고 구현**: Open WebUI(MFA, API keys, RBAC — [문서](https://docs.openwebui.com/features/)), LibreChat(passkey/계정 보호, v0.8.9 changelog), AnythingLLM 멀티유저.
 - **구현 명세**
@@ -360,8 +609,8 @@
 
 | 마일스톤 | 포함 Task | 완료 정의(Definition of Done) |
 |---|---|---|
-| **M0 기반** (≈1주) | P0-0, P0-5 | 모듈 분리·마이그레이션·CI, 쿠키 세션+속도 제한. 기존 기능 동일 동작 |
-| **M1 똑똑한 비서** (≈2주) | P0-1, P0-3, P0-2 | `AGENT_MODE=auto`에서 도구 호출·승인 일시중지/재개, 긴 PDF 질의응답이 인용(페이지)과 함께 정답 |
+| **M0 기반** (≈1주) | P0-0, P0-5 | P0-0 핵심(모듈 분리·마이그레이션·CI)은 부분 완료. 잔여 정리와 P0-5(쿠키 세션+속도 제한)는 남아 있으나, **구현 순서는 P0-1을 먼저** 한다. |
+| **M1 똑똑한 비서** (≈2주) | P0-1, P0-3, P0-2 | **지금 M1 시작점 = P0-1.** 이후 `AGENT_MODE=auto`에서 도구 호출·승인 일시중지/재개, 긴 PDF 질의응답이 인용(페이지)과 함께 정답 |
 | **M2 기억·알림** (≈2주) | P0-4, P1-2, P1-3 | 검색형 기억 + 제안, 예약 작업 → 폰 푸시 알림 |
 | **M3 연동·운영** (≈2주) | P1-4, P1-1, P1-5, P1-6 | 일정 조회/충돌 확인, 메일 읽기, MCP 1개 이상 연결, 지표·평가 하네스, 대화 Compact |
 | **M4 확장** (선택) | P2-1~P2-7 | 필요 시 개별 도입 |
