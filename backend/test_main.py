@@ -298,3 +298,42 @@ def test_orchestrator_requires_auth_and_rejects_unknown_agents(tmp_path, monkeyp
     })
     assert invalid.status_code == 422
     assert "unknown" in invalid.json()["detail"]
+
+
+def test_model_call_supports_keyless_local_openai_compatible_server(monkeypatch):
+    captured = {}
+
+    class FakeResponse:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"choices": [{"message": {"content": "ok"}}]}
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        captured.update(url=url, headers=headers, model=json["model"], timeout=timeout)
+        return FakeResponse()
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_API_BASE", "http://127.0.0.1:8181/v1")
+    monkeypatch.setenv("OPENAI_MODEL", "local-model")
+    monkeypatch.setenv("OPENAI_TIMEOUT", "180")
+    monkeypatch.setattr(api.httpx, "post", fake_post)
+    assert api.model_configured()
+    assert api.call_model([{"role": "user", "content": "hi"}]) == "ok"
+    assert captured["url"] == "http://127.0.0.1:8181/v1/chat/completions"
+    assert "Authorization" not in captured["headers"]
+    assert captured["model"] == "local-model"
+    assert captured["timeout"] == 180.0
+
+
+def test_model_call_without_any_configuration_is_disabled(monkeypatch):
+    for name in ("OPENAI_API_KEY", "OPENAI_API_BASE", "OPENAI_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    assert not api.model_configured()
+    assert api.call_model([{"role": "user", "content": "hi"}]) is None
+
+
+def test_extract_query_strips_korean_web_search_prefix():
+    assert api.extract_query("웹에서 검색해줘: 서울 인구") == "서울 인구"
+    assert api.extract_query("검색해줘: python") == "python"

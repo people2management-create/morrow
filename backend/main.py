@@ -4,6 +4,7 @@ import base64
 import hashlib
 import html
 import json
+import logging
 import mimetypes
 import os
 import re
@@ -27,6 +28,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field
 from agent_orchestrator import AGENT_CATALOG, run_orchestrator
 
+logger = logging.getLogger("morrow")
 APP_DIR = Path(__file__).resolve().parent
 DB_PATH = Path(os.getenv("DATABASE_PATH", str(APP_DIR / "data" / "agent.sqlite3")))
 UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", str(APP_DIR / "data" / "uploads")))
@@ -198,7 +200,7 @@ def init_db() -> None:
 @app.get("/api/health")
 def health() -> dict[str, Any]:
     is_mock = os.getenv("MODEL_PROVIDER_MOCK", "").lower() in {"1", "true", "yes"}
-    configured = bool(os.getenv("OPENAI_API_KEY"))
+    configured = model_configured()
     google_configured = all(os.getenv(name) for name in ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REDIRECT_URI", "GOOGLE_TOKEN_ENCRYPTION_KEY"))
     return {
         "status": "ok",
@@ -516,9 +518,21 @@ def search_web(query: str) -> list[dict[str, str]]:
         return []
 
 
+def model_configured() -> bool:
+    """A model is configured with an API key (cloud) or an explicit base URL (local servers that need no key)."""
+    return bool(os.getenv("OPENAI_API_KEY") or os.getenv("OPENAI_API_BASE") or os.getenv("OPENAI_BASE_URL"))
+
+
+def model_timeout() -> float:
+    try:
+        return max(1.0, float(os.getenv("OPENAI_TIMEOUT", "35")))
+    except ValueError:
+        return 35.0
+
+
 def call_model(messages: list[dict[str, Any]], image_paths: list[Path] | None = None) -> str | None:
     api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key:
+    if not model_configured():
         return None
     base = os.getenv("OPENAI_API_BASE") or os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1"
     model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
@@ -534,10 +548,12 @@ def call_model(messages: list[dict[str, Any]], image_paths: list[Path] | None = 
             content.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{encoded}"}})
         prepared[-1] = {**prepared[-1], "content": content}
     try:
-        response = httpx.post(endpoint, headers={"Authorization": f"Bearer {api_key}"}, json={"model": model, "messages": prepared, "temperature": 0.4}, timeout=35)
+        headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+        response = httpx.post(endpoint, headers=headers, json={"model": model, "messages": prepared, "temperature": 0.4}, timeout=model_timeout())
         response.raise_for_status()
         return response.json()["choices"][0]["message"]["content"]
-    except Exception:
+    except Exception as exc:
+        logger.warning("model call to %s failed: %s: %s", endpoint, type(exc).__name__, exc)
         return None
 
 
@@ -566,7 +582,7 @@ def generate_code(payload: CodeInput, user: dict[str, Any] = Depends(current_use
         {"role": "user", "content": payload.prompt.strip()},
     ])
     if not answer:
-        status = 502 if os.getenv("OPENAI_API_KEY") else 503
+        status = 502 if model_configured() else 503
         raise HTTPException(status_code=status, detail="코드 초안 생성을 위한 채팅 모델에 연결할 수 없습니다. 서버의 OpenAI 호환 API 설정을 확인해 주세요.")
     with get_db() as conn:
         audit(conn, user["id"], "code.generated", {"language": payload.language})
@@ -634,7 +650,7 @@ def get_generated_image(image_id: str, user: dict[str, Any] = Depends(current_us
 
 
 def extract_query(text: str) -> str:
-    cleaned = re.sub(r"^(?:웹\s*)?(?:검색|찾아|조사|알아봐)\s*(?:해줘|주세요|줘)?[,: ]*", "", text.strip(), flags=re.I)
+    cleaned = re.sub(r"^(?:웹(?:에서)?\s*)?(?:검색|찾아|조사|알아봐)\s*(?:해줘|주세요|줘)?[,: ]*", "", text.strip(), flags=re.I)
     return cleaned[:300] or text[:300]
 
 
@@ -714,7 +730,7 @@ def send_chat(payload: ChatInput, user: dict[str, Any] = Depends(current_user)) 
                 answer = "이미지 파일을 확인 대상으로 첨부했습니다. 이미지 내용을 분석하려면 서버에 비전 기능을 지원하는 OpenAI 호환 모델을 설정해 주세요."
             else:
                 answer = "이 문서에서 텍스트를 추출하지 못했습니다. PDF·TXT·Markdown·CSV·DOCX 형식을 사용하거나 텍스트가 있는 파일인지 확인해 주세요."
-        elif os.getenv("OPENAI_API_KEY"):
+        elif model_configured():
             answer = "모델 제공자에 연결하지 못했습니다. API 주소·모델 설정과 네트워크를 확인한 뒤 다시 시도해 주세요."
         else:
             answer = "안녕하세요. 대화, 문서 요약, 사용자 제어형 기억, 그리고 승인 기반 데모 일정을 도와드릴 수 있어요. 실제 AI 응답을 사용하려면 서버에 OpenAI 호환 모델 설정을 추가하세요. 일정 변경은 이 채팅에서 실행되지 않으며, 캘린더 화면에서 내용을 확인하고 승인해야 반영됩니다."
