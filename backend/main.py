@@ -25,6 +25,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, EmailStr, Field
+from agent_orchestrator import AGENT_CATALOG, run_orchestrator
 
 APP_DIR = Path(__file__).resolve().parent
 DB_PATH = Path(os.getenv("DATABASE_PATH", str(APP_DIR / "data" / "agent.sqlite3")))
@@ -251,6 +252,11 @@ class CodeInput(BaseModel):
 class ImageInput(BaseModel):
     prompt: str = Field(min_length=3, max_length=2000)
     size: str = Field(default="1024x1024", pattern="^(1024x1024|1536x1024|1024x1536)$")
+
+
+class OrchestratorInput(BaseModel):
+    prompt: str = Field(min_length=1, max_length=8000)
+    agent_ids: list[str] = Field(default_factory=list, max_length=3)
 
 
 def password_hash(password: str, salt: bytes | None = None) -> str:
@@ -533,6 +539,22 @@ def call_model(messages: list[dict[str, Any]], image_paths: list[Path] | None = 
         return response.json()["choices"][0]["message"]["content"]
     except Exception:
         return None
+
+
+@app.post("/api/orchestrator/run")
+def orchestrate_task(payload: OrchestratorInput, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    unknown_agents = sorted(set(payload.agent_ids) - set(AGENT_CATALOG))
+    if unknown_agents:
+        raise HTTPException(status_code=422, detail=f"지원하지 않는 담당 에이전트입니다: {', '.join(unknown_agents)}")
+    selected = payload.agent_ids or None
+    result = run_orchestrator(payload.prompt.strip(), selected)
+    with get_db() as conn:
+        audit(conn, user["id"], "orchestrator.completed", {
+            "agent_ids": [agent["id"] for agent in result["agents"]],
+            "mode": "mock",
+            "side_effects": False,
+        })
+    return {"run_id": secrets.token_hex(12), "created_at": iso_now(), **result}
 
 
 @app.post("/api/code/generate")

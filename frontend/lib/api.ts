@@ -11,6 +11,28 @@ export type Approval = { id: string; kind: string; status: "pending" | "approved
 export type Integration = { provider: string; name: string; connected: boolean; configured?: boolean; scopes: string[]; is_demo: boolean; notice: string; updated_at?: string | null };
 export type GeneratedImage = { id: string; prompt: string; url: string; created_at: string; size?: string };
 export type AuditItem = { id: string; action: string; details: Record<string, unknown>; created_at: string };
+export type OrchestratorAgentId = "calendar" | "code" | "image";
+export type OrchestratorAgent = {
+  id: OrchestratorAgentId;
+  name: string;
+  status: "completed";
+  summary: string;
+  preview: string;
+  requires_approval?: boolean;
+  execution_enabled?: boolean;
+  generation_requested?: boolean;
+  external_action_performed: boolean;
+  prompt_preview?: string;
+};
+export type OrchestratorRun = {
+  run_id: string;
+  created_at: string;
+  mode: "mock";
+  delegation: "parallel";
+  side_effects: false;
+  summary: string;
+  agents: OrchestratorAgent[];
+};
 
 export async function api<T>(path: string, token?: string | null, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers);

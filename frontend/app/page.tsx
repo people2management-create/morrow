@@ -1,12 +1,13 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import AgentWorkspace from "./AgentWorkspace";
 import {
   API_BASE, api, Approval, AuditItem, CalendarEvent, Conversation, DocumentItem, formatBytes,
-  formatDate, GeneratedImage, Integration, Memory, Message, User,
+  formatDate, GeneratedImage, Integration, Memory, Message, OrchestratorAgentId, OrchestratorRun, User,
 } from "@/lib/api";
 
-type View = "chat" | "memory" | "calendar" | "code" | "images" | "settings";
+type View = "chat" | "orchestrator" | "memory" | "calendar" | "code" | "images" | "settings";
 
 function Icon({ name }: { name: string }) {
   const paths: Record<string, string> = {
@@ -24,6 +25,7 @@ function Icon({ name }: { name: string }) {
     lock: "M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3",
     code: "m8 8-4 4 4 4 M16 8l4 4-4 4 M14 5l-4 14",
     image: "M4 5h16v14H4z M4 15l4-4 4 4 3-3 5 5 M9 9h.01",
+    agents: "M12 3v5 M12 16v5 M3 12h5 M16 12h5 M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Z M5 5h.01 M19 5h.01 M5 19h.01 M19 19h.01",
   };
   return <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d={paths[name] || paths.chat} /></svg>;
 }
@@ -102,6 +104,10 @@ export default function Home() {
   const [images, setImages] = useState<GeneratedImage[]>([]);
   const [imagePreviews, setImagePreviews] = useState<Record<string, string>>({});
   const [imageBusy, setImageBusy] = useState(false);
+  const [orchestratorPrompt, setOrchestratorPrompt] = useState("");
+  const [orchestratorTargets, setOrchestratorTargets] = useState<OrchestratorAgentId[]>(["calendar", "code", "image"]);
+  const [orchestrationResult, setOrchestrationResult] = useState<OrchestratorRun | null>(null);
+  const [orchestratorBusy, setOrchestratorBusy] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -346,6 +352,27 @@ export default function Home() {
     finally { setImageBusy(false); }
   }
 
+  async function runOrchestration(event: FormEvent) {
+    event.preventDefault();
+    if (!token || !orchestratorPrompt.trim() || !orchestratorTargets.length || orchestratorBusy) return;
+    setOrchestratorBusy(true); setError(""); setOrchestrationResult(null);
+    try {
+      const result = await api<OrchestratorRun>("/api/orchestrator/run", token, {
+        method: "POST",
+        body: JSON.stringify({ prompt: orchestratorPrompt.trim(), agent_ids: orchestratorTargets }),
+      });
+      setOrchestrationResult(result);
+      await refreshOther();
+    } catch (err) { setError(err instanceof Error ? err.message : "작업 위임을 완료하지 못했습니다."); }
+    finally { setOrchestratorBusy(false); }
+  }
+
+  function toggleOrchestratorTarget(agentId: OrchestratorAgentId) {
+    setOrchestratorTargets(current => current.includes(agentId)
+      ? current.filter(item => item !== agentId)
+      : [...current, agentId]);
+  }
+
   async function exportData() {
     if (!token) return;
     try {
@@ -366,6 +393,7 @@ export default function Home() {
 
   const nav = [
     { id: "chat" as View, label: "대화", icon: "chat" },
+    { id: "orchestrator" as View, label: "에이전트", icon: "agents" },
     { id: "code" as View, label: "코딩", icon: "code" },
     { id: "images" as View, label: "그림 생성", icon: "image" },
     { id: "memory" as View, label: "기억", icon: "memory" },
@@ -454,6 +482,15 @@ export default function Home() {
           <div className="settings-section"><div className="section-title-row"><div><h2>최근 활동</h2><span>최근 30건의 계정 작업 · 민감 내용은 기록하지 않습니다.</span></div></div><div className="audit-list">{audit.slice(0, 10).map(item => <div key={item.id} className="audit-item"><span className="audit-indicator" /><div><strong>{auditLabel(item.action)}</strong><span>{formatDate(item.created_at, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span></div></div>)}{audit.length === 0 && <div className="muted small-pad">아직 기록이 없습니다.</div>}</div></div>
           <div className="runtime-note"><span className="runtime-dot" />API {health?.status === "ok" ? "정상" : "확인 필요"}<span className="runtime-separator">·</span>{health?.is_mock ? `모의 제공자: ${health.provider_name || "로컬 모의 API"}` : health?.model_configured ? "모델 제공자 연결됨" : "데모 응답 모드"}<span className="runtime-separator">·</span>SQLite 로컬 저장</div>
         </section>}
+        {view === "orchestrator" && <AgentWorkspace
+          prompt={orchestratorPrompt}
+          targets={orchestratorTargets}
+          busy={orchestratorBusy}
+          result={orchestrationResult}
+          onPromptChange={setOrchestratorPrompt}
+          onToggleTarget={toggleOrchestratorTarget}
+          onRun={runOrchestration}
+        />}
       </div>
     </section>
   </main>;
@@ -465,7 +502,7 @@ function auditLabel(action: string) {
     "document.uploaded": "문서 업로드", "document.deleted": "문서 삭제", "memory.created": "기억 추가", "memory.updated": "기억 수정", "memory.deleted": "기억 삭제",
     "memory.preference_changed": "기억 설정 변경", "integration.connected": "도구 연결", "integration.disconnected": "도구 연결 해제",
     "approval.requested": "일정 승인 요청", "approval.executed": "승인된 일정 생성", "approval.rejected": "일정 제안 거절", "conversation.deleted": "대화 삭제",
-    "code.generated": "코드 초안 생성", "image.generated": "그림 생성",
+    "code.generated": "코드 초안 생성", "image.generated": "그림 생성", "orchestrator.completed": "에이전트 작업 위임",
   };
   return labels[action] || action;
 }

@@ -259,3 +259,42 @@ def test_image_generation_saves_mocked_result_and_scopes_file_access(tmp_path, m
     assert client.get(f"/api/images/{image_id}/file", headers=owner_headers).content == mock_png
     assert client.get(f"/api/images/{image_id}/file", headers=other_headers).status_code == 404
     assert client.get("/api/images", headers=owner_headers).json()[0]["id"] == image_id
+
+
+def test_orchestrator_delegates_to_specialist_mocks_without_external_calls(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    headers = signup(client)
+
+    def forbidden_call(*args, **kwargs):
+        raise AssertionError("orchestration must not call external providers")
+
+    monkeypatch.setattr(api.httpx, "post", forbidden_call)
+    monkeypatch.setattr(api, "google_calendar_request", forbidden_call)
+    response = client.post("/api/orchestrator/run", headers=headers, json={
+        "prompt": "다음 주 회의 일정을 잡고, Python 스크립트 코드와 홍보 이미지 컨셉도 준비해줘.",
+    })
+
+    assert response.status_code == 200, response.text
+    result = response.json()
+    assert result["mode"] == "mock"
+    assert result["delegation"] == "parallel"
+    assert result["side_effects"] is False
+    assert [agent["id"] for agent in result["agents"]] == ["calendar", "code", "image"]
+    assert result["agents"][0]["requires_approval"] is True
+    assert result["agents"][1]["execution_enabled"] is False
+    assert result["agents"][2]["generation_requested"] is False
+
+    audit_items = client.get("/api/audit", headers=headers).json()
+    orchestration_audit = next(item for item in audit_items if item["action"] == "orchestrator.completed")
+    assert orchestration_audit["details"]["side_effects"] is False
+
+
+def test_orchestrator_requires_auth_and_rejects_unknown_agents(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    assert client.post("/api/orchestrator/run", json={"prompt": "코드 작업"}).status_code == 401
+    headers = signup(client)
+    invalid = client.post("/api/orchestrator/run", headers=headers, json={
+        "prompt": "코드 작업", "agent_ids": ["calendar", "unknown"],
+    })
+    assert invalid.status_code == 422
+    assert "unknown" in invalid.json()["detail"]
