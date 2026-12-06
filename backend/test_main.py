@@ -266,6 +266,51 @@ def test_image_generation_saves_mocked_result_and_scopes_file_access(tmp_path, m
     assert client.get("/api/images", headers=owner_headers).json()[0]["id"] == image_id
 
 
+def test_generated_image_deletion_requires_confirmation_and_is_user_scoped(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    owner_headers = signup(client)
+    other_headers = signup(client, "other-image-owner@example.com")
+    image_id = "owned-image"
+    image_path = config.GENERATED_DIR / f"{image_id}.png"
+    image_path.write_bytes(b"temporary-test-image")
+    with api.get_db() as conn:
+        owner_token = owner_headers["Authorization"].split(" ", 1)[1]
+        owner_id = conn.execute("SELECT user_id FROM sessions WHERE token_hash=?", (api.hashlib.sha256(owner_token.encode()).hexdigest(),)).fetchone()[0]
+        conn.execute("INSERT INTO generated_images(id,user_id,prompt,stored_path,created_at) VALUES(?,?,?,?,?)", (image_id, owner_id, "temporary test image", str(image_path), api.iso_now()))
+
+    unconfirmed = client.delete(f"/api/images/{image_id}", headers=owner_headers)
+    assert unconfirmed.status_code == 400
+    assert image_path.is_file()
+    forbidden = client.delete(f"/api/images/{image_id}?confirm=true", headers=other_headers)
+    assert forbidden.status_code == 404
+    assert image_path.is_file()
+
+    deleted = client.delete(f"/api/images/{image_id}?confirm=true", headers=owner_headers)
+    assert deleted.status_code == 200 and deleted.json() == {"status": "deleted"}
+    assert not image_path.exists()
+    with api.get_db() as conn:
+        assert conn.execute("SELECT 1 FROM generated_images WHERE id=?", (image_id,)).fetchone() is None
+    assert any(item["action"] == "image.deleted" for item in client.get("/api/audit", headers=owner_headers).json())
+
+
+def test_generated_image_deletion_rejects_paths_outside_generated_directory(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    headers = signup(client)
+    image_id = "outside-image"
+    outside_path = tmp_path / "outside.png"
+    outside_path.write_bytes(b"temporary-outside-test-image")
+    token = headers["Authorization"].split(" ", 1)[1]
+    with api.get_db() as conn:
+        user_id = conn.execute("SELECT user_id FROM sessions WHERE token_hash=?", (api.hashlib.sha256(token.encode()).hexdigest(),)).fetchone()[0]
+        conn.execute("INSERT INTO generated_images(id,user_id,prompt,stored_path,created_at) VALUES(?,?,?,?,?)", (image_id, user_id, "temporary test image", str(outside_path), api.iso_now()))
+
+    response = client.delete(f"/api/images/{image_id}?confirm=true", headers=headers)
+    assert response.status_code == 409
+    assert outside_path.is_file()
+    with api.get_db() as conn:
+        assert conn.execute("SELECT 1 FROM generated_images WHERE id=?", (image_id,)).fetchone() is not None
+
+
 def test_orchestrator_delegates_to_specialist_mocks_without_external_calls(tmp_path, monkeypatch):
     client = make_client(tmp_path, monkeypatch)
     headers = signup(client)

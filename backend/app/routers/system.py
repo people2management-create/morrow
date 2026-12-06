@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import sys
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, StreamingResponse
 from app.shared import *
 from app import config
@@ -108,6 +108,38 @@ def generate_image(payload: ImageInput, user: dict[str, Any] = Depends(current_u
 def list_generated_images(user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
     with get_db() as conn: rows = conn.execute("SELECT id,prompt,created_at FROM generated_images WHERE user_id=? ORDER BY created_at DESC LIMIT 50", (user["id"],)).fetchall()
     return [{**dict(row), "url": f"/api/images/{row['id']}/file"} for row in rows]
+
+
+@router.delete("/api/images/{image_id}")
+def delete_generated_image(image_id: str, confirm: bool = Query(default=False), user: dict[str, Any] = Depends(current_user)) -> dict[str, str]:
+    with get_db() as conn:
+        row = conn.execute("SELECT stored_path FROM generated_images WHERE id=? AND user_id=?", (image_id, user["id"])).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="생성된 그림을 찾을 수 없습니다.")
+        if not confirm:
+            raise HTTPException(status_code=400, detail="삭제를 확인한 뒤 요청해 주세요.")
+
+        generated_root = Path(config.GENERATED_DIR).resolve()
+        stored_path = Path(row["stored_path"])
+        if not stored_path.is_absolute():
+            stored_path = generated_root / stored_path
+        if stored_path.is_symlink():
+            raise HTTPException(status_code=409, detail="안전하지 않은 이미지 경로라 삭제하지 않았습니다.")
+        image_path = stored_path.resolve()
+        try:
+            image_path.relative_to(generated_root)
+        except ValueError:
+            raise HTTPException(status_code=409, detail="이미지 파일이 생성 폴더 밖에 있어 삭제하지 않았습니다.")
+        if image_path.exists() and not image_path.is_file():
+            raise HTTPException(status_code=409, detail="이미지 파일 경로가 올바르지 않아 삭제하지 않았습니다.")
+        if image_path.is_file():
+            image_path.unlink()
+
+        conn.execute("DELETE FROM generated_images WHERE id=? AND user_id=?", (image_id, user["id"]))
+        audit(conn, user["id"], "image.deleted", {"image_id": image_id})
+    return {"status": "deleted"}
+
+
 @router.get("/api/images/{image_id}/file")
 def get_generated_image(image_id: str, user: dict[str, Any] = Depends(current_user)) -> FileResponse:
     with get_db() as conn: row = conn.execute("SELECT stored_path FROM generated_images WHERE id=? AND user_id=?", (image_id, user["id"])).fetchone()

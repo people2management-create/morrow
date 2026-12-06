@@ -107,6 +107,7 @@ export default function Home() {
   const [images, setImages] = useState<GeneratedImage[]>([]);
   const [imagePreviews, setImagePreviews] = useState<Record<string, string>>({});
   const [imageBusy, setImageBusy] = useState(false);
+  const [imageDeleteBusy, setImageDeleteBusy] = useState<string | null>(null);
   const [imageModels, setImageModels] = useState<ImageModelInfo[]>([]);
   const [imageModel, setImageModel] = useState("");
   const [imageElapsed, setImageElapsed] = useState(0);
@@ -403,6 +404,30 @@ export default function Home() {
     finally { setImageBusy(false); }
   }
 
+  async function deleteImage(image: GeneratedImage) {
+    if (!token || imageDeleteBusy) return;
+    const confirmed = window.confirm(`이 이미지를 삭제할까요?\n\n${image.prompt}\n\n삭제 후 복구할 수 없습니다.`);
+    if (!confirmed) return;
+    setImageDeleteBusy(image.id);
+    setError("");
+    try {
+      await api<{ status: string }>(`/api/images/${encodeURIComponent(image.id)}?confirm=true`, token, { method: "DELETE" });
+      const preview = imagePreviews[image.id];
+      if (preview) URL.revokeObjectURL(preview);
+      setImages(current => current.filter(item => item.id !== image.id));
+      setImagePreviews(current => {
+        const next = { ...current };
+        delete next[image.id];
+        return next;
+      });
+      await refreshOther();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "이미지를 삭제하지 못했습니다.");
+    } finally {
+      setImageDeleteBusy(null);
+    }
+  }
+
   async function runOrchestration(event: FormEvent) {
     event.preventDefault();
     if (!token || !orchestratorPrompt.trim() || !orchestratorTargets.length || orchestratorBusy) return;
@@ -507,7 +532,7 @@ export default function Home() {
           <form className="image-prompt-form" onSubmit={generateImage}><label className="field-label">그림 설명<textarea value={imagePrompt} onChange={e => setImagePrompt(e.target.value)} placeholder="예: 새벽의 서울 골목, 비에 젖은 네온사인, 따뜻한 시네마틱 일러스트" rows={4} maxLength={2000} /></label>{imageModels.length > 0 && <label className="field-label">그림 모델<select value={imageModel} onChange={e => chooseImageModel(e.target.value)} disabled={imageBusy}>{imageModels.map(model => <option key={model.id} value={model.id}>{imageModelLabel(model)}</option>)}</select></label>}{imageBusy && <ImageProgress model={imageModels.find(model => model.id === imageModel)} elapsed={imageElapsed} />}<div className="form-footer"><span>{health?.image_generation_configured ? "이미지 API 설정됨 · 생성 요청 시 외부 API 요금이 발생할 수 있습니다." : "이미지 API 자격증명을 설정하면 생성할 수 있습니다."}</span><button className="primary-btn" disabled={!imagePrompt.trim() || !health?.image_generation_configured || imageBusy}>{imageBusy ? "그림 생성 중…" : "그림 생성"}<Icon name="image" /></button></div></form>
           {!health?.image_generation_configured && <div className="info-banner"><span className="info-mark">i</span><p><strong>설정이 필요합니다</strong> 백엔드에 IMAGE_API_KEY를 설정하세요. 제공자에 따라 IMAGE_API_BASE와 IMAGE_MODEL도 지정할 수 있습니다. 자격증명이 없으면 이 앱은 이미지 API를 호출하지 않습니다.</p></div>}
           <div className="section-title-row"><div><h2>저장된 그림</h2><span>{images.length}개</span></div></div>
-          {images.length ? <div className="generated-image-grid">{images.map(image => <article className="generated-image-card" key={image.id}>{imagePreviews[image.id] ? <img src={imagePreviews[image.id]} alt={image.prompt} /> : <div className="image-placeholder">미리보기를 불러오는 중…</div>}<p>{image.prompt}</p>{imagePreviews[image.id] && <a className="text-button" href={imagePreviews[image.id]} download={`generated-${image.id}.png`}>다운로드</a>}</article>)}</div> : <div className="empty-state compact"><div className="empty-state-icon"><Icon name="image" /></div><strong>아직 생성한 그림이 없습니다</strong><span>이미지 제공자를 설정한 뒤 설명을 입력해 보세요.</span></div>}
+          {images.length ? <div className="generated-image-grid">{images.map(image => <article className="generated-image-card" key={image.id}>{imagePreviews[image.id] ? <img src={imagePreviews[image.id]} alt={image.prompt} /> : <div className="image-placeholder">미리보기를 불러오는 중…</div>}<p>{image.prompt}</p><div className="generated-image-actions">{imagePreviews[image.id] && <a className="text-button" href={imagePreviews[image.id]} download={`generated-${image.id}.png`}>다운로드</a>}<button type="button" className="image-delete-button" disabled={imageDeleteBusy !== null} aria-label={`삭제: ${image.prompt}`} onClick={() => void deleteImage(image)}>{imageDeleteBusy === image.id ? "삭제 중…" : "삭제"}</button></div></article>)}</div> : <div className="empty-state compact"><div className="empty-state-icon"><Icon name="image" /></div><strong>아직 생성한 그림이 없습니다</strong><span>이미지 제공자를 설정한 뒤 설명을 입력해 보세요.</span></div>}
         </section>}
 
         {view === "memory" && <section className="page-panel">
