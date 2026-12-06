@@ -1,15 +1,19 @@
 from fastapi.testclient import TestClient
 
 import main as api
+from app import config
+from app.routers import calendar as calendar_routes
+from app.routers import chat as chat_routes
+from app.routers import system as system_routes
 
 
 def make_client(tmp_path, monkeypatch):
-    monkeypatch.setattr(api, "DB_PATH", tmp_path / "test.sqlite3")
-    monkeypatch.setattr(api, "UPLOAD_DIR", tmp_path / "uploads")
-    monkeypatch.setattr(api, "GENERATED_DIR", tmp_path / "generated")
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "test.sqlite3")
+    monkeypatch.setattr(config, "UPLOAD_DIR", tmp_path / "uploads")
+    monkeypatch.setattr(config, "GENERATED_DIR", tmp_path / "generated")
     api.init_db()
-    api.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-    api.GENERATED_DIR.mkdir(parents=True, exist_ok=True)
+    config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    config.GENERATED_DIR.mkdir(parents=True, exist_ok=True)
     return TestClient(api.app)
 
 
@@ -92,7 +96,7 @@ def test_chat_persists_turn_and_carries_web_sources(tmp_path, monkeypatch):
     headers = signup(client)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     monkeypatch.setattr(
-        api,
+        chat_routes,
         "search_web",
         lambda query: [{"title": "검증용 출처", "url": "https://example.org/source", "snippet": "검색 결과 요약"}],
     )
@@ -148,7 +152,7 @@ def test_code_generation_uses_model_and_never_executes_code(tmp_path, monkeypatc
         received["messages"] = messages
         return '```python\nprint("hello")\n```'
 
-    monkeypatch.setattr(api, "call_model", fake_model)
+    monkeypatch.setattr(system_routes, "call_model", fake_model)
     response = client.post("/api/code/generate", headers=headers, json={"language": "python", "prompt": "간단한 인사 출력"})
     assert response.status_code == 200
     assert "숙련된 Python 개발 도우미" in received["messages"][0]["content"]
@@ -185,7 +189,7 @@ def test_google_event_creation_requires_explicit_approval_and_is_idempotent(tmp_
         created_requests.append((method, path, body))
         return api.httpx.Response(201, json={"id": body["id"]})
 
-    monkeypatch.setattr(api, "google_calendar_request", fake_google_request)
+    monkeypatch.setattr(calendar_routes, "google_calendar_request", fake_google_request)
     proposal = client.post("/api/calendar/proposals", headers=headers, json={
         "provider": "google-calendar", "title": "테스트 일정", "starts_at": "2035-01-02T10:00:00+09:00",
         "ends_at": "2035-01-02T11:00:00+09:00", "notes": "테스트", "idempotency_key": "google-test-1",
@@ -269,7 +273,7 @@ def test_orchestrator_delegates_to_specialist_mocks_without_external_calls(tmp_p
         raise AssertionError("orchestration must not call external providers")
 
     monkeypatch.setattr(api.httpx, "post", forbidden_call)
-    monkeypatch.setattr(api, "google_calendar_request", forbidden_call)
+    monkeypatch.setattr(calendar_routes, "google_calendar_request", forbidden_call)
     response = client.post("/api/orchestrator/run", headers=headers, json={
         "prompt": "다음 주 회의 일정을 잡고, Python 스크립트 코드와 홍보 이미지 컨셉도 준비해줘.",
     })

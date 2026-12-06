@@ -7,6 +7,7 @@ PRD를 바탕으로 만든 반응형 개인 AI 작업 공간입니다. 한국어
 ## 구성
 
 - `backend/` — Python 3.11+ / FastAPI / SQLite API
+- `backend/app/` — 앱 조립, 공통 도메인 로직, 기능별 API 라우터 및 SQLite 스키마 마이그레이션
 - `frontend/` — TypeScript / Next.js 16.5 / React 19.2 웹앱
 - 인증은 이메일과 PBKDF2-SHA256 비밀번호 해시를 사용하며, 서버 발급 opaque bearer 세션은 SQLite에 해시 형태로 저장합니다.
 - 각 대화·기억·문서·일정·승인 요청은 계정 ID에 묶여 접근을 분리합니다.
@@ -88,6 +89,8 @@ export IMAGE_MODEL="gpt-image-2.5-sunburst"
 - `FRONTEND_URL` — OAuth 콜백 완료 후 돌려보낼 프런트엔드 URL
 - `GENERATED_IMAGE_DIR` — 생성 이미지 저장 위치 (기본 `backend/data/generated`)
 
+SQLite 스키마는 `backend/app/migrations/`의 순번이 붙은 SQL 파일로 관리합니다. 기존 버전 미기록 DB에 대기 중인 마이그레이션이 적용되면, 적용 전에 DB 파일을 `<DATABASE_PATH 디렉터리>/backups/`에 `*.pre-migration-vNNNN-*.sqlite3` 이름으로 복사합니다. 이 백업은 SQLite 데이터베이스만 포함하며 업로드·생성 파일은 포함하지 않습니다.
+
 ## 테스트 및 빌드
 
 ```bash
@@ -99,6 +102,7 @@ npm run build
 ```
 
 테스트는 인증·계정 격리, 데모 캘린더의 승인 흐름, Google OAuth 설정·범위·상태 생성, Google 일정의 승인 후 생성 및 재시도 중복 방지, 모의 오케스트레이터의 병렬 에이전트 분배와 외부 호출 차단, 코드 응답의 실행 비활성화, 자격증명이 없을 때 이미지 API 미호출, 기억 CRUD, 문서 업로드·삭제를 확인합니다. 테스트는 Google 계정 승인을 시작하거나 유료 이미지 API를 호출하지 않습니다.
+GitHub Actions는 백엔드 테스트와 프런트엔드 타입 검사·프로덕션 빌드를 push 및 pull request에서 실행합니다.
 
 ## 사용 흐름
 

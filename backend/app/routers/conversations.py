@@ -1,0 +1,44 @@
+from __future__ import annotations
+
+from fastapi import APIRouter
+from app.shared import *
+
+router = APIRouter()
+
+@router.get("/api/conversations")
+def list_conversations(q: str = "", user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
+    query = q.strip()
+    with get_db() as conn:
+        if query:
+            rows = conn.execute(
+                "SELECT DISTINCT c.id,c.title,c.created_at,c.updated_at FROM conversations c LEFT JOIN messages m ON m.conversation_id=c.id WHERE c.user_id=? AND (c.title LIKE ? OR m.content LIKE ?) ORDER BY c.updated_at DESC LIMIT 100",
+                (user["id"], f"%{query}%", f"%{query}%"),
+            ).fetchall()
+        else:
+            rows = conn.execute("SELECT id,title,created_at,updated_at FROM conversations WHERE user_id=? ORDER BY updated_at DESC LIMIT 100", (user["id"],)).fetchall()
+    return [dict(row) for row in rows]
+
+
+@router.post("/api/conversations")
+def create_conversation(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    conversation_id = secrets.token_hex(16)
+    with get_db() as conn:
+        conn.execute("INSERT INTO conversations(id,user_id,title,created_at,updated_at) VALUES(?,?,?,?,?)", (conversation_id, user["id"], "새 대화", iso_now(), iso_now()))
+    return {"id": conversation_id, "title": "새 대화"}
+
+
+@router.get("/api/conversations/{conversation_id}/messages")
+def get_messages(conversation_id: str, user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
+    with get_db() as conn:
+        owned_conversation(conn, conversation_id, user["id"])
+        rows = conn.execute("SELECT id,role,content,sources_json,status,created_at FROM messages WHERE conversation_id=? ORDER BY created_at", (conversation_id,)).fetchall()
+    return [{**dict(row), "sources": json.loads(row["sources_json"])} for row in rows]
+
+
+@router.delete("/api/conversations/{conversation_id}")
+def delete_conversation(conversation_id: str, user: dict[str, Any] = Depends(current_user)) -> dict[str, str]:
+    with get_db() as conn:
+        owned_conversation(conn, conversation_id, user["id"])
+        conn.execute("DELETE FROM conversations WHERE id=? AND user_id=?", (conversation_id, user["id"]))
+        audit(conn, user["id"], "conversation.deleted", {"conversation_id": conversation_id})
+    return {"status": "deleted"}
