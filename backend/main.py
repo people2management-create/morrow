@@ -255,6 +255,7 @@ class CodeInput(BaseModel):
 class ImageInput(BaseModel):
     prompt: str = Field(min_length=3, max_length=2000)
     size: str = Field(default="1024x1024", pattern="^(1024x1024|1536x1024|1024x1536)$")
+    model: str | None = Field(default=None, max_length=100)
 
 
 class OrchestratorInput(BaseModel):
@@ -642,20 +643,96 @@ def generate_code_stream(payload: CodeInput, user: dict[str, Any] = Depends(curr
     return StreamingResponse(events(), media_type="text/event-stream", headers=SSE_HEADERS)
 
 
+# Friendly names / speed hints for models of the optional local image shim. Unknown models are shown by id.
+KNOWN_IMAGE_MODELS: dict[str, dict[str, Any]] = {
+    "flux2-klein": {"name": "FLUX.2 Klein", "hint": "균형 잡힌 품질, 약 20초", "eta": 20},
+    "z-image-turbo": {"name": "Z-Image Turbo", "hint": "예쁜 그림, 약 1분 30초", "eta": 90},
+    "sdxl-turbo": {"name": "SDXL-Turbo", "hint": "빠름, 약 3초", "eta": 3},
+    "flux2-klein-hq": {"name": "FLUX.2 Klein 고화질 1024", "hint": "약 40초", "eta": 40},
+    "flux2-klein-q4": {"name": "FLUX.2 Klein 경량(Q4)", "hint": "메모리 절약, 약 20초", "eta": 20, "hidden": True},
+    "flux2-klein-q4-hq": {"name": "FLUX.2 Klein 경량(Q4) 1024", "hint": "약 40초", "eta": 40, "hidden": True},
+}
+DEFAULT_IMAGE_MODEL = "gpt-image-2.5-sunburst"
+
+
+def image_timeout() -> float:
+    try:
+        return max(10.0, float(os.getenv("IMAGE_TIMEOUT", "180")))
+    except ValueError:
+        return 180.0
+
+
+def image_api_base() -> str:
+    base = os.getenv("IMAGE_API_BASE", "https://api.openai.com/v1").rstrip("/")
+    return base[: -len("/images/generations")] if base.endswith("/images/generations") else base
+
+
+def default_image_model() -> str:
+    return os.getenv("IMAGE_MODEL", DEFAULT_IMAGE_MODEL)
+
+
+def image_model_catalog() -> list[dict[str, Any]]:
+    """Models the user may pick. Order: IMAGE_MODELS allowlist, else the provider's /models (only when a
+    custom IMAGE_API_BASE is set), else just IMAGE_MODEL. The default model is always included."""
+    default = default_image_model()
+    entries: list[tuple[str, str | None]] = []
+    configured = [part.strip() for part in os.getenv("IMAGE_MODELS", "").split(",") if part.strip()]
+    if configured:
+        for part in configured:
+            model_id, _, label = part.partition("=")
+            entries.append((model_id.strip(), label.strip() or None))
+    elif os.getenv("IMAGE_API_BASE") and os.getenv("IMAGE_API_KEY"):
+        try:
+            response = httpx.get(image_api_base() + "/models", headers={"Authorization": f"Bearer {os.getenv('IMAGE_API_KEY')}"}, timeout=5)
+            response.raise_for_status()
+            entries = [(str(item["id"]), None) for item in response.json().get("data", []) if item.get("id")]
+        except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+            logger.warning("could not list image models from the provider; using IMAGE_MODEL only")
+    if not any(model_id == default for model_id, _ in entries):
+        entries.insert(0, (default, None))
+    catalog, seen = [], set()
+    for model_id, label in entries:
+        if model_id in seen:
+            continue
+        seen.add(model_id)
+        known = KNOWN_IMAGE_MODELS.get(model_id, {})
+        explicit = bool(configured) and any(p.partition("=")[0].strip() == model_id for p in configured)
+        catalog.append({
+            "id": model_id,
+            "name": label or known.get("name") or model_id,
+            "hint": known.get("hint"),
+            "eta_seconds": known.get("eta"),
+            "default": model_id == default,
+            # redundant variants are accepted by the API but hidden in the UI unless listed in IMAGE_MODELS
+            "hidden": bool(known.get("hidden")) and not explicit and model_id != default,
+        })
+    return catalog
+
+
+@app.get("/api/images/models")
+def list_image_models(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    models = [{k: v for k, v in item.items() if k != "hidden"} for item in image_model_catalog() if not item["hidden"]]
+    return {"default": default_image_model(), "models": models, "timeout_seconds": image_timeout()}
+
+
 @app.post("/api/images/generate")
 def generate_image(payload: ImageInput, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
     api_key = os.getenv("IMAGE_API_KEY")
     if not api_key:
         raise HTTPException(status_code=503, detail="이미지 생성이 설정되지 않았습니다. 서버에 IMAGE_API_KEY를 설정한 뒤 사용해 주세요. 이 요청은 외부 API를 호출하지 않았습니다.")
-    base = os.getenv("IMAGE_API_BASE", "https://api.openai.com/v1").rstrip("/")
-    endpoint = base if base.endswith("/images/generations") else base + "/images/generations"
+    model = default_image_model()
+    if payload.model and payload.model != model:
+        if payload.model not in {item["id"] for item in image_model_catalog()}:
+            raise HTTPException(status_code=400, detail="허용되지 않은 이미지 모델입니다. 모델 목록에서 선택해 주세요. 이 요청은 외부 API를 호출하지 않았습니다.")
+        model = payload.model
+    endpoint = image_api_base() + "/images/generations"
     try:
         response = httpx.post(endpoint, headers={"Authorization": f"Bearer {api_key}"}, json={
-            "model": os.getenv("IMAGE_MODEL", "gpt-image-2.5-sunburst"),
+            "model": model,
             "prompt": payload.prompt.strip(),
             "size": payload.size,
             "n": 1,
-        }, timeout=120)
+        }, timeout=image_timeout())
         response.raise_for_status()
         image_data = response.json()["data"][0]["b64_json"]
         raw = base64.b64decode(image_data, validate=True)
@@ -676,11 +753,11 @@ def generate_image(payload: ImageInput, user: dict[str, Any] = Depends(current_u
     try:
         with get_db() as conn:
             conn.execute("INSERT INTO generated_images(id,user_id,prompt,stored_path,created_at) VALUES(?,?,?,?,?)", (image_id, user["id"], payload.prompt.strip(), str(stored_path), iso_now()))
-            audit(conn, user["id"], "image.generated", {"image_id": image_id, "size": payload.size})
+            audit(conn, user["id"], "image.generated", {"image_id": image_id, "size": payload.size, "model": model})
     except Exception:
         stored_path.unlink(missing_ok=True)
         raise
-    return {"id": image_id, "prompt": payload.prompt.strip(), "size": payload.size, "url": f"/api/images/{image_id}/file", "created_at": iso_now()}
+    return {"id": image_id, "prompt": payload.prompt.strip(), "size": payload.size, "model": model, "url": f"/api/images/{image_id}/file", "created_at": iso_now()}
 
 
 @app.get("/api/images")

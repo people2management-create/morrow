@@ -506,3 +506,86 @@ def test_code_stream_events_and_error(tmp_path, monkeypatch):
     monkeypatch.setattr(api, "stream_model", dead)
     events = parse_sse(client.post("/api/code/generate/stream", headers=headers, json={"prompt": "출력", "language": "python"}).text)
     assert [n for n, _ in events] == ["error"]
+
+
+def _fake_models_response(ids):
+    def fake_get(url, *, headers=None, timeout=None):
+        assert url.endswith("/models")
+        return api.httpx.Response(200, json={"data": [{"id": i} for i in ids]}, request=api.httpx.Request("GET", url))
+    return fake_get
+
+
+def test_image_models_default_to_single_configured_model(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    headers = signup(client)
+    for name in ("IMAGE_API_BASE", "IMAGE_MODELS", "IMAGE_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("IMAGE_MODEL", "gpt-image-test")
+    monkeypatch.setattr(api.httpx, "get", lambda *a, **k: (_ for _ in ()).throw(AssertionError("provider must not be listed for the default OpenAI base")))
+    assert client.get("/api/images/models").status_code == 401
+    data = client.get("/api/images/models", headers=headers).json()
+    assert data["default"] == "gpt-image-test"
+    assert [m["id"] for m in data["models"]] == ["gpt-image-test"] and data["models"][0]["default"] is True
+
+
+def test_image_models_come_from_provider_with_labels_and_hidden_variants(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    headers = signup(client)
+    monkeypatch.setenv("IMAGE_API_BASE", "http://127.0.0.1:18720/v1")
+    monkeypatch.setenv("IMAGE_API_KEY", "dummy")
+    monkeypatch.setenv("IMAGE_MODEL", "flux2-klein")
+    monkeypatch.setattr(api.httpx, "get", _fake_models_response(["sdxl-turbo", "flux2-klein", "flux2-klein-q4", "z-image-turbo", "mystery-model"]))
+    data = client.get("/api/images/models", headers=headers).json()
+    ids = [m["id"] for m in data["models"]]
+    assert ids == ["sdxl-turbo", "flux2-klein", "z-image-turbo", "mystery-model"]  # q4 variant hidden
+    by_id = {m["id"]: m for m in data["models"]}
+    assert by_id["flux2-klein"]["default"] and not by_id["z-image-turbo"]["default"]
+    assert by_id["z-image-turbo"]["name"] == "Z-Image Turbo" and by_id["z-image-turbo"]["eta_seconds"] == 90
+    assert by_id["mystery-model"]["name"] == "mystery-model" and by_id["mystery-model"]["hint"] is None
+
+
+def test_image_models_allowlist_env_overrides_provider_and_adds_default(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    headers = signup(client)
+    monkeypatch.setenv("IMAGE_API_BASE", "http://127.0.0.1:18720/v1")
+    monkeypatch.setenv("IMAGE_API_KEY", "dummy")
+    monkeypatch.setenv("IMAGE_MODEL", "flux2-klein")
+    monkeypatch.setenv("IMAGE_MODELS", "z-image-turbo, flux2-klein-q4=경량 모델")
+    monkeypatch.setattr(api.httpx, "get", lambda *a, **k: (_ for _ in ()).throw(AssertionError("allowlist must not call the provider")))
+    data = client.get("/api/images/models", headers=headers).json()
+    assert [m["id"] for m in data["models"]] == ["flux2-klein", "z-image-turbo", "flux2-klein-q4"]
+    assert data["models"][2]["name"] == "경량 모델"
+
+
+def test_image_generation_uses_selected_model_and_rejects_unknown(tmp_path, monkeypatch):
+    import base64
+
+    client = make_client(tmp_path, monkeypatch)
+    headers = signup(client)
+    monkeypatch.setenv("IMAGE_API_BASE", "http://127.0.0.1:18720/v1")
+    monkeypatch.setenv("IMAGE_API_KEY", "dummy")
+    monkeypatch.setenv("IMAGE_MODEL", "flux2-klein")
+    monkeypatch.setenv("IMAGE_MODELS", "flux2-klein,z-image-turbo")
+    sent = []
+    png = b"\x89PNG\r\n\x1a\nmodel-select"
+
+    def fake_provider(url, *, headers, json, timeout):
+        sent.append((json["model"], timeout))
+        return api.httpx.Response(200, json={"data": [{"b64_json": base64.b64encode(png).decode()}]}, request=api.httpx.Request("POST", url))
+
+    monkeypatch.setattr(api.httpx, "post", fake_provider)
+    default = client.post("/api/images/generate", headers=headers, json={"prompt": "default model"})
+    chosen = client.post("/api/images/generate", headers=headers, json={"prompt": "chosen model", "model": "z-image-turbo"})
+    rejected = client.post("/api/images/generate", headers=headers, json={"prompt": "bad model", "model": "../../evil"})
+    assert default.status_code == chosen.status_code == 200
+    assert default.json()["model"] == "flux2-klein" and chosen.json()["model"] == "z-image-turbo"
+    assert rejected.status_code == 400
+    assert [m for m, _ in sent] == ["flux2-klein", "z-image-turbo"]  # rejected request never reached the provider
+    assert all(timeout >= 150 for _, timeout in sent)
+
+
+def test_image_timeout_is_configurable(monkeypatch):
+    monkeypatch.setenv("IMAGE_TIMEOUT", "240")
+    assert api.image_timeout() == 240
+    monkeypatch.setenv("IMAGE_TIMEOUT", "nonsense")
+    assert api.image_timeout() == 180

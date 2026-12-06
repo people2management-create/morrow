@@ -103,6 +103,15 @@ export IMAGE_MODEL="gpt-image-2.5-sunburst"
 
 호환 제공자에 따라 `IMAGE_API_BASE`와 `IMAGE_MODEL`을 바꾸세요. `IMAGE_API_KEY`는 프런트엔드로 전달되지 않습니다.
 
+#### 그림 모델 선택
+
+그림 생성 화면의 **그림 모델** 드롭다운에서 생성할 때마다 모델을 고를 수 있고, 마지막 선택은 브라우저(localStorage)에 기억됩니다. `GET /api/images/models`가 선택 가능한 목록을 돌려주며, `POST /api/images/generate`는 선택 필드 `model`을 받습니다(목록에 없으면 400, 생략하면 `IMAGE_MODEL`).
+
+- `IMAGE_API_BASE`를 직접 지정하고 `IMAGE_API_KEY`가 있으면 제공자의 `GET <base>/models`에서 목록을 가져옵니다. 기본 OpenAI 주소이면 `IMAGE_MODEL` 하나만 보입니다.
+- `IMAGE_MODELS="flux2-klein,z-image-turbo=Z-Image,sdxl-turbo"`처럼 쉼표 목록(`id` 또는 `id=표시 이름`)을 주면 제공자 목록 대신 그 허용 목록을 씁니다. `IMAGE_MODEL`은 항상 포함됩니다.
+- 알려진 로컬 모델(FLUX.2 Klein, Z-Image Turbo, SDXL-Turbo 등)은 한국어 이름·예상 시간이 표시되고, 중복 변형(Q4)은 `IMAGE_MODELS`에 직접 적지 않으면 숨겨집니다.
+- `IMAGE_TIMEOUT`(초, 기본 180) — 제공자 응답 대기 시간. Z-Image처럼 느린 로컬 모델은 약 1분 30초 걸립니다. 앞단에 프록시가 있다면 그 타임아웃도 3분 이상으로 두세요(Caddy `reverse_proxy`는 기본 무제한, Next 개발/프로덕션 프록시는 `next.config.ts`에서 240초로 설정).
+
 선택 환경 변수:
 
 - `DATABASE_PATH` — SQLite DB 파일 경로 (기본 `backend/data/agent.sqlite3`)
@@ -110,6 +119,7 @@ export IMAGE_MODEL="gpt-image-2.5-sunburst"
 - `CORS_ORIGINS` — 쉼표로 구분한 허용 프런트엔드 origin 목록
 - `NEXT_PUBLIC_API_URL` — 웹앱에서 접근할 백엔드 URL (기본 `http://localhost:8000`)
 - `FRONTEND_URL` — OAuth 콜백 완료 후 돌려보낼 프런트엔드 URL
+- `IMAGE_MODELS`, `IMAGE_TIMEOUT` — 위 "그림 모델 선택" 참고
 - `GENERATED_IMAGE_DIR` — 생성 이미지 저장 위치 (기본 `backend/data/generated`)
 
 ## 테스트 및 빌드
