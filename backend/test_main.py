@@ -1,3 +1,4 @@
+import json
 from fastapi.testclient import TestClient
 
 import main as api
@@ -298,3 +299,210 @@ def test_orchestrator_requires_auth_and_rejects_unknown_agents(tmp_path, monkeyp
     })
     assert invalid.status_code == 422
     assert "unknown" in invalid.json()["detail"]
+
+
+def test_model_call_supports_keyless_local_openai_compatible_server(monkeypatch):
+    captured = {}
+
+    class FakeResponse:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"choices": [{"message": {"content": "ok"}}]}
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        captured.update(url=url, headers=headers, model=json["model"], timeout=timeout)
+        return FakeResponse()
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_API_BASE", "http://127.0.0.1:8181/v1")
+    monkeypatch.setenv("OPENAI_MODEL", "local-model")
+    monkeypatch.setenv("OPENAI_TIMEOUT", "180")
+    monkeypatch.setattr(api.httpx, "post", fake_post)
+    assert api.model_configured()
+    assert api.call_model([{"role": "user", "content": "hi"}]) == "ok"
+    assert captured["url"] == "http://127.0.0.1:8181/v1/chat/completions"
+    assert "Authorization" not in captured["headers"]
+    assert captured["model"] == "local-model"
+    assert captured["timeout"] == 180.0
+
+
+def test_model_call_without_any_configuration_is_disabled(monkeypatch):
+    for name in ("OPENAI_API_KEY", "OPENAI_API_BASE", "OPENAI_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    assert not api.model_configured()
+    assert api.call_model([{"role": "user", "content": "hi"}]) is None
+
+
+def test_extract_query_strips_korean_web_search_prefix():
+    assert api.extract_query("웹에서 검색해줘: 서울 인구") == "서울 인구"
+    assert api.extract_query("검색해줘: python") == "python"
+
+
+# ---- pluggable search ----
+import search_providers as sp
+
+
+def test_merge_results_interleaves_and_dedupes_by_url():
+    a = [{"title": "a1", "url": "https://www.example.com/x/", "snippet": ""}, {"title": "a2", "url": "https://a.test/2", "snippet": ""}]
+    b = [{"title": "b1", "url": "https://example.com/x", "snippet": ""}, {"title": "b2", "url": "https://b.test/2", "snippet": ""}]
+    merged = sp.merge_results([a, b], 10)
+    assert [r["title"] for r in merged] == ["a1", "a2", "b2"]
+    assert len(sp.merge_results([a, b], 2)) == 2
+    encoded = [{"title": "e", "url": "https://namu.wiki/w/%EC%84%9C%EC%9A%B8", "snippet": ""}]
+    decoded = [{"title": "d", "url": "https://namu.wiki/w/서울", "snippet": ""}]
+    assert len(sp.merge_results([encoded, decoded], 10)) == 1
+
+
+def test_search_combines_providers_and_survives_one_failing(monkeypatch):
+    monkeypatch.setenv("SEARCH_PROVIDER", "searxng,duckduckgo")
+    monkeypatch.setitem(sp.PROVIDERS, "searxng", lambda q, n, t: [{"title": "S", "url": "https://s.test/1", "snippet": q}])
+
+    def broken(q, n, t):
+        raise RuntimeError("boom")
+
+    monkeypatch.setitem(sp.PROVIDERS, "duckduckgo", broken)
+    assert [r["title"] for r in sp.search("서울 인구")] == ["S"]
+    monkeypatch.setitem(sp.PROVIDERS, "duckduckgo", lambda q, n, t: [{"title": "D", "url": "https://d.test/1", "snippet": ""}])
+    assert [r["title"] for r in sp.search("서울 인구")] == ["S", "D"]
+
+
+def test_search_falls_back_to_instant_answer_when_everything_is_empty(monkeypatch):
+    monkeypatch.setenv("SEARCH_PROVIDER", "searxng,duckduckgo")
+    monkeypatch.setitem(sp.PROVIDERS, "searxng", lambda q, n, t: [])
+    monkeypatch.setitem(sp.PROVIDERS, "duckduckgo", lambda q, n, t: [])
+    monkeypatch.setattr(sp, "_instant", lambda q, n, t: [{"title": "I", "url": "https://i.test/1", "snippet": ""}])
+    assert [r["title"] for r in sp.search("x")] == ["I"]
+
+
+def test_searxng_provider_uses_json_api(monkeypatch):
+    seen = {}
+
+    class FakeResponse:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"results": [{"title": " 서울  인구 ", "url": "https://kosis.kr/a", "content": "9,579,177명"}, {"title": "bad", "url": "javascript:alert(1)"}]}
+
+    def fake_get(url, params=None, timeout=None, headers=None):
+        seen.update(url=url, params=params)
+        return FakeResponse()
+
+    monkeypatch.setenv("SEARXNG_URL", "http://127.0.0.1:10020/")
+    monkeypatch.setattr(sp.httpx, "get", fake_get)
+    results = sp._searxng("서울 인구", 6, 5)
+    assert seen["url"] == "http://127.0.0.1:10020/search" and seen["params"]["format"] == "json"
+    assert results == [{"title": "서울 인구", "url": "https://kosis.kr/a", "snippet": "9,579,177명"}]
+
+
+def test_selected_providers_default_and_aliases(monkeypatch):
+    monkeypatch.delenv("SEARCH_PROVIDER", raising=False)
+    assert sp.selected_providers() == ["searxng", "duckduckgo"]
+    monkeypatch.setenv("SEARCH_PROVIDER", "ddgs, brave,nope,duckduckgo")
+    assert sp.selected_providers() == ["duckduckgo", "brave"]
+
+
+# ---- streaming ----
+def parse_sse(text):
+    events = []
+    for block in text.strip().split("\n\n"):
+        lines = block.split("\n")
+        events.append((lines[0].removeprefix("event: "), json.loads(lines[1].removeprefix("data: "))))
+    return events
+
+
+def test_stream_model_parses_openai_sse_chunks(monkeypatch):
+    class FakeStream:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def raise_for_status(self):
+            pass
+
+        def iter_lines(self):
+            yield 'data: {"choices":[{"delta":{"role":"assistant"}}]}'
+            yield 'data: {"choices":[{"delta":{"reasoning_content":"hmm"}}]}'
+            yield 'data: {"choices":[{"delta":{"content":"안녕"}}]}'
+            yield ""
+            yield 'data: {"choices":[{"delta":{"content":"하세요"}}]}'
+            yield "data: [DONE]"
+            yield 'data: {"choices":[{"delta":{"content":"ignored"}}]}'
+
+    captured = {}
+
+    def fake_stream(method, url, headers=None, json=None, timeout=None):
+        captured.update(json=json, headers=headers)
+        return FakeStream()
+
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_API_BASE", "http://127.0.0.1:8181/v1")
+    monkeypatch.setattr(api.httpx, "stream", fake_stream)
+    assert "".join(api.stream_model([{"role": "user", "content": "hi"}])) == "안녕하세요"
+    assert captured["json"]["stream"] is True and "Authorization" not in captured["headers"]
+
+
+def test_chat_stream_emits_events_and_persists_message(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    headers = signup(client)
+    monkeypatch.setenv("OPENAI_API_BASE", "http://127.0.0.1:8181/v1")
+    monkeypatch.setattr(api, "stream_model", lambda messages, image_paths=None: iter(["안녕", "하세요"]))
+    response = client.post("/api/chat/stream", headers=headers, json={"content": "인사해줘"})
+    assert response.status_code == 200 and response.headers["content-type"].startswith("text/event-stream")
+    events = parse_sse(response.text)
+    assert [name for name, _ in events] == ["meta", "delta", "delta", "done"]
+    done = events[-1][1]
+    assert done["message"]["content"] == "안녕하세요" and done["conversation_id"] == events[0][1]["conversation_id"]
+    history = client.get(f"/api/conversations/{done['conversation_id']}/messages", headers=headers).json()
+    assert [m["role"] for m in history] == ["user", "assistant"] and history[-1]["content"] == "안녕하세요"
+
+
+def test_chat_stream_keeps_partial_answer_and_falls_back_when_model_is_down(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    headers = signup(client)
+    monkeypatch.setenv("OPENAI_API_BASE", "http://127.0.0.1:8181/v1")
+
+    def partial(messages, image_paths=None):
+        yield "앞부분"
+        raise RuntimeError("connection lost")
+
+    monkeypatch.setattr(api, "stream_model", partial)
+    events = parse_sse(client.post("/api/chat/stream", headers=headers, json={"content": "hi"}).text)
+    assert events[-1][0] == "done" and events[-1][1]["message"]["content"].startswith("앞부분")
+
+    def dead(messages, image_paths=None):
+        raise RuntimeError("down")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(api, "stream_model", dead)
+    events = parse_sse(client.post("/api/chat/stream", headers=headers, json={"content": "hi"}).text)
+    assert events[-1][0] == "done" and "모델 제공자에 연결하지 못했습니다" in events[-1][1]["message"]["content"]
+
+
+def test_chat_stream_requires_auth_and_ownership(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    assert client.post("/api/chat/stream", json={"content": "hi"}).status_code == 401
+    owner, other = signup(client), signup(client, "other@example.com")
+    conversation = client.post("/api/conversations", headers=owner).json()
+    response = client.post("/api/chat/stream", headers=other, json={"content": "hi", "conversation_id": conversation["id"]})
+    assert response.status_code == 404
+
+
+def test_code_stream_events_and_error(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    headers = signup(client)
+    monkeypatch.setattr(api, "stream_model", lambda messages, image_paths=None: iter(["```python\n", "print(1)\n```"]))
+    events = parse_sse(client.post("/api/code/generate/stream", headers=headers, json={"prompt": "출력", "language": "python"}).text)
+    assert [n for n, _ in events] == ["delta", "delta", "done"] and events[-1][1]["answer"].endswith("```")
+
+    def dead(messages, image_paths=None):
+        raise RuntimeError("down")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(api, "stream_model", dead)
+    events = parse_sse(client.post("/api/code/generate/stream", headers=headers, json={"prompt": "출력", "language": "python"}).text)
+    assert [n for n, _ in events] == ["error"]

@@ -51,6 +51,30 @@ export OPENAI_API_BASE="https://api.openai.com/v1"
 export OPENAI_MODEL="gpt-4o-mini"
 ```
 
+### 로컬 모델(llama.cpp / Ollama / LM Studio)
+
+API 키 없이 `OPENAI_API_BASE`(예: `http://127.0.0.1:8181/v1`)와 `OPENAI_MODEL`만 지정해도 모델이 설정된 것으로 취급합니다. 느린 로컬 모델을 위해 `OPENAI_TIMEOUT`(초, 기본 35)을 늘릴 수 있습니다. 스트리밍 응답에서는 전체 시간이 아니라 다음 토큰을 기다리는 최대 시간으로 적용됩니다. 전체 예시는 `backend/.env.example`을 참고하세요.
+
+### 스트리밍 응답 (SSE)
+
+- `POST /api/chat/stream` — `/api/chat/send`와 같은 입력, `text/event-stream` 응답. 이벤트: `meta`(conversation_id, sources) → `delta`(text) 반복 → `done`(저장된 assistant 메시지; `/api/chat/send` 응답과 같은 형태). 완성된 답변은 스트림이 끝날 때 대화 기록에 저장됩니다.
+- `POST /api/code/generate/stream` — 코드 초안 스트리밍. 이벤트: `delta` → `done`(answer) 또는 `error`.
+- 기존 `/api/chat/send`, `/api/code/generate`는 그대로 유지됩니다(비스트리밍). 웹앱 채팅과 코드 화면은 스트리밍 엔드포인트를 사용합니다.
+
+### 웹 검색 제공자
+
+`SEARCH_PROVIDER`(쉼표 구분, 기본 `searxng,duckduckgo`)에 나열한 제공자를 **동시에** 조회해 URL 기준으로 중복을 제거하고 번갈아 합칩니다. 한 곳이 실패하거나 시간 초과되어도 나머지 결과를 사용하고, 모두 비면 DuckDuckGo Instant Answer로 마지막 대체합니다.
+
+| 제공자 | 설정 | 비고 |
+|---|---|---|
+| `searxng` | `SEARXNG_URL` | 자체 SearXNG의 JSON API 사용 (`settings.yml`의 `search.formats`에 `json` 필요). 무료 |
+| `duckduckgo` | 없음 | `ddgs` 라이브러리, API 키 불필요. 무료 |
+| `brave` | `BRAVE_API_KEY` | 선택 사항 |
+| `tavily` | `TAVILY_API_KEY` | 선택 사항 |
+| `instant` | 없음 | 예전 Instant Answer API(영어 위주) |
+
+추가 변수: `SEARCH_TIMEOUT`(제공자별 초, 기본 8), `SEARCH_MAX_RESULTS`(기본 6), `SEARCH_LANGUAGE`(기본 `ko-KR`), `SEARCH_REGION`(기본 `kr-kr`).
+
 호환 제공자에서는 `OPENAI_API_BASE`를 해당 제공자의 `/v1` API 루트로 바꾸고, 사용 가능한 모델 이름을 `OPENAI_MODEL`로 지정하세요. API 키나 토큰은 로그·모델 프롬프트에 기록하지 않습니다.
 
 ### Google Calendar OAuth

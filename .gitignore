@@ -27,3 +27,7 @@ debug-browser.png
 mock-provider-demo.png
 
 .DS_Store
+
+# Example env files are tracked
+!.env.example
+!**/.env.example

@@ -6,3 +6,4 @@ email-validator>=2.1
 pypdf>=5.0
 cryptography>=43.0
 pytest>=8.0
+ddgs>=9.0
