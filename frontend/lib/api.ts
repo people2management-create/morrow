@@ -9,7 +9,15 @@ export type Memory = { id: string; content: string; source: string; created_at: 
 export type CalendarEvent = { id: string; title: string; starts_at: string; ends_at: string; notes: string; created_at: string };
 export type Approval = { id: string; kind: string; status: "pending" | "approved" | "rejected"; payload: { title: string; starts_at: string; ends_at: string; notes: string; destination: string; reversible: boolean }; result?: { message?: string }; created_at: string };
 export type Integration = { provider: string; name: string; connected: boolean; configured?: boolean; scopes: string[]; is_demo: boolean; notice: string; updated_at?: string | null };
-export type GeneratedImage = { id: string; prompt: string; url: string; created_at: string; size?: string };
+export type GeneratedImage = { id: string; prompt: string; url: string; created_at: string; size?: string; model?: string };
+export type ImageModelInfo = { id: string; name: string; hint: string | null; eta_seconds: number | null; default: boolean };
+export type ImageModelList = { default: string; models: ImageModelInfo[]; timeout_seconds: number };
+export const IMAGE_MODEL_STORAGE_KEY = "morrow.imageModel";
+/** "FLUX.2 Klein (기본, 균형 잡힌 품질, 약 20초)" style label for the model dropdown. */
+export function imageModelLabel(model: ImageModelInfo): string {
+  const notes = [model.default ? "기본" : null, model.hint].filter(Boolean).join(", ");
+  return notes ? `${model.name} (${notes})` : model.name;
+}
 export type AuditItem = { id: string; action: string; details: Record<string, unknown>; created_at: string };
 export type OrchestratorAgentId = "calendar" | "code" | "image";
 export type OrchestratorAgent = {
@@ -49,6 +57,48 @@ export async function api<T>(path: string, token?: string | null, init: RequestI
   }
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
+}
+
+export async function streamApi(
+  path: string,
+  token: string | null | undefined,
+  body: unknown,
+  onEvent: (event: string, data: any) => void,
+): Promise<void> {
+  const headers = new Headers({ "Content-Type": "application/json", Accept: "text/event-stream" });
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const response = await fetch(`${API_BASE}${path}`, { method: "POST", headers, body: JSON.stringify(body), cache: "no-store" });
+  if (!response.ok || !response.body) {
+    let message = `요청에 실패했습니다 (${response.status})`;
+    try {
+      const data = await response.json();
+      message = data.detail || message;
+    } catch {}
+    throw new Error(message);
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  const dispatch = (block: string) => {
+    let event = "message";
+    const dataLines: string[] = [];
+    for (const line of block.split("\n")) {
+      if (line.startsWith("event:")) event = line.slice(6).trim();
+      else if (line.startsWith("data:")) dataLines.push(line.slice(5).trimStart());
+    }
+    if (dataLines.length) onEvent(event, JSON.parse(dataLines.join("\n")));
+  };
+  for (;;) {
+    const { value, done } = await reader.read();
+    buffer += decoder.decode(value, { stream: !done });
+    let boundary: number;
+    while ((boundary = buffer.indexOf("\n\n")) >= 0) {
+      dispatch(buffer.slice(0, boundary));
+      buffer = buffer.slice(boundary + 2);
+    }
+    if (done) break;
+  }
+  if (buffer.trim()) dispatch(buffer);
 }
 
 export function formatDate(value: string, options?: Intl.DateTimeFormatOptions) {

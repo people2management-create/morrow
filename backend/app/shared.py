@@ -4,6 +4,7 @@ import base64
 import hashlib
 import html
 import json
+import logging
 import mimetypes
 import os
 import re
@@ -27,6 +28,9 @@ from pydantic import BaseModel, EmailStr, Field
 from app.config import *
 from app.database import get_db, init_db
 from agent_orchestrator import AGENT_CATALOG, run_orchestrator
+import search_providers
+
+logger = logging.getLogger("morrow.backend")
 
 security = HTTPBearer(auto_error=False)
 
@@ -70,6 +74,7 @@ class CodeInput(BaseModel):
 class ImageInput(BaseModel):
     prompt: str = Field(min_length=3, max_length=2000)
     size: str = Field(default="1024x1024", pattern="^(1024x1024|1536x1024|1024x1536)$")
+    model: str | None = Field(default=None, max_length=100)
 
 class OrchestratorInput(BaseModel):
     prompt: str = Field(min_length=1, max_length=8000)
@@ -207,37 +212,25 @@ def is_search_request(text: str) -> bool:
     return bool(re.search(r"검색|찾아|최신|출처|자료 조사|뉴스|비교해 ?줘", text, re.I))
 
 def search_web(query: str) -> list[dict[str, str]]:
-    """DuckDuckGo Instant Answer adapter; returns only public links/snippets, never executes page instructions."""
-    url = "https://api.duckduckgo.com/?" + urlencode({"q": query, "format": "json", "no_html": "1", "skip_disambig": "1"})
-    try:
-        response = httpx.get(url, timeout=8, headers={"User-Agent": "PersonalAgentMVP/0.1"})
-        response.raise_for_status()
-        body = response.json()
-        results: list[dict[str, str]] = []
-        if body.get("AbstractURL"):
-            results.append({"title": body.get("Heading") or "요약", "url": body["AbstractURL"], "snippet": body.get("AbstractText", "")})
-        def add_topics(topics: list[Any]) -> None:
-            for item in topics:
-                if len(results) >= 6:
-                    return
-                if isinstance(item, dict) and item.get("FirstURL"):
-                    results.append({"title": item.get("Text", "검색 결과").split(" - ")[0][:150], "url": item["FirstURL"], "snippet": item.get("Text", "")})
-                elif isinstance(item, dict) and isinstance(item.get("Topics"), list):
-                    add_topics(item["Topics"])
-        add_topics(body.get("RelatedTopics", []))
-        unique: dict[str, dict[str, str]] = {}
-        for item in results:
-            unique[item["url"]] = item
-        return list(unique.values())[:6]
-    except Exception:
-        return []
+    return search_providers.search(query)
 
 def call_model(messages: list[dict[str, Any]], image_paths: list[Path] | None = None) -> str | None:
-    api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key:
+    if not model_configured():
         return None
+    endpoint = "(unknown)"
+    try:
+        endpoint, headers, body = _model_request(messages, image_paths)
+        response = httpx.post(endpoint, headers=headers, json=body, timeout=model_timeout())
+        response.raise_for_status()
+        return response.json()["choices"][0]["message"]["content"]
+    except Exception as exc:
+        logger.warning("model call to %s failed: %s: %s", endpoint, type(exc).__name__, exc)
+        return None
+
+
+def _model_request(messages: list[dict[str, Any]], image_paths: list[Path] | None = None, stream: bool = False) -> tuple[str, dict[str, str], dict[str, Any]]:
+    api_key = os.getenv("OPENAI_API_KEY")
     base = os.getenv("OPENAI_API_BASE") or os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1"
-    model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
     endpoint = base.rstrip("/")
     if not endpoint.endswith("/chat/completions"):
         endpoint += "/chat/completions"
@@ -249,15 +242,43 @@ def call_model(messages: list[dict[str, Any]], image_paths: list[Path] | None = 
             encoded = base64.b64encode(image_path.read_bytes()).decode()
             content.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{encoded}"}})
         prepared[-1] = {**prepared[-1], "content": content}
-    try:
-        response = httpx.post(endpoint, headers={"Authorization": f"Bearer {api_key}"}, json={"model": model, "messages": prepared, "temperature": 0.4}, timeout=35)
+    headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
+    body: dict[str, Any] = {"model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"), "messages": prepared, "temperature": 0.4}
+    if stream:
+        body["stream"] = True
+    return endpoint, headers, body
+
+
+def stream_model(messages: list[dict[str, Any]], image_paths: list[Path] | None = None):
+    if not model_configured():
+        raise RuntimeError("model is not configured")
+    endpoint, headers, body = _model_request(messages, image_paths, stream=True)
+    timeout = httpx.Timeout(connect=10.0, read=model_timeout(), write=30.0, pool=10.0)
+    with httpx.stream("POST", endpoint, headers=headers, json=body, timeout=timeout) as response:
         response.raise_for_status()
-        return response.json()["choices"][0]["message"]["content"]
-    except Exception:
-        return None
+        for line in response.iter_lines():
+            if not line.startswith("data:"):
+                continue
+            data = line[5:].strip()
+            if data == "[DONE]":
+                return
+            try:
+                choice = (json.loads(data).get("choices") or [{}])[0]
+            except (ValueError, TypeError):
+                continue
+            delta = (choice.get("delta") or {}).get("content")
+            if delta:
+                yield delta
+
+
+def sse(event: str, data: dict[str, Any]) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+SSE_HEADERS = {"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no", "Connection": "keep-alive"}
 
 def extract_query(text: str) -> str:
-    cleaned = re.sub(r"^(?:웹\s*)?(?:검색|찾아|조사|알아봐)\s*(?:해줘|주세요|줘)?[,: ]*", "", text.strip(), flags=re.I)
+    cleaned = re.sub(r"^(?:웹(?:에서)?\s*)?(?:검색|찾아|조사|알아봐)\s*(?:해줘|주세요|줘)?[,: ]*", "", text.strip(), flags=re.I)
     return cleaned[:300] or text[:300]
 
 def extract_document(filename: str, data: bytes) -> tuple[str, list[dict[str, Any]]]:

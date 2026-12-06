@@ -4,8 +4,8 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "re
 import { ArrowRight, ArrowUp, Brain, CalendarDays, Check, Code2, Image, LockKeyhole, MessageSquareText, Paperclip, Plus, Search, Settings2, Sparkles, X, type LucideIcon } from "lucide-react";
 import AgentWorkspace from "./AgentWorkspace";
 import {
-  API_BASE, api, Approval, AuditItem, CalendarEvent, Conversation, DocumentItem, formatBytes,
-  formatDate, GeneratedImage, Integration, Memory, Message, OrchestratorAgentId, OrchestratorRun, User,
+  API_BASE, api, streamApi, Approval, AuditItem, CalendarEvent, Conversation, DocumentItem, formatBytes,
+  formatDate, GeneratedImage, ImageModelInfo, ImageModelList, imageModelLabel, IMAGE_MODEL_STORAGE_KEY, Integration, Memory, Message, OrchestratorAgentId, OrchestratorRun, User,
 } from "@/lib/api";
 
 type View = "chat" | "orchestrator" | "memory" | "calendar" | "code" | "images" | "settings";
@@ -61,6 +61,17 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: (token: string, user
   </main>;
 }
 
+function ImageProgress({ model, elapsed }: { model?: ImageModelInfo; elapsed: number }) {
+  const eta = model?.eta_seconds ?? 30;
+  const percent = Math.min(95, Math.round((elapsed / (eta + 10)) * 100));
+  const over = elapsed > eta + 10;
+  return <div className="image-progress" role="status" aria-live="polite">
+    <div className="image-progress-bar"><span style={{ width: `${over ? 95 : percent}%` }} className={over ? "indeterminate" : ""} /></div>
+    <p><strong>{model?.name ?? "그림"} 생성 중… {elapsed}초 경과</strong>{" "}
+      {over ? "예상보다 조금 더 걸리고 있어요. 이 화면을 닫지 말고 기다려 주세요." : `보통 약 ${eta}초 걸립니다. 모델을 바꿨다면 불러오는 데 10~20초가 더 걸릴 수 있어요.`}</p>
+  </div>;
+}
+
 export default function Home() {
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
@@ -96,6 +107,9 @@ export default function Home() {
   const [images, setImages] = useState<GeneratedImage[]>([]);
   const [imagePreviews, setImagePreviews] = useState<Record<string, string>>({});
   const [imageBusy, setImageBusy] = useState(false);
+  const [imageModels, setImageModels] = useState<ImageModelInfo[]>([]);
+  const [imageModel, setImageModel] = useState("");
+  const [imageElapsed, setImageElapsed] = useState(0);
   const [orchestratorPrompt, setOrchestratorPrompt] = useState("");
   const [orchestratorTargets, setOrchestratorTargets] = useState<OrchestratorAgentId[]>(["calendar", "code", "image"]);
   const [orchestrationResult, setOrchestrationResult] = useState<OrchestratorRun | null>(null);
@@ -159,6 +173,26 @@ export default function Home() {
   useEffect(() => {
     if (!token) return;
     let active = true;
+    api<ImageModelList>("/api/images/models", token).then(list => {
+      if (!active) return;
+      setImageModels(list.models);
+      let saved = "";
+      try { saved = window.localStorage.getItem(IMAGE_MODEL_STORAGE_KEY) || ""; } catch {}
+      setImageModel(list.models.some(model => model.id === saved) ? saved : list.default);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [token]);
+
+  useEffect(() => {
+    if (!imageBusy) { setImageElapsed(0); return; }
+    const started = Date.now();
+    const timer = window.setInterval(() => setImageElapsed(Math.floor((Date.now() - started) / 1000)), 500);
+    return () => window.clearInterval(timer);
+  }, [imageBusy]);
+
+  useEffect(() => {
+    if (!token) return;
+    let active = true;
     api<GeneratedImage[]>("/api/images", token).then(async items => {
       if (!active) return;
       setImages(items);
@@ -209,14 +243,28 @@ export default function Home() {
     setSending(true); setError(""); setDraft("");
     const optimistic: Message = { id: `local-${Date.now()}`, role: "user", content, sources: [], created_at: new Date().toISOString() };
     setMessages(prev => [...prev, optimistic]);
+    const streamId = `stream-${Date.now()}`;
+    let finalMessage: Message | null = null;
+    let streamConversationId: string | null = null;
     try {
-      const result = await api<{ conversation_id: string; message: Message }>("/api/chat/send", token, { method: "POST", body: JSON.stringify({ conversation_id: activeId, content, document_ids: selectedDocs }) });
-      if (result.conversation_id !== activeId) setActiveId(result.conversation_id);
-      setMessages(prev => [...prev.filter(item => item.id !== optimistic.id), optimistic, result.message]);
+      await streamApi("/api/chat/stream", token, { conversation_id: activeId, content, document_ids: selectedDocs }, (name, data) => {
+        if (name === "meta") {
+          streamConversationId = data.conversation_id;
+          setMessages(prev => [...prev, { id: streamId, role: "assistant", content: "", sources: data.sources || [], status: "streaming", created_at: new Date().toISOString() }]);
+        } else if (name === "delta") {
+          setMessages(prev => prev.map(item => item.id === streamId ? { ...item, content: item.content + data.text } : item));
+        } else if (name === "done") {
+          finalMessage = data.message;
+        }
+      });
+      if (!finalMessage) throw new Error("응답이 완료되기 전에 연결이 끊어졌습니다.");
+      const doneMessage: Message = finalMessage;
+      if (streamConversationId && streamConversationId !== activeId) setActiveId(streamConversationId);
+      setMessages(prev => [...prev.filter(item => item.id !== optimistic.id && item.id !== streamId), optimistic, doneMessage]);
       await refreshConversations();
       setSelectedDocs([]); await refreshOther();
     } catch (err) {
-      setMessages(prev => prev.filter(item => item.id !== optimistic.id)); setDraft(content);
+      setMessages(prev => prev.filter(item => item.id !== optimistic.id && item.id !== streamId)); setDraft(content);
       setError(err instanceof Error ? err.message : "메시지를 보내지 못했습니다.");
     } finally { setSending(false); }
   }
@@ -313,10 +361,16 @@ export default function Home() {
     if (!token || !codePrompt.trim() || codeBusy) return;
     setCodeBusy(true); setError("");
     try {
-      const result = await api<{ answer: string; language: string }>("/api/code/generate", token, { method: "POST", body: JSON.stringify({ prompt: codePrompt.trim(), language: codeLanguage }) });
-      setCodeAnswer(result.answer);
-      const match = result.answer.match(/```[^\n]*\n([\s\S]*?)```/);
-      setCodeDraft(match?.[1]?.trim() || result.answer);
+      let answer = "";
+      setCodeAnswer(""); setCodeDraft("");
+      await streamApi("/api/code/generate/stream", token, { prompt: codePrompt.trim(), language: codeLanguage }, (name, data) => {
+        if (name === "delta") { answer += data.text; setCodeAnswer(answer); }
+        else if (name === "done") { answer = data.answer; }
+        else if (name === "error") { throw new Error(data.detail || "코드 초안을 만들지 못했습니다."); }
+      });
+      setCodeAnswer(answer);
+      const match = answer.match(/```[^\n]*\n([\s\S]*?)```/);
+      setCodeDraft(match?.[1]?.trim() || answer);
       await refreshOther();
     } catch (err) { setError(err instanceof Error ? err.message : "코드 초안을 만들지 못했습니다."); }
     finally { setCodeBusy(false); }
@@ -328,12 +382,17 @@ export default function Home() {
     catch { setError("클립보드에 복사하지 못했습니다. 코드 편집기에서 직접 선택해 복사해 주세요."); }
   }
 
+  function chooseImageModel(id: string) {
+    setImageModel(id);
+    try { window.localStorage.setItem(IMAGE_MODEL_STORAGE_KEY, id); } catch {}
+  }
+
   async function generateImage(event: FormEvent) {
     event.preventDefault();
     if (!token || !imagePrompt.trim() || imageBusy) return;
     setImageBusy(true); setError("");
     try {
-      const result = await api<GeneratedImage>("/api/images/generate", token, { method: "POST", body: JSON.stringify({ prompt: imagePrompt.trim(), size: "1024x1024" }) });
+      const result = await api<GeneratedImage>("/api/images/generate", token, { method: "POST", body: JSON.stringify({ prompt: imagePrompt.trim(), size: "1024x1024", ...(imageModel ? { model: imageModel } : {}) }) });
       const response = await fetch(`${API_BASE}${result.url}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
       if (!response.ok) throw new Error("생성된 이미지를 불러오지 못했습니다.");
       const preview = URL.createObjectURL(await response.blob());
@@ -424,7 +483,7 @@ export default function Home() {
             <button onClick={() => fileInput.current?.click()}><span className="suggestion-icon blue">▤</span><span><strong>문서 요약</strong><small>PDF·텍스트 파일 이해</small></span><Icon name="arrow" /></button>
             <button onClick={() => { setView("calendar"); if (!integration?.connected) setError(integration?.configured ? "Google Calendar를 먼저 연결해 주세요." : "Google OAuth 설정이 필요합니다."); }}><span className="suggestion-icon green">◷</span><span><strong>일정 정리</strong><small>승인 후 일정 반영</small></span><Icon name="arrow" /></button>
             <button onClick={() => setView("memory")}><span className="suggestion-icon amber">✳</span><span><strong>나에 대해 기억하기</strong><small>직접 확인하고 관리</small></span><Icon name="arrow" /></button>
-          </div></div> : <div className="message-scroll"><div className="thread-heading"><span className="thread-kicker">대화</span><h2>{activeConversation?.title || "새 대화"}</h2></div>{messages.map(message => <article key={message.id} className={`message-row ${message.role}`}><div className={`message-avatar ${message.role}`}>{message.role === "assistant" ? <BrandMark /> : user.email.slice(0, 1).toUpperCase()}</div><div className="message-body"><div className="message-meta"><strong>{message.role === "assistant" ? "morrow" : "나"}</strong><time>{formatDate(message.created_at, { hour: "2-digit", minute: "2-digit" })}</time></div><div className="message-content">{message.content}</div>{message.sources?.length > 0 && <div className="sources-block"><div className="sources-title">참고한 출처 <span>{message.sources.length}</span></div><div className="source-list">{message.sources.map((source, index) => <a key={`${source.url || source.document_id}-${index}`} href={source.url || (source.document_id ? `#document-${source.document_id}` : undefined)} target={source.url ? "_blank" : undefined} rel="noreferrer" className="source-card"><span className="source-number">{source.index || index + 1}</span><span><strong>{source.title}</strong><small>{source.url || "업로드한 문서"}</small></span><Icon name="arrow" /></a>)}</div></div>}</div></article>)}{sending && <div className="typing-row"><div className="message-avatar assistant"><BrandMark /></div><div className="typing-dots"><i /><i /><i /><span>응답을 준비하고 있어요</span></div></div>}<div ref={bottomRef} /></div>}
+          </div></div> : <div className="message-scroll"><div className="thread-heading"><span className="thread-kicker">대화</span><h2>{activeConversation?.title || "새 대화"}</h2></div>{messages.map(message => <article key={message.id} className={`message-row ${message.role}`}><div className={`message-avatar ${message.role}`}>{message.role === "assistant" ? <BrandMark /> : user.email.slice(0, 1).toUpperCase()}</div><div className="message-body"><div className="message-meta"><strong>{message.role === "assistant" ? "morrow" : "나"}</strong><time>{formatDate(message.created_at, { hour: "2-digit", minute: "2-digit" })}</time></div><div className="message-content">{message.content}</div>{message.sources?.length > 0 && <div className="sources-block"><div className="sources-title">참고한 출처 <span>{message.sources.length}</span></div><div className="source-list">{message.sources.map((source, index) => <a key={`${source.url || source.document_id}-${index}`} href={source.url || (source.document_id ? `#document-${source.document_id}` : undefined)} target={source.url ? "_blank" : undefined} rel="noreferrer" className="source-card"><span className="source-number">{source.index || index + 1}</span><span><strong>{source.title}</strong><small>{source.url || "업로드한 문서"}</small></span><Icon name="arrow" /></a>)}</div></div>}</div></article>)}{sending && !messages.some(item => item.status === "streaming" && item.content) && <div className="typing-row"><div className="message-avatar assistant"><BrandMark /></div><div className="typing-dots"><i /><i /><i /><span>응답을 준비하고 있어요</span></div></div>}<div ref={bottomRef} /></div>}
           <div className="composer-wrap"><div className="composer-hint"><span className="hint-dot" /> 외부 작업은 미리 확인하고 승인한 뒤에만 실행돼요.</div><form className="composer" onSubmit={sendMessage}>
             {selectedDocs.length > 0 && <div className="selected-files">{documents.filter(doc => selectedDocs.includes(doc.id)).map(doc => <span className="file-chip" key={doc.id}><span className="file-chip-dot" />{doc.file_name}<button type="button" onClick={() => setSelectedDocs(prev => prev.filter(id => id !== doc.id))} aria-label="첨부 해제"><Icon name="close" /></button></span>)}</div>}
             <textarea value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendMessage(); } }} placeholder="무엇이든 물어보세요…" rows={2} aria-label="메시지 입력" />
@@ -445,7 +504,7 @@ export default function Home() {
 
         {view === "images" && <section className="page-panel">
           <div className="page-heading"><div><div className="eyebrow">IMAGE STUDIO</div><h1>그림 생성</h1><p>텍스트 설명으로 이미지를 만들고 이 계정의 저장된 결과를 확인합니다.</p></div><span className="page-icon image-icon"><Icon name="image" /></span></div>
-          <form className="image-prompt-form" onSubmit={generateImage}><label className="field-label">그림 설명<textarea value={imagePrompt} onChange={e => setImagePrompt(e.target.value)} placeholder="예: 새벽의 서울 골목, 비에 젖은 네온사인, 따뜻한 시네마틱 일러스트" rows={4} maxLength={2000} /></label><div className="form-footer"><span>{health?.image_generation_configured ? "이미지 API 설정됨 · 생성 요청 시 외부 API 요금이 발생할 수 있습니다." : "이미지 API 자격증명을 설정하면 생성할 수 있습니다."}</span><button className="primary-btn" disabled={!imagePrompt.trim() || !health?.image_generation_configured || imageBusy}>{imageBusy ? "그림 생성 중…" : "그림 생성"}<Icon name="image" /></button></div></form>
+          <form className="image-prompt-form" onSubmit={generateImage}><label className="field-label">그림 설명<textarea value={imagePrompt} onChange={e => setImagePrompt(e.target.value)} placeholder="예: 새벽의 서울 골목, 비에 젖은 네온사인, 따뜻한 시네마틱 일러스트" rows={4} maxLength={2000} /></label>{imageModels.length > 0 && <label className="field-label">그림 모델<select value={imageModel} onChange={e => chooseImageModel(e.target.value)} disabled={imageBusy}>{imageModels.map(model => <option key={model.id} value={model.id}>{imageModelLabel(model)}</option>)}</select></label>}{imageBusy && <ImageProgress model={imageModels.find(model => model.id === imageModel)} elapsed={imageElapsed} />}<div className="form-footer"><span>{health?.image_generation_configured ? "이미지 API 설정됨 · 생성 요청 시 외부 API 요금이 발생할 수 있습니다." : "이미지 API 자격증명을 설정하면 생성할 수 있습니다."}</span><button className="primary-btn" disabled={!imagePrompt.trim() || !health?.image_generation_configured || imageBusy}>{imageBusy ? "그림 생성 중…" : "그림 생성"}<Icon name="image" /></button></div></form>
           {!health?.image_generation_configured && <div className="info-banner"><span className="info-mark">i</span><p><strong>설정이 필요합니다</strong> 백엔드에 IMAGE_API_KEY를 설정하세요. 제공자에 따라 IMAGE_API_BASE와 IMAGE_MODEL도 지정할 수 있습니다. 자격증명이 없으면 이 앱은 이미지 API를 호출하지 않습니다.</p></div>}
           <div className="section-title-row"><div><h2>저장된 그림</h2><span>{images.length}개</span></div></div>
           {images.length ? <div className="generated-image-grid">{images.map(image => <article className="generated-image-card" key={image.id}>{imagePreviews[image.id] ? <img src={imagePreviews[image.id]} alt={image.prompt} /> : <div className="image-placeholder">미리보기를 불러오는 중…</div>}<p>{image.prompt}</p>{imagePreviews[image.id] && <a className="text-button" href={imagePreviews[image.id]} download={`generated-${image.id}.png`}>다운로드</a>}</article>)}</div> : <div className="empty-state compact"><div className="empty-state-icon"><Icon name="image" /></div><strong>아직 생성한 그림이 없습니다</strong><span>이미지 제공자를 설정한 뒤 설명을 입력해 보세요.</span></div>}

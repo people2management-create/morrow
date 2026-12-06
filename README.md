@@ -52,6 +52,30 @@ export OPENAI_API_BASE="https://api.openai.com/v1"
 export OPENAI_MODEL="gpt-4o-mini"
 ```
 
+### 로컬 모델(llama.cpp / Ollama / LM Studio)
+
+API 키 없이 `OPENAI_API_BASE`(예: `http://127.0.0.1:8181/v1`)와 `OPENAI_MODEL`만 지정해도 모델이 설정된 것으로 취급합니다. 느린 로컬 모델을 위해 `OPENAI_TIMEOUT`(초, 기본 35)을 늘릴 수 있습니다. 스트리밍 응답에서는 전체 시간이 아니라 다음 토큰을 기다리는 최대 시간으로 적용됩니다. 전체 예시는 `backend/.env.example`을 참고하세요.
+
+### 스트리밍 응답 (SSE)
+
+- `POST /api/chat/stream` — `/api/chat/send`와 같은 입력, `text/event-stream` 응답. 이벤트: `meta`(conversation_id, sources) → `delta`(text) 반복 → `done`(저장된 assistant 메시지; `/api/chat/send` 응답과 같은 형태). 완성된 답변은 스트림이 끝날 때 대화 기록에 저장됩니다.
+- `POST /api/code/generate/stream` — 코드 초안 스트리밍. 이벤트: `delta` → `done`(answer) 또는 `error`.
+- 기존 `/api/chat/send`, `/api/code/generate`는 그대로 유지됩니다(비스트리밍). 웹앱 채팅과 코드 화면은 스트리밍 엔드포인트를 사용합니다.
+
+### 웹 검색 제공자
+
+`SEARCH_PROVIDER`(쉼표 구분, 기본 `searxng,duckduckgo`)에 나열한 제공자를 **동시에** 조회해 URL 기준으로 중복을 제거하고 번갈아 합칩니다. 한 곳이 실패하거나 시간 초과되어도 나머지 결과를 사용하고, 모두 비면 DuckDuckGo Instant Answer로 마지막 대체합니다.
+
+| 제공자 | 설정 | 비고 |
+|---|---|---|
+| `searxng` | `SEARXNG_URL` | 자체 SearXNG의 JSON API 사용 (`settings.yml`의 `search.formats`에 `json` 필요). 무료 |
+| `duckduckgo` | 없음 | `ddgs` 라이브러리, API 키 불필요. 무료 |
+| `brave` | `BRAVE_API_KEY` | 선택 사항 |
+| `tavily` | `TAVILY_API_KEY` | 선택 사항 |
+| `instant` | 없음 | 예전 Instant Answer API(영어 위주) |
+
+추가 변수: `SEARCH_TIMEOUT`(제공자별 초, 기본 8), `SEARCH_MAX_RESULTS`(기본 6), `SEARCH_LANGUAGE`(기본 `ko-KR`), `SEARCH_REGION`(기본 `kr-kr`).
+
 호환 제공자에서는 `OPENAI_API_BASE`를 해당 제공자의 `/v1` API 루트로 바꾸고, 사용 가능한 모델 이름을 `OPENAI_MODEL`로 지정하세요. API 키나 토큰은 로그·모델 프롬프트에 기록하지 않습니다.
 
 ### Google Calendar OAuth
@@ -80,6 +104,15 @@ export IMAGE_MODEL="gpt-image-2.5-sunburst"
 
 호환 제공자에 따라 `IMAGE_API_BASE`와 `IMAGE_MODEL`을 바꾸세요. `IMAGE_API_KEY`는 프런트엔드로 전달되지 않습니다.
 
+#### 그림 모델 선택
+
+그림 생성 화면의 **그림 모델** 드롭다운에서 생성할 때마다 모델을 고를 수 있고, 마지막 선택은 브라우저(localStorage)에 기억됩니다. `GET /api/images/models`가 선택 가능한 목록을 돌려주며, `POST /api/images/generate`는 선택 필드 `model`을 받습니다(목록에 없으면 400, 생략하면 `IMAGE_MODEL`).
+
+- `IMAGE_API_BASE`를 직접 지정하고 `IMAGE_API_KEY`가 있으면 제공자의 `GET <base>/models`에서 목록을 가져옵니다. 기본 OpenAI 주소이면 `IMAGE_MODEL` 하나만 보입니다. 로컬 이미지 서버를 쓸 때는 `IMAGE_MODEL=z-image-turbo`처럼 기본 모델을 지정하면 드롭다운 맨 앞에 **기본**으로 표시됩니다(클라우드 OpenAI 기본값은 그대로 `gpt-image-2.5-sunburst`).
+- `IMAGE_MODELS="flux2-klein,z-image-turbo=Z-Image,sdxl-turbo"`처럼 쉼표 목록(`id` 또는 `id=표시 이름`)을 주면 제공자 목록 대신 그 허용 목록을 씁니다. `IMAGE_MODEL`은 항상 포함됩니다.
+- 알려진 로컬 모델(FLUX.2 Klein, Z-Image Turbo, SDXL-Turbo 등)은 한국어 이름·예상 시간이 표시되고, 중복 변형(Q4)은 `IMAGE_MODELS`에 직접 적지 않으면 숨겨집니다.
+- `IMAGE_TIMEOUT`(초, 기본 180) — 제공자 응답 대기 시간. Z-Image처럼 느린 로컬 모델은 약 1분 30초 걸립니다. 앞단에 프록시가 있다면 그 타임아웃도 3분 이상으로 두세요(Caddy `reverse_proxy`는 기본 무제한, Next 개발/프로덕션 프록시는 `next.config.ts`에서 240초로 설정).
+
 선택 환경 변수:
 
 - `DATABASE_PATH` — SQLite DB 파일 경로 (기본 `backend/data/agent.sqlite3`)
@@ -87,6 +120,7 @@ export IMAGE_MODEL="gpt-image-2.5-sunburst"
 - `CORS_ORIGINS` — 쉼표로 구분한 허용 프런트엔드 origin 목록
 - `NEXT_PUBLIC_API_URL` — 웹앱에서 접근할 백엔드 URL (기본 `http://localhost:8000`)
 - `FRONTEND_URL` — OAuth 콜백 완료 후 돌려보낼 프런트엔드 URL
+- `IMAGE_MODELS`, `IMAGE_TIMEOUT` — 위 "그림 모델 선택" 참고
 - `GENERATED_IMAGE_DIR` — 생성 이미지 저장 위치 (기본 `backend/data/generated`)
 
 SQLite 스키마는 `backend/app/migrations/`의 순번이 붙은 SQL 파일로 관리합니다. 기존 버전 미기록 DB에 대기 중인 마이그레이션이 적용되면, 적용 전에 DB 파일을 `<DATABASE_PATH 디렉터리>/backups/`에 `*.pre-migration-vNNNN-*.sqlite3` 이름으로 복사합니다. 이 백업은 SQLite 데이터베이스만 포함하며 업로드·생성 파일은 포함하지 않습니다.
