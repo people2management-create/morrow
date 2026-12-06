@@ -28,3 +28,22 @@ def image_timeout() -> float:
         return max(10.0, float(os.getenv("IMAGE_TIMEOUT", "180")))
     except ValueError:
         return 180.0
+
+
+def agent_mode() -> str:
+    """Native tool calling remains opt-in; unknown values fail closed."""
+    return "auto" if os.getenv("AGENT_MODE", "off").strip().lower() == "auto" else "off"
+
+
+def agent_max_steps() -> int:
+    try:
+        return min(12, max(1, int(os.getenv("AGENT_MAX_STEPS", "6"))))
+    except ValueError:
+        return 6
+
+
+def agent_tool_timeout() -> float:
+    try:
+        return min(180.0, max(1.0, float(os.getenv("AGENT_TOOL_TIMEOUT", "30"))))
+    except ValueError:
+        return 30.0

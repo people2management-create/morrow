@@ -56,6 +56,14 @@ export OPENAI_MODEL="gpt-4o-mini"
 
 API 키 없이 `OPENAI_API_BASE`(예: `http://127.0.0.1:8181/v1`)와 `OPENAI_MODEL`만 지정해도 모델이 설정된 것으로 취급합니다. 느린 로컬 모델을 위해 `OPENAI_TIMEOUT`(초, 기본 35)을 늘릴 수 있습니다. 스트리밍 응답에서는 전체 시간이 아니라 다음 토큰을 기다리는 최대 시간으로 적용됩니다. 전체 예시는 `backend/.env.example`을 참고하세요.
 
+### 도구 호출 에이전트 (선택 기능)
+
+`AGENT_MODE=off|auto`로 native function-calling 루프를 제어합니다. 기본값은 `off`이며, 이때 기존 채팅·키워드 검색·스트리밍 경로를 그대로 사용합니다. `auto`로 설정하면 OpenAI 호환 Chat Completions의 `tools`/`tool_calls`를 사용해 웹 검색, 내 문서 읽기, 기억 조회, 연결된 캘린더 조회, 현재 시각 확인을 모델이 선택할 수 있습니다. 문서·기억은 현재 계정 소유 자료만 다루고 기억 사용이 꺼져 있으면 도구에서도 내용을 반환하지 않습니다.
+
+기억 저장 제안, 일정 생성, 이미지 생성은 승인 요청만 만듭니다. 사용자가 승인하기 전에는 기억 저장, 캘린더 변경, 이미지 API 호출을 하지 않습니다. `AGENT_MAX_STEPS`는 도구 반복 상한(기본 6회, 허용 1–12), `AGENT_TOOL_TIMEOUT`은 도구별 시간 제한(기본 30초, 허용 1–180초)입니다. 서버 예시는 `backend/.env.example`에 있습니다.
+
+`AGENT_MODE=auto`일 때 `/api/chat/stream`은 기존 `meta`/`delta`/`done` 외에 `tool_call`, `tool_result`, `approval_required` 이벤트를 끼워 보낼 수 있습니다. 도구가 지원되지 않거나 모델이 호출을 반환하지 않는 등 첫 도구 실행 전에 루프를 사용할 수 없으면 경고·감사 기록을 남기고 기존 키워드 검색과 채팅 응답 경로로 폴백합니다. 도구 실행을 시작한 뒤 모델 응답이 중단되면 중복 실행을 피하기 위해 기존 경로를 다시 호출하지 않고 도구 내역과 중단 안내를 반환합니다.
+
 ### 스트리밍 응답 (SSE)
 
 - `POST /api/chat/stream` — `/api/chat/send`와 같은 입력, `text/event-stream` 응답. 이벤트: `meta`(conversation_id, sources) → `delta`(text) 반복 → `done`(저장된 assistant 메시지; `/api/chat/send` 응답과 같은 형태). 완성된 답변은 스트림이 끝날 때 대화 기록에 저장됩니다.

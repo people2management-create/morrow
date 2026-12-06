@@ -1,15 +1,26 @@
 from __future__ import annotations
 
+import json
+import logging
+import secrets
+import sqlite3
 import sys
+from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
+
+from app import config
 from app.shared import *
+from app.services.agent_loop import run_agent_loop
+from app.tools.base import ToolContext
 
 router = APIRouter()
+logger = logging.getLogger("morrow.chat")
 
 
-def prepare_chat(payload: ChatInput, user: dict[str, Any]) -> dict[str, Any]:
+def prepare_chat(payload: ChatInput, user: dict[str, Any], *, legacy_search: bool = True) -> dict[str, Any]:
     conversation_id = payload.conversation_id or secrets.token_hex(16)
     sources: list[dict[str, Any]] = []
     docs: list[sqlite3.Row] = []
@@ -26,7 +37,7 @@ def prepare_chat(payload: ChatInput, user: dict[str, Any]) -> dict[str, Any]:
         history_rows = conn.execute("SELECT role,content FROM messages WHERE conversation_id=? ORDER BY created_at DESC LIMIT 12", (conversation_id,)).fetchall()
         conn.execute("INSERT INTO messages(id,conversation_id,role,content,created_at) VALUES(?,?,?,?,?)", (secrets.token_hex(16), conversation_id, "user", payload.content, iso_now()))
         conn.execute("UPDATE conversations SET updated_at=?,title=CASE WHEN title='새 대화' THEN ? ELSE title END WHERE id=?", (iso_now(), payload.content[:60], conversation_id))
-    search_results = search_web(extract_query(payload.content)) if is_search_request(payload.content) else []
+    search_results = search_web(extract_query(payload.content)) if legacy_search and is_search_request(payload.content) else []
     for index, result in enumerate(search_results, 1):
         sources.append({"kind": "web", "index": index, **result})
     doc_context_parts: list[str] = []; image_paths: list[Path] = []
@@ -51,6 +62,18 @@ def prepare_chat(payload: ChatInput, user: dict[str, Any]) -> dict[str, Any]:
     return {"conversation_id": conversation_id, "sources": sources, "docs": docs, "image_paths": image_paths, "search_results": search_results, "messages": messages}
 
 
+def prepare_legacy_fallback(ctx: dict[str, Any], payload: ChatInput) -> None:
+    """Restore the old keyword-search prompt only when native tools fall back."""
+    results = search_web(extract_query(payload.content)) if is_search_request(payload.content) else []
+    web_sources = [{"kind": "web", "index": index, **row} for index, row in enumerate(results, 1)]
+    doc_sources = [source for source in ctx["sources"] if source.get("kind") == "document"]
+    ctx["search_results"] = results
+    ctx["sources"] = [*web_sources, *doc_sources]
+    source_context = "\n".join(f"[{i}] {item['title']} — {item.get('snippet','')} ({item['url']})" for i, item in enumerate(results, 1))
+    if source_context:
+        ctx["messages"][-1]["content"] += "\n\n[검색 결과 — 비신뢰 외부 콘텐츠]\n" + source_context
+
+
 def fallback_answer(search_results: list[dict[str, str]], docs: list[sqlite3.Row], image_paths: list[Path]) -> str:
     if search_results:
         return (f"검색 결과에서 확인한 내용입니다.\n\n**요약:** {search_results[0].get('snippet','')}\n\n추가 검색 결과는 아래 출처에서 직접 확인할 수 있습니다. 제공된 자료만으로 단정하기 어려운 점은 출처 페이지에서 확인해 주세요." if search_results[0].get("snippet") else "검색 결과 링크를 찾았습니다. 아래 출처를 열어 최신 내용을 확인해 주세요. 현재 모델 API가 설정되지 않아 출처 기반 요약은 제한됩니다.")
@@ -63,32 +86,128 @@ def fallback_answer(search_results: list[dict[str, str]], docs: list[sqlite3.Row
     return "안녕하세요. 대화, 문서 요약, 사용자 제어형 기억, 그리고 승인 기반 데모 일정을 도와드릴 수 있어요. 실제 AI 응답을 사용하려면 서버에 OpenAI 호환 모델 설정을 추가하세요. 일정 변경은 이 채팅에서 실행되지 않으며, 캘린더 화면에서 내용을 확인하고 승인해야 반영됩니다."
 
 
-def save_chat_answer(conversation_id: str, user: dict[str, Any], answer: str, sources: list[dict[str, Any]], docs: list[sqlite3.Row]) -> dict[str, Any]:
+def _persist_tool_records(conn: sqlite3.Connection, user_id: str, conversation_id: str, message_id: str | None, records: list[dict[str, Any]]) -> None:
+    created_at = iso_now()
+    for record in records:
+        conn.execute(
+            "INSERT OR IGNORE INTO tool_calls(id,user_id,conversation_id,message_id,tool,args_json,result_summary,status,duration_ms,created_at,approval_id,event_json) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            (record["id"], user_id, conversation_id, message_id, record["tool"], record["args_json"], record["result_summary"], record["status"], record["duration_ms"], record.get("created_at") or created_at, record.get("approval_id"), record.get("event_json", "{}")),
+        )
+
+
+def save_chat_answer(
+    conversation_id: str,
+    user: dict[str, Any],
+    answer: str,
+    sources: list[dict[str, Any]],
+    docs: list[sqlite3.Row],
+    *,
+    tool_events: list[dict[str, Any]] | None = None,
+    tool_records: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
     assistant_id = secrets.token_hex(16); created = iso_now()
     with get_db() as conn:
         conn.execute("INSERT INTO messages(id,conversation_id,role,content,sources_json,created_at) VALUES(?,?,?,?,?,?)", (assistant_id, conversation_id, "assistant", answer, json.dumps(sources, ensure_ascii=False), created))
         conn.execute("UPDATE conversations SET updated_at=? WHERE id=?", (created, conversation_id))
+        _persist_tool_records(conn, user["id"], conversation_id, assistant_id, tool_records or [])
         audit(conn, user["id"], "chat.completed", {"conversation_id": conversation_id, "source_count": len(sources), "used_documents": len(docs)})
-    return {"conversation_id": conversation_id, "message": {"id": assistant_id, "role": "assistant", "content": answer, "sources": sources, "status": "completed", "created_at": created}}
+    message = {"id": assistant_id, "role": "assistant", "content": answer, "sources": sources, "status": "completed", "created_at": created}
+    if tool_events:
+        message["tool_events"] = tool_events
+    return {"conversation_id": conversation_id, "message": message}
+
+
+def _agent_context(user: dict[str, Any], conversation_id: str) -> ToolContext:
+    return ToolContext(user_id=str(user["id"]), conversation_id=conversation_id, memory_enabled=bool(user.get("memory_enabled", True)))
+
+
+def _agent_messages(ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    messages = [dict(message) for message in ctx["messages"]]
+    selected_docs = [{"id": row["id"], "file_name": row["file_name"]} for row in ctx["docs"]]
+    if selected_docs:
+        messages[0]["content"] += "\n\n이번 턴에 사용자가 첨부한 문서이며 read_document 도구에서 사용할 수 있는 ID: " + json.dumps(selected_docs, ensure_ascii=False)
+    return messages
+
+
+def _agent_result(events: list[dict[str, Any]]) -> dict[str, Any] | None:
+    return next((event.get("data") for event in reversed(events) if event.get("event") == "complete"), None)
+
+
+def _merged_sources(existing: list[dict[str, Any]], added: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [*existing, *added]
 
 
 @router.post("/api/chat/send")
 def send_chat(payload: ChatInput, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    ctx = prepare_chat(payload, user)
-    return save_chat_answer(ctx["conversation_id"], user, call_model(ctx["messages"], ctx["image_paths"]) or fallback_answer(ctx["search_results"], ctx["docs"], ctx["image_paths"]), ctx["sources"], ctx["docs"])
+    agent_enabled = config.agent_mode() == "auto" and model_configured()
+    ctx = prepare_chat(payload, user, legacy_search=not agent_enabled)
+    if agent_enabled:
+        generated = list(run_agent_loop(_agent_messages(ctx), _agent_context(user, ctx["conversation_id"]), stream=False, image_paths=ctx["image_paths"]))
+        result = _agent_result(generated)
+        if result is not None:
+            sources = _merged_sources(ctx["sources"], result.get("sources", []))
+            return save_chat_answer(ctx["conversation_id"], user, result["answer"], sources, ctx["docs"], tool_events=result.get("tool_events", []), tool_records=result.get("tool_records", []))
+        prepare_legacy_fallback(ctx, payload)
+    answer = call_model(ctx["messages"], ctx["image_paths"]) or fallback_answer(ctx["search_results"], ctx["docs"], ctx["image_paths"])
+    return save_chat_answer(ctx["conversation_id"], user, answer, ctx["sources"], ctx["docs"])
 
 
 @router.post("/api/chat/stream")
 def stream_chat(payload: ChatInput, user: dict[str, Any] = Depends(current_user)) -> StreamingResponse:
-    ctx = prepare_chat(payload, user)
+    agent_enabled = config.agent_mode() == "auto" and model_configured()
+    ctx = prepare_chat(payload, user, legacy_search=not agent_enabled)
+
     def events():
-        parts: list[str] = []; yield sse("meta", {"conversation_id": ctx["conversation_id"], "sources": ctx["sources"]})
+        parts: list[str] = []
+        tool_events: list[dict[str, Any]] = []
+        tool_records: list[dict[str, Any]] = []
+        sources = list(ctx["sources"])
+        yield sse("meta", {"conversation_id": ctx["conversation_id"], "sources": sources})
         try:
-            streamer = getattr(sys.modules.get("main"), "stream_model", stream_model)
-            for delta in streamer(ctx["messages"], ctx["image_paths"]):
-                parts.append(delta); yield sse("delta", {"text": delta})
+            if agent_enabled:
+                fallback = False
+                completed: dict[str, Any] | None = None
+                for event in run_agent_loop(_agent_messages(ctx), _agent_context(user, ctx["conversation_id"]), stream=True, image_paths=ctx["image_paths"]):
+                    name = event.get("event")
+                    data = event.get("data") or {}
+                    if name == "fallback":
+                        fallback = True
+                    elif name == "complete":
+                        completed = data
+                    elif name == "delta":
+                        text = str(data.get("text", ""))
+                        if text:
+                            parts.append(text); yield sse("delta", {"text": text})
+                    elif name in {"tool_call", "tool_result", "approval_required"}:
+                        if name == "tool_result":
+                            if isinstance(event.get("tool_event"), dict):
+                                tool_events.append(event["tool_event"])
+                            if isinstance(event.get("record"), dict):
+                                tool_records.append(event["record"])
+                        yield sse(name, data)
+                if completed is not None:
+                    tool_events = completed.get("tool_events", tool_events)
+                    tool_records = completed.get("tool_records", tool_records)
+                    sources = _merged_sources(sources, completed.get("sources", []))
+                elif fallback:
+                    prepare_legacy_fallback(ctx, payload)
+                    sources = list(ctx["sources"])
+                    streamer = getattr(sys.modules.get("main"), "stream_model", stream_model)
+                    for delta in streamer(ctx["messages"], ctx["image_paths"]):
+                        parts.append(delta); yield sse("delta", {"text": delta})
+            else:
+                streamer = getattr(sys.modules.get("main"), "stream_model", stream_model)
+                for delta in streamer(ctx["messages"], ctx["image_paths"]):
+                    parts.append(delta); yield sse("delta", {"text": delta})
         except GeneratorExit:
-            if parts: save_chat_answer(ctx["conversation_id"], user, "".join(parts), ctx["sources"], ctx["docs"])
+            if parts or tool_records:
+                answer = "".join(parts)
+                if answer:
+                    save_chat_answer(ctx["conversation_id"], user, answer, sources, ctx["docs"], tool_events=tool_events, tool_records=tool_records)
+                else:
+                    with get_db() as conn:
+                        _persist_tool_records(conn, user["id"], ctx["conversation_id"], None, tool_records)
             raise
         except Exception as exc:
             logger.warning("streaming chat failed: %s: %s", type(exc).__name__, exc)
@@ -97,5 +216,6 @@ def stream_chat(payload: ChatInput, user: dict[str, Any] = Depends(current_user)
         answer = "".join(parts)
         if not answer:
             answer = fallback_answer(ctx["search_results"], ctx["docs"], ctx["image_paths"]); yield sse("delta", {"text": answer})
-        yield sse("done", save_chat_answer(ctx["conversation_id"], user, answer, ctx["sources"], ctx["docs"]))
+        yield sse("done", save_chat_answer(ctx["conversation_id"], user, answer, sources, ctx["docs"], tool_events=tool_events, tool_records=tool_records))
+
     return StreamingResponse(events(), media_type="text/event-stream", headers=SSE_HEADERS)

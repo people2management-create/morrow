@@ -1,0 +1,369 @@
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import sqlite3
+from datetime import datetime, timedelta, timezone
+from typing import Any, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+import httpx
+from fastapi import HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+
+from app import config
+from app.database import get_db
+from app.shared import audit, iso_now, normalize_datetime, search_web
+from app.tools.base import Tool, ToolContext, ToolRegistry, ToolResult
+
+
+class StrictInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class WebSearchArgs(StrictInput):
+    query: str = Field(min_length=1, max_length=300, description="웹에서 찾을 검색어")
+
+
+class ReadDocumentArgs(StrictInput):
+    document_id: str = Field(min_length=1, max_length=128, description="내 문서 목록에서 확인한 ID")
+
+
+class NoArgs(StrictInput):
+    pass
+
+
+class SaveMemoryProposalArgs(StrictInput):
+    content: str = Field(min_length=1, max_length=2000, description="저장을 제안할 기억 내용")
+
+
+class CalendarListEventsArgs(StrictInput):
+    provider: Literal["auto", "google-calendar", "demo-calendar"] = "auto"
+    start_at: datetime | None = Field(default=None, description="조회 시작 시각(시간대 포함 ISO 8601)")
+    end_at: datetime | None = Field(default=None, description="조회 종료 시각(시간대 포함 ISO 8601)")
+
+
+class CalendarProposeEventArgs(StrictInput):
+    title: str = Field(min_length=1, max_length=200)
+    starts_at: datetime
+    ends_at: datetime
+    notes: str = Field(default="", max_length=2000)
+    provider: Literal["google-calendar", "demo-calendar"] = "google-calendar"
+
+
+class GenerateImageArgs(StrictInput):
+    prompt: str = Field(min_length=3, max_length=2000)
+    size: Literal["1024x1024", "1536x1024", "1024x1536"] = "1024x1024"
+    model: str | None = Field(default=None, max_length=100)
+
+
+def _schema(model: type[BaseModel]) -> dict[str, Any]:
+    schema = model.model_json_schema()
+    schema["additionalProperties"] = False
+    return schema
+
+
+def _ok(content: Any, summary: str, sources: list[dict[str, Any]] | None = None) -> ToolResult:
+    return ToolResult(ok=True, content=content, summary=summary, sources=sources or [])
+
+
+def _error(message: str, *, content: Any | None = None) -> ToolResult:
+    return ToolResult(ok=False, content=content or {"error": message}, summary=message)
+
+
+def _insert_approval(ctx: ToolContext, kind: str, payload: dict[str, Any]) -> str:
+    approval_id = secrets.token_hex(16)
+    now = iso_now()
+    key = "agent-" + secrets.token_urlsafe(24)
+    with get_db() as conn:
+        conn.execute(
+            "INSERT INTO approvals(id,user_id,kind,payload_json,status,idempotency_key,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            (approval_id, ctx.user_id, kind, json.dumps(payload, ensure_ascii=False), "pending", key, now, now),
+        )
+        audit(conn, ctx.user_id, "approval.requested", {"approval_id": approval_id, "kind": kind, "source": "agent_tool"})
+    return approval_id
+
+
+def _request_memory_proposal(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    content = str(args["content"]).strip()
+    if not content:
+        return _error("빈 기억은 제안할 수 없습니다.")
+    approval_id = _insert_approval(ctx, "memory.propose", {"content": content, "source": "AI 제안"})
+    return ToolResult(
+        ok=True,
+        content={"status": "approval_pending", "approval_id": approval_id, "kind": "memory.propose"},
+        summary="기억 저장 제안을 만들었습니다. 승인 전에는 기억에 저장되지 않습니다.",
+        approval_id=approval_id,
+        approval_kind="memory.propose",
+        approval_preview={"label": "기억 저장 제안", "requires_review": True},
+    )
+
+
+def _request_calendar_proposal(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    from app.routers import calendar as calendar_routes
+    from app.shared import CalendarProposalInput
+
+    try:
+        payload = CalendarProposalInput(
+            title=str(args["title"]),
+            starts_at=args["starts_at"].isoformat(),
+            ends_at=args["ends_at"].isoformat(),
+            notes=str(args.get("notes", "")),
+            provider=str(args.get("provider", "google-calendar")),
+        )
+        proposal = calendar_routes.create_calendar_proposal(payload, {"id": ctx.user_id})
+    except HTTPException as exc:
+        return _error(str(exc.detail))
+    approval_id = str(proposal["id"])
+    return ToolResult(
+        ok=True,
+        content={"status": "approval_pending", "approval_id": approval_id, "kind": "calendar.create"},
+        summary="일정 제안을 만들었습니다. 승인 전에는 캘린더가 변경되지 않습니다.",
+        approval_id=approval_id,
+        approval_kind="calendar.create",
+        approval_preview={"label": "일정 생성 제안", "requires_review": True},
+    )
+
+
+def _request_image_approval(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    if not os.getenv("IMAGE_API_KEY"):
+        return _error("이미지 제공자가 설정되지 않았습니다. 이 요청은 외부 API를 호출하지 않았습니다.")
+
+    from app.routers import system as system_routes
+
+    model = str(args.get("model") or system_routes.default_image_model())
+    allowed = {system_routes.default_image_model(), *system_routes.KNOWN_IMAGE_MODELS}
+    for entry in os.getenv("IMAGE_MODELS", "").split(","):
+        model_id = entry.strip().partition("=")[0].strip()
+        if model_id:
+            allowed.add(model_id)
+    if model not in allowed:
+        return _error("허용되지 않은 이미지 모델입니다. IMAGE_MODELS 설정을 확인해 주세요.")
+
+    payload = {
+        "prompt": str(args["prompt"]).strip(),
+        "size": str(args.get("size", "1024x1024")),
+        "model": model,
+        "destination": "morrow 생성 이미지 보관함",
+        "reversible": True,
+    }
+    try:
+        approval_id = _insert_approval(ctx, "image.generate", payload)
+    except sqlite3.Error:
+        return _error("이미지 생성 승인 요청을 저장하지 못했습니다.")
+    return ToolResult(
+        ok=True,
+        content={"status": "approval_pending", "approval_id": approval_id, "kind": "image.generate"},
+        summary="이미지 생성 요청을 만들었습니다. 승인 전에는 이미지 API를 호출하지 않습니다.",
+        approval_id=approval_id,
+        approval_kind="image.generate",
+        approval_preview={"label": "이미지 생성 요청", "requires_review": True},
+    )
+
+
+def _run_web_search(_: ToolContext, args: dict[str, Any]) -> ToolResult:
+    results = search_web(str(args["query"]).strip())
+    sources = [{"kind": "web", "title": row["title"], "url": row["url"], "snippet": row.get("snippet", "")} for row in results]
+    content = [{"index": idx, **source} for idx, source in enumerate(sources, 1)]
+    return _ok(content, f"웹 검색 결과 {len(sources)}개를 찾았습니다." if sources else "웹 검색 결과가 없습니다.", sources)
+
+
+def _run_read_document(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    with get_db() as conn:
+        row = conn.execute(
+            "SELECT id,file_name,mime_type,extracted_text,pages_json FROM documents WHERE id=? AND user_id=?",
+            (args["document_id"], ctx.user_id),
+        ).fetchone()
+    if not row:
+        return _error("문서를 찾을 수 없거나 접근할 수 없습니다.")
+    text = str(row["extracted_text"] or "")[:14000]
+    if not text and str(row["mime_type"]).startswith("image/"):
+        return _error("이미지 문서는 이 도구에서 텍스트로 읽을 수 없습니다. 이미지 탭의 기존 분석 기능을 사용해 주세요.")
+    return _ok(
+        {"document_id": row["id"], "file_name": row["file_name"], "text": text},
+        f"{row['file_name']} 문서의 텍스트를 읽었습니다.",
+        [{"kind": "document", "document_id": row["id"], "title": row["file_name"]}],
+    )
+
+
+def _run_list_memories(ctx: ToolContext, _: dict[str, Any]) -> ToolResult:
+    if not ctx.memory_enabled:
+        return _ok([], "기억 사용이 꺼져 있어 저장된 기억을 답변에 제공하지 않았습니다.")
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT id,content,source,updated_at FROM memories WHERE user_id=? ORDER BY updated_at DESC LIMIT 50",
+            (ctx.user_id,),
+        ).fetchall()
+    memories = [dict(row) for row in rows]
+    return _ok(memories, f"저장된 기억 {len(memories)}개를 확인했습니다.")
+
+
+def _as_utc(value: datetime | None, default: datetime) -> datetime:
+    dt = value or default
+    if dt.tzinfo is None or dt.utcoffset() is None:
+        raise ValueError("시간대 정보가 포함된 ISO 8601 시각이 필요합니다.")
+    return dt.astimezone(timezone.utc)
+
+
+def _run_calendar_list(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    from app.routers import calendar as calendar_routes
+    from app.shared import require_calendar
+
+    now = datetime.now(timezone.utc)
+    try:
+        start = _as_utc(args.get("start_at"), now)
+        end = _as_utc(args.get("end_at"), start + timedelta(days=7))
+    except ValueError as exc:
+        return _error(str(exc))
+    if end <= start:
+        return _error("조회 종료 시각은 시작 시각보다 뒤여야 합니다.")
+    if end - start > timedelta(days=90):
+        return _error("한 번에 최대 90일 범위까지 조회할 수 있습니다.")
+
+    provider = str(args.get("provider", "auto"))
+    with get_db() as conn:
+        has_google = conn.execute("SELECT 1 FROM google_tokens WHERE user_id=?", (ctx.user_id,)).fetchone() is not None
+        demo = conn.execute("SELECT connected FROM integrations WHERE user_id=? AND provider='demo-calendar'", (ctx.user_id,)).fetchone()
+        has_demo = bool(demo and demo["connected"])
+    if provider == "auto":
+        provider = "google-calendar" if has_google else "demo-calendar" if has_demo else ""
+    if not provider:
+        return _error("연결된 캘린더가 없습니다. Google Calendar를 연결하거나 데모 캘린더를 켜 주세요.")
+
+    try:
+        if provider == "google-calendar":
+            with get_db() as conn:
+                require_calendar(conn, ctx.user_id, provider)
+            response = calendar_routes.google_calendar_request(
+                ctx.user_id,
+                "GET",
+                "calendars/primary/events",
+                params={
+                    "timeMin": start.isoformat().replace("+00:00", "Z"),
+                    "timeMax": end.isoformat().replace("+00:00", "Z"),
+                    "singleEvents": "true",
+                    "orderBy": "startTime",
+                    "maxResults": 50,
+                },
+            )
+            response.raise_for_status()
+            items = response.json().get("items", [])
+            events = []
+            for item in items:
+                start_value = item.get("start", {}).get("dateTime") or item.get("start", {}).get("date")
+                end_value = item.get("end", {}).get("dateTime") or item.get("end", {}).get("date")
+                if start_value and end_value:
+                    events.append({
+                        "id": item.get("id", ""),
+                        "title": item.get("summary") or "제목 없는 일정",
+                        "starts_at": start_value,
+                        "ends_at": end_value,
+                        "notes": item.get("description", ""),
+                    })
+        elif provider == "demo-calendar":
+            with get_db() as conn:
+                require_calendar(conn, ctx.user_id, provider)
+                events = [dict(row) for row in conn.execute(
+                    "SELECT id,title,starts_at,ends_at,notes FROM calendar_events "
+                    "WHERE user_id=? AND starts_at>=? AND starts_at<? ORDER BY starts_at LIMIT 50",
+                    (ctx.user_id, start.isoformat(timespec="minutes"), end.isoformat(timespec="minutes")),
+                ).fetchall()]
+        else:
+            return _error("지원하지 않는 캘린더 제공자입니다.")
+    except (HTTPException, httpx.HTTPError, ValueError) as exc:
+        detail = exc.detail if isinstance(exc, HTTPException) else "캘린더에 연결할 수 없습니다."
+        return _error(str(detail))
+    return _ok(events, f"{len(events)}개 일정을 조회했습니다.")
+
+
+def _run_current_time(_: ToolContext, __: dict[str, Any]) -> ToolResult:
+    now = datetime.now(ZoneInfo("Asia/Seoul"))
+    value = now.isoformat(timespec="seconds")
+    return _ok({"timezone": "Asia/Seoul", "datetime": value, "formatted": now.strftime("%Y년 %m월 %d일 %A %H:%M:%S")}, f"현재 서울 시각은 {now.strftime('%Y-%m-%d %H:%M:%S')}입니다.")
+
+
+def _approval_only(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    return _error("이 도구는 사용자 승인을 거쳐야 합니다.")
+
+
+def build_registry() -> ToolRegistry:
+    registry = ToolRegistry()
+    definitions = [
+        Tool(
+            "web_search",
+            "웹에서 최신 정보를 검색합니다. 예: 최신 AI 소식을 출처와 함께 찾아볼 때 사용하세요.",
+            _schema(WebSearchArgs), "read", _run_web_search, WebSearchArgs,
+        ),
+        Tool(
+            "read_document",
+            "현재 사용자 본인의 업로드 문서를 읽습니다. 문서 ID가 있어야 합니다. 다른 계정 문서는 접근할 수 없습니다.",
+            _schema(ReadDocumentArgs), "read", _run_read_document, ReadDocumentArgs,
+        ),
+        Tool(
+            "list_memories",
+            "사용자가 직접 저장한 기억을 확인합니다. 사용자가 기억 사용을 껐으면 내용을 반환하지 않습니다.",
+            _schema(NoArgs), "read", _run_list_memories, NoArgs,
+        ),
+        Tool(
+            "save_memory_proposal",
+            "새 기억 저장을 제안합니다. 자동 저장하지 않고 사용자가 승인할 때까지 대기합니다.",
+            _schema(SaveMemoryProposalArgs), "write", _approval_only, SaveMemoryProposalArgs, _request_memory_proposal,
+        ),
+        Tool(
+            "calendar_list_events",
+            "연결된 Google 또는 데모 캘린더에서 일정 구간을 조회합니다. provider는 auto, google-calendar, demo-calendar 중 선택합니다.",
+            _schema(CalendarListEventsArgs), "read", _run_calendar_list, CalendarListEventsArgs,
+        ),
+        Tool(
+            "calendar_propose_event",
+            "일정 생성을 제안합니다. 승인 카드만 만들며 사용자가 승인하기 전에는 캘린더에 쓰지 않습니다.",
+            _schema(CalendarProposeEventArgs), "write", _approval_only, CalendarProposeEventArgs, _request_calendar_proposal,
+        ),
+        Tool(
+            "generate_image",
+            "이미지를 생성하자고 제안합니다. 사용자 승인 전에는 이미지 제공자 API를 호출하지 않습니다.",
+            _schema(GenerateImageArgs), "write", _approval_only, GenerateImageArgs, _request_image_approval,
+        ),
+        Tool(
+            "current_time",
+            "현재 시각을 확인합니다. 기본 시간대는 한국(Asia/Seoul)입니다.",
+            _schema(NoArgs), "read", _run_current_time, NoArgs,
+        ),
+    ]
+    for tool in definitions:
+        registry.register(tool)
+    return registry
+
+
+def summarize_tool_args(name: str, args: dict[str, Any]) -> str:
+    """Return short UI-safe text rather than exposing raw model arguments."""
+    summaries = {
+        "web_search": f"검색어: {str(args.get('query', ''))[:120]}",
+        "read_document": "내 문서 읽기 요청",
+        "list_memories": "저장된 기억 확인",
+        "save_memory_proposal": "기억 저장 제안 (내용은 승인 목록에서 확인)",
+        "calendar_list_events": "연결된 캘린더 일정 조회",
+        "calendar_propose_event": "일정 제안 (자세한 내용은 승인 목록에서 확인)",
+        "generate_image": "이미지 생성 제안 (프롬프트는 승인 목록에서 확인)",
+        "current_time": "한국 표준시 확인",
+    }
+    return summaries.get(name, "도구 요청")
+
+
+def sanitize_tool_args(name: str, args: dict[str, Any]) -> dict[str, Any]:
+    """Persist only concise, non-secret argument metadata for observability."""
+    if name == "web_search":
+        return {"query": str(args.get("query", ""))[:120]}
+    if name == "read_document":
+        return {"document_id": str(args.get("document_id", ""))[:128]}
+    if name == "calendar_list_events":
+        return {key: str(value)[:80] for key, value in args.items() if key in {"provider", "start_at", "end_at"} and value is not None}
+    if name == "calendar_propose_event":
+        return {"provider": str(args.get("provider", "")), "approval_payload": "redacted"}
+    if name == "generate_image":
+        return {"size": str(args.get("size", "")), "model": str(args.get("model", "")), "prompt": "redacted"}
+    if name == "save_memory_proposal":
+        return {"content": "redacted", "content_chars": len(str(args.get("content", "")))}
+    return {}

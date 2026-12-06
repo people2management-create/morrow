@@ -3,11 +3,33 @@ export const API_BASE = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "
 export type User = { id: string; email: string; memory_enabled: boolean };
 export type Conversation = { id: string; title: string; created_at: string; updated_at: string };
 export type Source = { kind: "web" | "document"; index?: number; title: string; url?: string; snippet?: string; document_id?: string };
-export type Message = { id: string; role: "user" | "assistant"; content: string; sources: Source[]; status?: string; created_at: string };
+export type ToolApprovalPreview = { label?: string; requires_review?: boolean } & Record<string, unknown>;
+export type ToolEvent = {
+  id: string;
+  name: string;
+  args_summary?: string;
+  ok?: boolean;
+  summary?: string;
+  status?: string;
+  approval?: { approval_id: string; kind?: string; status?: string; preview?: ToolApprovalPreview };
+};
+export type Message = { id: string; role: "user" | "assistant"; content: string; sources: Source[]; status?: string; created_at: string; tool_events?: ToolEvent[]; tool_records?: Record<string, unknown>[] };
 export type DocumentItem = { id: string; file_name: string; mime_type: string; size_bytes: number; extracted_chars?: number; created_at: string };
 export type Memory = { id: string; content: string; source: string; created_at: string; updated_at: string };
 export type CalendarEvent = { id: string; title: string; starts_at: string; ends_at: string; notes: string; created_at: string };
-export type Approval = { id: string; kind: string; status: "pending" | "approved" | "rejected"; payload: { title: string; starts_at: string; ends_at: string; notes: string; destination: string; reversible: boolean }; result?: { message?: string }; created_at: string };
+export type ApprovalPayload = {
+  title?: string;
+  starts_at?: string;
+  ends_at?: string;
+  notes?: string;
+  content?: string;
+  prompt?: string;
+  model?: string;
+  size?: string;
+  destination?: string;
+  reversible?: boolean;
+} & Record<string, unknown>;
+export type Approval = { id: string; kind: string; status: "pending" | "processing" | "approved" | "rejected" | "failed"; payload: ApprovalPayload; result?: { message?: string; detail?: string } & Record<string, unknown>; created_at: string };
 export type Integration = { provider: string; name: string; connected: boolean; configured?: boolean; scopes: string[]; is_demo: boolean; notice: string; updated_at?: string | null };
 export type GeneratedImage = { id: string; prompt: string; url: string; created_at: string; size?: string; model?: string };
 export type ImageModelInfo = { id: string; name: string; hint: string | null; eta_seconds: number | null; default: boolean };

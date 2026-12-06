@@ -32,7 +32,25 @@ def get_messages(conversation_id: str, user: dict[str, Any] = Depends(current_us
     with get_db() as conn:
         owned_conversation(conn, conversation_id, user["id"])
         rows = conn.execute("SELECT id,role,content,sources_json,status,created_at FROM messages WHERE conversation_id=? ORDER BY created_at", (conversation_id,)).fetchall()
-    return [{**dict(row), "sources": json.loads(row["sources_json"])} for row in rows]
+        tool_rows = conn.execute(
+            "SELECT message_id,event_json FROM tool_calls WHERE conversation_id=? AND user_id=? AND message_id IS NOT NULL ORDER BY created_at",
+            (conversation_id, user["id"]),
+        ).fetchall()
+    events_by_message: dict[str, list[dict[str, Any]]] = {}
+    for tool_row in tool_rows:
+        try:
+            event = json.loads(tool_row["event_json"])
+        except (TypeError, ValueError):
+            continue
+        if isinstance(event, dict):
+            events_by_message.setdefault(tool_row["message_id"], []).append(event)
+    messages = []
+    for row in rows:
+        message = {**dict(row), "sources": json.loads(row["sources_json"])}
+        if row["id"] in events_by_message:
+            message["tool_events"] = events_by_message[row["id"]]
+        messages.append(message)
+    return messages
 
 
 @router.delete("/api/conversations/{conversation_id}")

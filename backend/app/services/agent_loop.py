@@ -1,0 +1,443 @@
+from __future__ import annotations
+
+import copy
+import json
+import logging
+import re
+import secrets
+import time
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
+from pathlib import Path
+from typing import Any, Iterator
+
+import httpx
+
+from app import config
+from app.shared import _model_request, audit
+from app.database import get_db
+from app.tools.base import ToolContext, ToolRegistry, ToolResult
+from app.tools.builtin import build_registry, sanitize_tool_args, summarize_tool_args
+
+logger = logging.getLogger("morrow.agent")
+MAX_TOOL_CALLS_PER_BATCH = 8
+# Injectable transport seam for deterministic tests. Production leaves this as None.
+MODEL_TRANSPORT: httpx.BaseTransport | None = None
+
+
+def _agent_max_steps() -> int:
+    return config.agent_max_steps()
+
+
+def _agent_tool_timeout() -> float:
+    return config.agent_tool_timeout()
+
+
+def _audit(user_id: str, action: str, details: dict[str, Any]) -> None:
+    try:
+        with get_db() as conn:
+            audit(conn, user_id, action, details)
+    except Exception as exc:  # observability must not break a turn
+        logger.warning("could not write agent audit entry: %s", type(exc).__name__)
+
+
+def _parse_stream_response(response: httpx.Response) -> dict[str, Any]:
+    content_parts: list[str] = []
+    calls: dict[int, dict[str, Any]] = {}
+    for line in response.iter_lines():
+        if not line.startswith("data:"):
+            continue
+        raw = line[5:].strip()
+        if raw == "[DONE]":
+            break
+        try:
+            choice = (json.loads(raw).get("choices") or [{}])[0]
+        except (ValueError, TypeError, AttributeError):
+            continue
+        delta = choice.get("delta") or {}
+        text = delta.get("content")
+        if isinstance(text, str) and text:
+            content_parts.append(text)
+        for fragment in delta.get("tool_calls") or []:
+            if not isinstance(fragment, dict):
+                continue
+            index = fragment.get("index", 0)
+            if not isinstance(index, int) or index < 0 or index > 64:
+                continue
+            current = calls.setdefault(index, {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+            if isinstance(fragment.get("id"), str):
+                current["id"] += fragment["id"]
+            if fragment.get("type"):
+                current["type"] = str(fragment["type"])
+            function = fragment.get("function") or {}
+            if isinstance(function.get("name"), str):
+                current["function"]["name"] += function["name"]
+            if isinstance(function.get("arguments"), str):
+                current["function"]["arguments"] += function["arguments"]
+    return {
+        "content": "".join(content_parts),
+        "content_chunks": content_parts,
+        "tool_calls": [calls[index] for index in sorted(calls)],
+    }
+
+
+def _request_completion(
+    client: httpx.Client,
+    messages: list[dict[str, Any]],
+    registry: ToolRegistry,
+    *,
+    stream: bool,
+    image_paths: list[Path] | None = None,
+) -> dict[str, Any]:
+    endpoint, headers, body = _model_request(messages, image_paths)
+    body["tools"] = registry.openai_tools()
+    body["tool_choice"] = "auto"
+    body["stream"] = stream
+    if stream:
+        with client.stream("POST", endpoint, headers=headers, json=body) as response:
+            response.raise_for_status()
+            return _parse_stream_response(response)
+    response = client.post(endpoint, headers=headers, json=body)
+    response.raise_for_status()
+    payload = response.json()
+    choice = (payload.get("choices") or [{}])[0]
+    message = choice.get("message") or {}
+    return {
+        "content": message.get("content") or "",
+        "content_chunks": [],
+        "tool_calls": message.get("tool_calls") or [],
+    }
+
+
+def _decode_text_tool_call(content: str, registry: ToolRegistry) -> list[dict[str, Any]]:
+    """Recognize only a single, exact JSON envelope; never interpret arbitrary XML or prose."""
+    text = content.strip()
+    match = re.fullmatch(r"```(?:json)?\s*(\{[\s\S]*\})\s*```", text, flags=re.IGNORECASE)
+    if not match:
+        match = re.fullmatch(r"<tool_call>\s*(\{[\s\S]*\})\s*</tool_call>", text)
+    if not match:
+        return []
+    try:
+        payload = json.loads(match.group(1))
+    except (ValueError, TypeError):
+        return []
+    if not isinstance(payload, dict):
+        return []
+    function = payload.get("function") if isinstance(payload.get("function"), dict) else payload
+    name = function.get("name") or function.get("tool")
+    arguments = function.get("arguments", function.get("parameters", {}))
+    if not isinstance(name, str) or name not in registry or not isinstance(arguments, (dict, str)):
+        return []
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except (ValueError, TypeError):
+            return []
+    if not isinstance(arguments, dict):
+        return []
+    return [{"id": "text-" + secrets.token_hex(8), "type": "function", "function": {"name": name, "arguments": json.dumps(arguments, ensure_ascii=False)}}]
+
+
+def _parse_arguments(raw: Any) -> tuple[dict[str, Any], str | None]:
+    if isinstance(raw, dict):
+        return raw, None
+    if not isinstance(raw, str):
+        return {}, "도구 인자는 JSON 객체여야 합니다."
+    try:
+        parsed = json.loads(raw)
+    except (ValueError, TypeError):
+        return {}, "도구 인자를 JSON으로 읽을 수 없습니다."
+    if not isinstance(parsed, dict):
+        return {}, "도구 인자는 JSON 객체여야 합니다."
+    return parsed, None
+
+
+def _run_with_timeout(handler, ctx: ToolContext, args: dict[str, Any]) -> tuple[ToolResult | None, str | None, int]:
+    started = time.monotonic()
+    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-tool")
+    future = executor.submit(handler, ctx, args)
+    try:
+        result = future.result(timeout=_agent_tool_timeout())
+        if not isinstance(result, ToolResult):
+            raise TypeError("도구가 ToolResult를 반환하지 않았습니다.")
+        return result, None, int((time.monotonic() - started) * 1000)
+    except FutureTimeout:
+        future.cancel()
+        return None, "도구 실행 시간이 제한을 넘었습니다.", int((time.monotonic() - started) * 1000)
+    except Exception as exc:
+        logger.warning("agent tool failed: %s", type(exc).__name__)
+        return None, "도구 실행 중 오류가 발생했습니다.", int((time.monotonic() - started) * 1000)
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
+
+
+def _call_identifier(value: Any) -> str:
+    if isinstance(value, str) and value and len(value) <= 128:
+        return value
+    return "call-" + secrets.token_hex(8)
+
+
+def _completion_events(answer: str, *, stream: bool, content_chunks: list[str] | None = None) -> Iterator[dict[str, Any]]:
+    chunks = [chunk for chunk in (content_chunks or []) if chunk] if stream else []
+    if not chunks and answer:
+        chunks = [answer]
+    for chunk in chunks:
+        yield {"event": "delta", "data": {"text": chunk}}
+
+
+def run_agent_loop(
+    messages: list[dict[str, Any]],
+    ctx: ToolContext,
+    *,
+    stream: bool = False,
+    image_paths: list[Path] | None = None,
+    registry: ToolRegistry | None = None,
+    transport: httpx.BaseTransport | None = None,
+) -> Iterator[dict[str, Any]]:
+    """Yield tool/SSE-compatible events and finish with an internal ``complete`` event."""
+    selected_registry = registry or build_registry()
+    working = copy.deepcopy(messages)
+    tool_events: list[dict[str, Any]] = []
+    tool_records: list[dict[str, Any]] = []
+    collected_sources: list[dict[str, Any]] = []
+    seen_calls: set[str] = set()
+    tool_steps = 0
+    selected_transport = transport if transport is not None else MODEL_TRANSPORT
+
+    try:
+        client = httpx.Client(transport=selected_transport, timeout=config.model_timeout())
+    except Exception as exc:
+        logger.warning("agent model client unavailable: %s", type(exc).__name__)
+        yield {"event": "fallback", "reason": "model_unavailable"}
+        return
+
+    try:
+        with client:
+            while True:
+                try:
+                    response = _request_completion(
+                        client,
+                        working,
+                        selected_registry,
+                        stream=stream,
+                        image_paths=image_paths if tool_steps == 0 else None,
+                    )
+                except Exception as exc:
+                    logger.warning("native tool calling failed: %s", type(exc).__name__)
+                    if tool_steps == 0:
+                        _audit(ctx.user_id, "agent.fallback", {"conversation_id": ctx.conversation_id, "reason": "provider_error"})
+                        yield {"event": "fallback", "reason": "provider_error"}
+                        return
+                    answer = "도구 작업을 처리했지만 모델 응답이 중단되었습니다. 아래 도구 사용 내역을 확인해 주세요."
+                    yield from _completion_events(answer, stream=stream)
+                    yield {"event": "complete", "data": {"answer": answer, "sources": collected_sources, "tool_events": tool_events, "tool_records": tool_records}}
+                    return
+
+                calls = response.get("tool_calls")
+                if not isinstance(calls, list):
+                    calls = []
+                if not calls and isinstance(response.get("content"), str):
+                    calls = _decode_text_tool_call(response["content"], selected_registry)
+
+                if not calls:
+                    if tool_steps == 0:
+                        logger.warning("model returned no native tool calls; falling back to legacy chat path")
+                        _audit(ctx.user_id, "agent.fallback", {"conversation_id": ctx.conversation_id, "reason": "no_tool_calls"})
+                        yield {"event": "fallback", "reason": "no_tool_calls"}
+                        return
+                    answer = str(response.get("content") or "").strip()
+                    if not answer:
+                        answer = "도구 결과를 정리하지 못했습니다. 한 번 더 구체적으로 물어봐 주세요."
+                    yield from _completion_events(answer, stream=stream, content_chunks=response.get("content_chunks"))
+                    yield {"event": "complete", "data": {"answer": answer, "sources": collected_sources, "tool_events": tool_events, "tool_records": tool_records}}
+                    return
+
+                if tool_steps >= _agent_max_steps():
+                    answer = f"도구 호출이 최대 반복 횟수({_agent_max_steps()}회)에 도달해 여기서 멈췄습니다. 필요한 내용을 더 구체적으로 나누어 요청해 주세요."
+                    yield from _completion_events(answer, stream=stream)
+                    yield {"event": "complete", "data": {"answer": answer, "sources": collected_sources, "tool_events": tool_events, "tool_records": tool_records}}
+                    return
+
+                calls = calls[:MAX_TOOL_CALLS_PER_BATCH]
+                normalized_calls: list[dict[str, Any]] = []
+                for raw_call in calls:
+                    raw_call = raw_call if isinstance(raw_call, dict) else {}
+                    function = raw_call.get("function") if isinstance(raw_call.get("function"), dict) else {}
+                    call_id = _call_identifier(raw_call.get("id"))
+                    name = str(function.get("name") or "")[:100]
+                    raw_args = function.get("arguments", {})
+                    args, argument_error = _parse_arguments(raw_args)
+                    normalized_calls.append({
+                        "id": call_id,
+                        "type": "function",
+                        "function": {
+                            "name": name,
+                            "arguments": json.dumps(args, ensure_ascii=False) if argument_error is None else str(raw_args)[:2000],
+                        },
+                    })
+
+                assistant_content = response.get("content") or None
+                working.append({"role": "assistant", "content": assistant_content, "tool_calls": normalized_calls})
+                repeated = False
+                for index, call in enumerate(normalized_calls):
+                    function = call["function"]
+                    call_id = call["id"]
+                    name = function["name"]
+                    args, argument_error = _parse_arguments(function.get("arguments"))
+                    try:
+                        tool = selected_registry.get(name)
+                        validated_args = tool.validate_args(args) if argument_error is None else {}
+                        risk = tool.risk
+                    except KeyError:
+                        tool = None
+                        validated_args = args
+                        risk = "read"
+                    except Exception:
+                        tool = None
+                        validated_args = args
+                        risk = "read"
+                        argument_error = argument_error or "도구 인자가 스키마와 일치하지 않습니다."
+
+                    args_summary = summarize_tool_args(name, validated_args or args)
+                    call_key = json.dumps([name, validated_args or args], sort_keys=True, ensure_ascii=False, default=str, separators=(",", ":"))
+                    trace_id = secrets.token_hex(16)
+                    started = time.monotonic()
+                    base_event = {"id": call_id, "name": name or "unknown_tool", "args_summary": args_summary, "status": "running"}
+                    tool_events.append(dict(base_event))
+                    _audit(ctx.user_id, "tool.invoked", {"tool": name or "unknown_tool", "call_id": call_id, "conversation_id": ctx.conversation_id})
+                    yield {"event": "tool_call", "data": {"id": call_id, "name": name or "unknown_tool", "args_summary": args_summary}}
+
+                    approval_id: str | None = None
+                    if call_key in seen_calls:
+                        result = ToolResult(ok=False, content={"error": "같은 도구와 인자가 반복되어 안전을 위해 중단했습니다."}, summary="같은 도구 요청이 반복되어 중단했습니다.")
+                        status = "denied"
+                        duration_ms = int((time.monotonic() - started) * 1000)
+                        repeated = True
+                    else:
+                        seen_calls.add(call_key)
+                        if argument_error:
+                            result = ToolResult(ok=False, content={"error": argument_error}, summary="도구 인자가 올바르지 않습니다.")
+                            status = "error"
+                            duration_ms = int((time.monotonic() - started) * 1000)
+                        elif tool is None:
+                            result = ToolResult(ok=False, content={"error": "허용되지 않은 도구입니다."}, summary="허용되지 않은 도구 요청입니다.")
+                            status = "error"
+                            duration_ms = int((time.monotonic() - started) * 1000)
+                        elif risk != "read":
+                            if tool.request_approval is None:
+                                result = ToolResult(ok=False, content={"error": "승인 절차가 설정되지 않아 실행하지 않았습니다."}, summary="안전한 승인 절차가 없어 실행하지 않았습니다.")
+                                status = "denied"
+                                duration_ms = int((time.monotonic() - started) * 1000)
+                            else:
+                                result, timeout_error, duration_ms = _run_with_timeout(tool.request_approval, ctx, validated_args)
+                                if timeout_error:
+                                    result = ToolResult(ok=False, content={"error": timeout_error}, summary=timeout_error)
+                                    status = "timeout"
+                                elif result and result.approval_id:
+                                    approval_id = result.approval_id
+                                    status = "approval_pending"
+                                elif result and result.ok:
+                                    status = "ok"
+                                else:
+                                    status = "error"
+                        else:
+                            result, timeout_error, duration_ms = _run_with_timeout(tool.run, ctx, validated_args)
+                            if timeout_error:
+                                result = ToolResult(ok=False, content={"error": timeout_error}, summary=timeout_error)
+                                status = "timeout"
+                            else:
+                                status = "ok" if result and result.ok else "error"
+
+                    assert result is not None
+                    if result.sources:
+                        for source in result.sources:
+                            enriched = dict(source)
+                            if enriched.get("kind") == "web":
+                                enriched["index"] = sum(1 for item in collected_sources if item.get("kind") == "web") + 1
+                            collected_sources.append(enriched)
+                    safe_args = sanitize_tool_args(name, validated_args or args)
+                    record = {
+                        "id": trace_id,
+                        "call_id": call_id,
+                        "tool": name or "unknown_tool",
+                        "args_summary": args_summary[:300],
+                        "args_json": json.dumps(safe_args, ensure_ascii=False, separators=(",", ":")),
+                        "result_summary": result.summary[:500],
+                        "status": status,
+                        "ok": result.ok,
+                        "duration_ms": duration_ms,
+                        "approval_id": approval_id,
+                        "created_at": None,
+                    }
+                    tool_records.append(record)
+
+                    event_patch: dict[str, Any] = {
+                        "id": call_id,
+                        "name": name or "unknown_tool",
+                        "ok": result.ok,
+                        "summary": result.summary[:500],
+                        "status": status,
+                        "sources": collected_sources[-len(result.sources):] if result.sources else [],
+                    }
+                    if result.approval_id:
+                        event_patch["approval"] = {
+                            "approval_id": result.approval_id,
+                            "kind": result.approval_kind,
+                            "status": "pending",
+                            "preview": result.approval_preview or {"label": "승인 요청", "requires_review": True},
+                        }
+                        yield {
+                            "event": "approval_required",
+                            "data": {
+                                "approval_id": result.approval_id,
+                                "kind": result.approval_kind,
+                                "preview": result.approval_preview or {"label": "승인 요청", "requires_review": True},
+                            },
+                        }
+                    for existing in tool_events:
+                        if existing["id"] == call_id:
+                            existing.update(event_patch)
+                            break
+                    record["event_json"] = json.dumps(
+                        {key: event_patch[key] for key in ("id", "name", "args_summary", "ok", "summary", "status", "approval") if key in event_patch},
+                        ensure_ascii=False,
+                        separators=(",", ":"),
+                    )
+
+                    if status == "approval_pending":
+                        action = "tool.approval_pending"
+                    elif result.ok:
+                        action = "tool.completed"
+                    else:
+                        action = "tool.failed"
+                    _audit(ctx.user_id, action, {"tool": name or "unknown_tool", "call_id": call_id, "status": status, "duration_ms": duration_ms})
+                    tool_payload = {"ok": result.ok, "result": result.content}
+                    working.append({
+                        "role": "tool",
+                        "tool_call_id": call_id,
+                        "name": name or "unknown_tool",
+                        "content": json.dumps(tool_payload, ensure_ascii=False, default=str),
+                    })
+                    yield {
+                        "event": "tool_result",
+                        "data": event_patch,
+                        "record": record,
+                        "tool_event": next((item for item in tool_events if item["id"] == call_id), dict(event_patch)),
+                    }
+                    if repeated:
+                        answer = "같은 도구 요청이 반복되어 안전을 위해 작업을 중단했습니다. 질문을 더 구체적으로 나누어 주세요."
+                        yield from _completion_events(answer, stream=stream)
+                        yield {"event": "complete", "data": {"answer": answer, "sources": collected_sources, "tool_events": tool_events, "tool_records": tool_records}}
+                        return
+
+                tool_steps += 1
+    except GeneratorExit:
+        raise
+    except Exception as exc:
+        logger.warning("agent loop stopped safely: %s", type(exc).__name__)
+        if not tool_steps:
+            _audit(ctx.user_id, "agent.fallback", {"conversation_id": ctx.conversation_id, "reason": "loop_error"})
+            yield {"event": "fallback", "reason": "loop_error"}
+            return
+        answer = "도구 작업을 마쳤지만 결과를 정리하는 중 오류가 발생했습니다. 도구 사용 내역을 확인해 주세요."
+        yield from _completion_events(answer, stream=stream)
+        yield {"event": "complete", "data": {"answer": answer, "sources": collected_sources, "tool_events": tool_events, "tool_records": tool_records}}
