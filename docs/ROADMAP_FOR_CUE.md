@@ -1,6 +1,6 @@
 # morrow 개선 로드맵 — Cue(코딩 에이전트)용 작업 명세
 
-> 작성일: 2026-12-07 (Asia/Seoul) · 상태 갱신: 2026-12-07 (Asia/Seoul, PR #5 병합·Qwen4 스모크 이후)
+> 작성일: 2026-12-07 (Asia/Seoul) · 상태 갱신: 2026-12-07 (Asia/Seoul, PR #5 병합·Qwen4 스모크 이후, P1-7 샌드박스 항목 추가)
 > 기준 코드: 맥미니 운영 `main` @ [`31dc745`](https://github.com/people2management-create/morrow/commit/31dc745f8bb55f57257dc32516c170633ffa7240) (PR #5 병합, `AGENT_MODE=off`)
 > 목적: 오픈소스 AI 비서/에이전트 프로젝트와 비교해 morrow에서 **더 발전시켜야 할 기능**을 찾고, Cue가 그대로 구현할 수 있는 **작업 단위(Task)** 로 정리한다.
 > Cue는 이 문서를 읽고 **「다음 작업 (Cue 지시서)」** 의 **Step A를 먼저 한 PR로** 구현한다. 끝난 뒤에는 같은 PR에서 아래 진행 현황 표를 갱신한다. Step B는 그다음 PR이다.
@@ -27,7 +27,8 @@
 | P1-4 일정 조회 도구화 · 메일 읽기 | **대기** | `/api/calendar/google-events`는 있으나 에이전트 도구가 아님. 메일 연동 없음. | P0-1의 `calendar_list_events`가 조회를 도구로 노출하는 첫 단계. 메일·충돌 검사 UI는 이 항목에서. |
 | P1-5 관측 · 평가 | **대기** | `audit_log`만 있음. `llm_calls` 테이블·evals 하네스 없음. | |
 | P1-6 컨텍스트 Compact | **대기** | 최근 메시지 12개 고정. | |
-| P2-1~P2-7 | **대기** | §4 원문 유지. | |
+| P1-7 코드 실행 샌드박스 | **대기** | **P0-2 다음 후보.** 생성 코드를 서버에서 실행하지 않는 것이 현재 의도된 정책. Colima/Docker는 맥미니에 이미 있음(아래 실측). | 구현은 P0-2 이후 별도 PR. Step A/B에 넣지 말 것. |
+| P2-1~P2-7 | **대기** | §4 원문 유지. P2-5는 P1-7로 승격·명세를 옮김. | |
 | (로드맵 외) 생성 이미지 삭제 | **완료** | [`4746f52`](https://github.com/people2management-create/morrow/commit/4746f529566fa2b30eac240c1502281cd333a01f) — 확인 후 본인 이미지만 삭제, 경로 이탈 거부, 테스트 포함. | 로드맵 P0/P1 항목은 아님. |
 
 ### P0-0에서 된 것과 남은 틈 (코드 확인)
@@ -142,6 +143,7 @@ llama-server -hf ggml-org/bge-m3-Q8_0-GGUF --alias bge-m3 --embeddings --port 80
 - 브라우저/WebGPU, 유료 임베딩 API, EVO-X2에 임베딩 모델을 올리는 것을 기본값으로 하지 말 것(나중 env로 가리키는 것은 가능).
 - P0-3/P0-4/P0-5를 이 PR에 넣지 말 것.
 - 구현 PR에서 GGUF를 받을 때는 경로·용량을 문서화하고 저장소에 바이너리를 커밋하지 말 것.
+- **P1-7 코드 실행 샌드박스는 P0-2 다음 후보**다. Step A·Step B PR에는 넣지 말 것. 구현 순서를 바꾸지 말 것.
 
 ---
 
@@ -458,6 +460,64 @@ llama-server -hf ggml-org/bge-m3-Q8_0-GGUF --alias bge-m3 --embeddings --port 80
 - **구현 명세**: 토큰 예산기(`CONTEXT_MAX_TOKENS`, 모델 컨텍스트 길이 설정; 대략 토큰 추정은 문자 수 기반 + 선택적 tokenizer), 초과 시 오래된 메시지를 요약해 `conversation_summaries(conversation_id, upto_message_id, text)`에 저장 후 "요약 + 최근 N개"로 구성. 큰 도구 결과는 앞부분 요약만 넣고 원문은 `tool_calls.result_ref`로 조회. `POST /api/conversations/{id}/compact` 수동 호출 + 자동 임계값. 대화 Fork(`POST /api/conversations/{id}/fork?from_message_id=`)는 선택.
 - **수용 기준·테스트**: 합성 200턴 대화에서 프롬프트가 예산 이하, 요약 전후 최신 질문이 항상 포함, 요약 실패 시 최근 N개로 폴백, 사용자 격리.
 
+#### P1-7. 코드 실행 샌드박스  (규모 M–L)  · 우선순위: **P0-2 다음 후보**
+
+- **왜**: 에이전트가 계산·간단한 스크립트·차트/파일 생성을 직접 돌려 결과를 채팅에 돌려줄 수 있다. 현재 정책은 생성 코드를 **실행하지 않는 것**이 맞다. 이 항목은 P0-2(문서 RAG) 다음 후보로, 맥미니에 **이미 떠 있는 Colima Docker VM** 안에서 **짧은 수명의 Linux 컨테이너**만 쓴다. 새 상시 70GB VM을 만들지 않고, Windows나 호스트(macOS)에서 코드를 실행하지 않는다. Step A/B(P0-1 마무리, P0-2) 순서는 바꾸지 말 것.
+- **실측 (2026-12-07 KST, 맥미니, 읽기 전용)**:
+  - Colima `default` **Running**. `vmType: vz`(Virtualization.Framework), `arch: aarch64`, `runtime: docker`, `mountType: virtiofs`. `~/.colima/default/colima.yaml`: **cpu 4, memory 4 GiB, disk 60 GiB**.
+  - Docker Engine 29.5.2, OS Ubuntu 24.04.4 LTS, Docker가 보는 메모리 3.814GiB, 소켓 `unix:///Users/hr-ax-macmini/.colima/default/docker.sock`(컨텍스트 이름 `colima`). `DOCKER_HOST` 환경 변수는 비어 있고 컨텍스트로 소켓을 가리킨다.
+  - 이미 같은 VM에서 돌아가는 컨테이너 메모리(순간치): n8n 약 550MiB, searxng 약 155MiB, easy-postgres 약 92MiB, macmini-tunnel 약 37MiB, search-api 약 25MiB. **합약 860MiB**. 이미지 합 약 3.2GB, 볼륨 약 684MB. `python:3.12-slim` / `node` 이미지는 **아직 없음**.
+  - 호스트 SSD: 926Gi 디스크, Data 볼륨 **여유 약 559Gi**. 호스트 RAM은 free+inactive 약 20Gi 수준이나, 샌드박스는 호스트가 아니라 **Colima 4GiB 안**에서 돌아간다.
+  - 구현 시 Colima를 재시작하거나 메모리/디스크를 올리지 말 것. 이미지 pull은 첫 사용 또는 명시적 준비 단계에서만.
+- **참고(URL 200 확인, 2026-12-07)**: 아이디어만 참고하고 **코드를 복사하지 말 것**. 특히 네트워크를 기본으로 열거나 패키지를 컨테이너 안에서 설치하게 두는 모델은 따르지 않는다.
+  - [OpenHands](https://github.com/OpenHands/OpenHands) Docker Runtime([아키텍처 문서](https://docs.openhands.dev/openhands/usage/architecture/runtime)) — 백엔드가 샌드박스 컨테이너를 띄우고 REST로 동작을 보낸다. 기본 베이스 이미지는 python+node 계열.
+  - [Open WebUI Open Terminal](https://docs.openwebui.com/features/open-terminal/)([코드 실행 use-case](https://docs.openwebui.com/features/open-terminal/use-cases/code-execution/), 이미지 [`open-webui/open-terminal`](https://github.com/open-webui/open-terminal)) — Docker 격리 실행. 패키지 설치·네트워크를 허용하는 구성이 있어 **그대로 가져오지 말 것**.
+  - [LibreChat Code Interpreter](https://www.librechat.ai/docs/features/code_interpreter) — [ClickHouse/code-interpreter](https://github.com/ClickHouse/code-interpreter) 기반 격리 실행.
+  - [E2B](https://github.com/e2b-dev/E2B) / [e2b-dev/code-interpreter](https://github.com/e2b-dev/code-interpreter) — 클라우드 샌드박스. 기본 구성에 유료 클라우드를 넣지 말 것(env로만 나중에 가능).
+  - [Open Interpreter](https://github.com/openinterpreter/open-interpreter) — 로컬/호스트 실행을 기본으로 하는 면이 있어, 호스트 실행 모드는 채택하지 말 것.
+- **도구 레지스트리**: `backend/app/tools/sandbox.py`(신규)에 `run_code`를 두고 `builtin` 도구와 같이 레지스트리에 등록. `SANDBOX_ENABLED=false`이면 등록하지 않거나, 호출 시 한국어로 "코드 실행이 꺼져 있습니다"를 반환(루프를 예외로 죽이지 말 것).
+  - 시그니처: `run_code(language, code, files?, timeout_s?)`.
+    - `language`: 1차 `"python"` | `"javascript"`(node). 그 외는 명시적 오류.
+    - `code`: 실행할 소스. 길이 상한(예: 100KiB).
+    - `files`: 선택, `{path, content}` 목록을 `/work`에만 기록(경로 이탈 `..` / 절대경로 거부).
+    - `timeout_s`: 선택, 벽시계 초. 상한은 `SANDBOX_TIMEOUT`(기본 30, 최대 60).
+  - **리스크 정책 (결정)**: `ToolRisk`에 `"execute"`를 추가한다(`base.py`의 `{"read","write","external"}` 검증·승인 훅을 함께 수정). **기본은 승인 필수**(실행이므로). `SANDBOX_AUTO_RUN=true` **그리고** `SANDBOX_NETWORK=none`일 때만 승인 카드를 생략하고 바로 실행한다. 네트워크가 `none`이 아니면 `AUTO_RUN`이어도 **항상 승인**. 승인 전 컨테이너를 띄우지 말 것. 감사는 기존 `tool_calls`에 남긴다(코드 전문이 너무 길면 해시+truncated, 시크릿 로깅 금지).
+- **러너**: `backend/app/services/sandbox_runner.py`. 백엔드는 **호스트에서** Colima Docker에 붙는다. `DOCKER_HOST`가 있으면 그것을 쓰고, 없으면 기본 `unix:///Users/hr-ax-macmini/.colima/default/docker.sock`. Docker 소켓을 **샌드박스 컨테이너에 마운트하지 말 것**. `--privileged` 금지. 구현은 공식 `docker` Python SDK(Apache-2.0) 또는 `docker` CLI를 리스트 인자로 호출(셸 문자열 금지). 테스트에서는 러너를 주입할 수 있어야 한다.
+  - 컨테이너 설정(기본):
+    - 이미지: Python은 `python:3.12-slim`, JavaScript는 `node:22-slim`. 언어에 따라 고른다. 커스텀 통합 이미지는 `SANDBOX_IMAGE` / `SANDBOX_IMAGE_NODE`로만. 이미지가 없으면 명확한 한국어 오류(자동 pull은 `SANDBOX_PULL=true`일 때만, 기본 false — 운영 중 예기치 않은 pull/대기 방지). 첫 준비 절차는 PR 문서에 적는다.
+    - `--network none`(기본), `--memory 512m`, `--cpus 1`, `--pids-limit 128`, `--read-only`, `--tmpfs /work:rw,exec,size=64m` 및 `--tmpfs /tmp:rw,size=32m`, 비root 사용자(`USER` 또는 `--user`), `--rm`, `--security-opt no-new-privileges`, `--cap-drop ALL`. 작업 디렉터리 `/work`.
+    - 벽시계 타임아웃 후 `kill`/`stop`. stdout+stderr 합쳐 `SANDBOX_OUTPUT_BYTES`(기본 1MiB)에서 자르고, 잘렸음을 표시.
+    - 동시 실행 **기본 1개**(`SANDBOX_MAX_CONCURRENT=1`). 초과 시 대기 또는 한국어 거절(대기열 타임아웃 포함). Colima 4GiB를 n8n/searxng/postgres와 공유하므로 기본 메모리를 1GiB로 올리지 말 것. `SANDBOX_MEMORY`로만 최대 1g까지.
+  - **대화별 워크스페이스(선택)**: `SANDBOX_WORKSPACE=true`일 때만 대화 전용 디렉터리를 `/work`에 마운트. 위치는 morrow 데이터 디렉터리 아래 `sandbox/{user_id}/{conversation_id}`처럼 사용자·대화로 격리. 용량 상한 `SANDBOX_WORKSPACE_MB`(기본 100), TTL `SANDBOX_WORKSPACE_TTL_HOURS`(기본 24) 정리 작업. 호스트 홈/프로젝트 경로를 마운트하지 말 것.
+  - **산출물**: `/work`에서 새로 생긴 파일(이미지 png/jpeg/svg, csv, 작은 텍스트)을 채팅 첨부/이미지로 반환. 총 용량 상한(예: 8MiB), 경로 이탈 거부, 실행 후 컨테이너는 `--rm`으로 삭제.
+- **환경 변수** (`.env.example`에 빈 값/기본만, `.env.local` 커밋 금지):
+  - `SANDBOX_ENABLED=false` (기본)
+  - `SANDBOX_AUTO_RUN=false`
+  - `SANDBOX_IMAGE=python:3.12-slim`
+  - `SANDBOX_IMAGE_NODE=node:22-slim`
+  - `SANDBOX_MEMORY=512m`
+  - `SANDBOX_CPUS=1`
+  - `SANDBOX_PIDS_LIMIT=128`
+  - `SANDBOX_TIMEOUT=30`
+  - `SANDBOX_NETWORK=none`
+  - `SANDBOX_MAX_CONCURRENT=1`
+  - `SANDBOX_OUTPUT_BYTES=1048576`
+  - `SANDBOX_PULL=false`
+  - `SANDBOX_WORKSPACE=false`
+  - `SANDBOX_WORKSPACE_MB=100`
+  - `SANDBOX_WORKSPACE_TTL_HOURS=24`
+  - `DOCKER_HOST` (미설정 시 위의 Colima 소켓)
+- **테스트** (`backend/test_sandbox.py`):
+  - **단위(필수)**: Fake runner. 도구 스키마, `SANDBOX_ENABLED=false` 시 미실행, 기본 승인 게이트(승인 전 runner 호출 0), `AUTO_RUN=true`+`network=none`에서만 자동 실행, `network!=none`이면 AUTO_RUN이어도 승인, 경로 이탈 `files` 거부, 타임아웃/출력 상한 메타, 사용자·대화 격리.
+  - **통합(선택, `pytest.mark.docker`, Docker 소켓 없으면 skip)**: 실제 단기 컨테이너. 정상 `print`/`console.log`, 무한 루프는 타임아웃으로 종료, fork bomb(`os.fork` 루프 또는 `:(){ :|:& };:`)는 pid/메모리 한도로 억제되고 호스트/다른 컨테이너가 죽지 않음, 큰 출력은 잘림, `network=none`에서 외부 접속 시도(예: DNS/HTTP)는 실패, 루트/`/etc` 개서·도커 소켓 접근 실패, `--rm` 후 컨테이너 잔존 0.
+- **수용 기준**:
+  1. 기본값(`SANDBOX_ENABLED=false`)에서 도구가 실행을 시작하지 않는다.
+  2. 켜진 뒤에도 승인 전에는 컨테이너가 없다. 승인 후 결과가 SSE/채팅에 보이고 `tool_calls`에 감사 행이 남는다.
+  3. 남용 시나리오(무한 루프, fork bomb, 대량 출력, 네트워크 시도, 경로 이탈)가 통합 테스트 또는 문서화된 수동 스모크로 막힌다.
+  4. 기존 n8n/searxng/postgres 컨테이너를 이 PR에서 재시작하거나 Colima 설정을 바꾸지 않는다.
+  5. 기존 테스트·CI 통과. Docker 통합 테스트는 CI에 Docker가 없으면 skip.
+- **추정 규모**: M–L (도구+러너+승인 훅+단위 테스트가 핵심, Docker 통합은 선택). 마일스톤: (1) Fake runner + 승인/플래그, (2) 실제 컨테이너 + 남용 테스트, (3) 산출물·워크스페이스(선택).
+
 ---
 
 ### P2 — 확장·실험
@@ -487,11 +547,9 @@ llama-server -hf ggml-org/bge-m3-Q8_0-GGUF --alias bge-m3 --embeddings --port 80
 - 구현: 채널 어댑터 인터페이스(`ChannelAdapter.receive/send`), 외부 사용자와 morrow 계정을 연결하는 **페어링 코드**(미연결 발신자는 무시), 채널에서 온 요청에도 동일한 승인 정책(승인은 앱 푸시/채널 버튼). 기본 off.
 - 수용 기준: 미페어링 발신자 메시지 무응답 테스트, 승인 없는 write 불가, 속도 제한.
 
-#### P2-5. 코드 실행 샌드박스(선택)  (규모 L)
+#### P2-5. 코드 실행 샌드박스(선택)  (규모 L)  → **P1-7로 승격**
 
-- 현재 생성 코드는 서버에서 **실행하지 않는 것이 의도된 정책**. 필요 시에만 도입. 참고: LibreChat Code Interpreter(ClickHouse/code-interpreter 기반, 격리 실행), Open WebUI Open Terminal(Docker 또는 bare metal 선택), Hermes terminal backends(local/Docker/SSH 등).
-- 구현: 별도 컨테이너(네트워크 차단·CPU/메모리/시간 제한·읽기 전용 루트), `POST /api/code/run`, 항상 승인 카드 + 결과 파일 다운로드. **기본 비활성(`CODE_EXEC_ENABLED=0`)**. 맥미니 메모리 상 컨테이너당 제한(예: 512MB) 필수.
-- 수용 기준: 네트워크 접근/호스트 파일 접근 시도 코드가 실패하는 보안 테스트, 타임아웃 강제 종료.
+- 상세 명세·실측·리스크 정책은 **P1-7**을 따른다. 이 슬롯은 하위 호환용 포인터이며, 구현은 P1-7 한 PR에서 한다. 예전 플래그 이름 `CODE_EXEC_ENABLED`는 쓰지 않고 `SANDBOX_*`를 쓴다.
 
 #### P2-6. 시간 축 지식 그래프 기억(실험)  (규모 XL, 보류 권장)
 
@@ -515,6 +573,8 @@ llama-server -hf ggml-org/bge-m3-Q8_0-GGUF --alias bge-m3 --embeddings --port 80
 | **M3 연동·운영** (≈2주) | P1-4, P1-1, P1-5, P1-6 | 일정 조회/충돌 확인, 메일 읽기, MCP 1개 이상 연결, 지표·평가 하네스, 대화 Compact |
 | **M4 확장** (선택) | P2-1~P2-7 | 필요 시 개별 도입 |
 
+P1-7(코드 실행 샌드박스)은 **P0-2 다음 후보**다. M1 순서(Step A → P0-2)를 바꾸지 말고, P0-2가 끝난 뒤에 별도 PR로 검토한다. M3의 다른 P1 항목보다 먼저 할지는 그때 판단한다.
+
 각 마일스톤 종료 시: (1) 맥미니 실제 환경(Tailscale `:8443`)에서 수동 스모크, (2) `README.md`·`.env.example` 갱신, (3) `evals/` 점수 기록(M3부터).
 
 ---
@@ -524,7 +584,7 @@ llama-server -hf ggml-org/bge-m3-Q8_0-GGUF --alias bge-m3 --embeddings --port 80
 - **로컬 우선·무료 기본값**: 기본 구성은 유료 API 호출 0. 유료/클라우드 제공자는 환경 변수로만 켜는 선택 옵션. 이미지·검색도 기존처럼 로컬(SearXNG/로컬 shim) 우선.
 - **프라이버시**: 사용자 데이터·시크릿(`GOOGLE_*`, `VAPID_*`, `LIVEKIT_*`, `*_API_KEY`)은 저장소·로그·프롬프트에 남기지 않는다. 신규 환경 변수는 `.env.example`에 **빈 값/예시**만 추가한다. `.env.local`은 절대 커밋하지 않는다.
 - **자원 한도**
-  - 맥미니(32GB RAM): 상시 서비스가 이미 메모리를 쓴다. 채팅 LLM을 맥미니에 다시 올리지 말 것. **예외:** P0-2의 소형 임베딩 서버(기본 bge-m3 Q8_0, 파일 635MB) 하나와, 기존처럼 유휴 시 내려가는 이미지 모델. STT 등 대형 모델은 EVO-X2 또는 요청 시 기동. 스케줄러는 단일 프로세스, 벡터 DB 컨테이너 신규 추가 금지(SQLite + FTS5/sqlite-vec).
+  - 맥미니(32GB RAM): 상시 서비스가 이미 메모리를 쓴다. 채팅 LLM을 맥미니에 다시 올리지 말 것. **예외:** P0-2의 소형 임베딩 서버(기본 bge-m3 Q8_0, 파일 635MB) 하나와, 기존처럼 유휴 시 내려가는 이미지 모델. STT 등 대형 모델은 EVO-X2 또는 요청 시 기동. 스케줄러는 단일 프로세스, 벡터 DB 컨테이너 신규 추가 금지(SQLite + FTS5/sqlite-vec). **Colima VM은 4GiB**이고 n8n/searxng/postgres 등이 이미 약 860MiB를 쓴다(2026-12-07). P1-7 샌드박스는 이 VM 안에서만, 기본 512MiB·동시 1개. Colima 메모리/디스크를 구현 PR에서 올리지 말 것.
   - EVO-X2: 2026-12-07 측정에서 Windows visible 메모리는 약 31.7GB, 여유 약 5.3GB, `llama-server`(Qwen4) 작업 집합 약 12.9GB. (이전에 64GB로 적었던 값은 이 측정과 다름 — 구현 시 다시 확인 ❓.) 채팅 모델과 **같은** Lemonade/llama-server에 임베딩을 올리지 말 것(현재 `/v1/embeddings`는 501). 보조 모델을 올릴 때는 여유 메모리와 사용량을 PR에 기록.
   - 느린 로컬 모델 전제: 타임아웃·스트리밍·진행 표시를 항상 고려(`OPENAI_TIMEOUT` 이미 존재), 백그라운드 작업은 사용자 요청 응답을 막지 않는다.
 - **한국어 UX**: 한국어 질의로 검색/RAG/기억 품질을 검증(영어 데이터셋만으로 통과 처리 금지). 날짜·시간은 기본 `Asia/Seoul`.
@@ -543,6 +603,8 @@ llama-server -hf ggml-org/bge-m3-Q8_0-GGUF --alias bge-m3 --embeddings --port 80
 5. **MCP tool annotations(`readOnlyHint` 등)** 의 신뢰 수준과 스펙 현재 버전 동작 — 구현 전 스펙 문서 확인.
 6. **Tailscale Serve(`*.ts.net` HTTPS)에서 `Secure` 쿠키·서비스 워커·웹 푸시** 동작(iOS/Android별) — 수동 검증.
 7. **Langfuse 셀프호스트 최소 사양** — README/compose만으로 판단하지 말고 문서 확인(본 문서는 "무거울 수 있음"으로만 기재).
+8. **P1-7 Colima/Docker**: 2026-12-07에 구동·사양(4 CPU / 4GiB / 60GiB, 소켓 경로, 기존 컨테이너 메모리)을 확인했다. 구현 직전에 `colima status`와 `docker stats`(읽기 전용)를 다시 보고, 이미지 pull 전에 60GiB 디스크 여유만 확인하면 된다.
+
 8. **LibreChat `Schedules` 서비스의 실제 사용자 기능 범위** — 디렉터리 존재만 확인, 문서 미확인.
 9. **카카오톡 등 국내 메신저의 오픈소스 연동 가능성** — 조사하지 못함.
 10. **각 프로젝트 라이선스 세부**(NOASSERTION 표기) — 코드 재사용 계획이 생기면 반드시 라이선스 원문 확인.
