@@ -69,11 +69,11 @@ def init_db() -> None:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         current_version = _database_version(conn)
+        pending_migrations = [(version, migration_path) for version, migration_path in _migration_files() if version > current_version]
+        if pending_migrations:
+            _backup_before_migration(path, pending_migrations[0][0])
 
-        for version, migration_path in _migration_files():
-            if version <= current_version:
-                continue
-            _backup_before_migration(path, version)
+        for version, migration_path in pending_migrations:
             conn.execute(
                 "CREATE TABLE IF NOT EXISTS schema_migrations ("
                 "version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)"

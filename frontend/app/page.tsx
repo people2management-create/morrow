@@ -72,6 +72,46 @@ function ImageProgress({ model, elapsed }: { model?: ImageModelInfo; elapsed: nu
   </div>;
 }
 
+function toolLabel(name: string) {
+  return ({ "memory.propose": "기억 저장", "calendar.create": "일정 생성", "image.generate": "이미지 생성", "web.search": "웹 검색", "document.read": "문서 읽기", web_search: "웹 검색", read_document: "문서 읽기", list_memories: "기억 조회", save_memory_proposal: "기억 저장 제안", calendar_list_events: "일정 조회", calendar_propose_event: "일정 생성 제안", generate_image: "이미지 생성", current_time: "현재 시각 확인" } as Record<string, string>)[name] || name;
+}
+
+function ToolActivity({ events }: { events?: Message["tool_events"] }) {
+  if (!events?.length) return null;
+  return <details className="tool-activity">
+    <summary><span className="tool-activity-title">도구 사용</span><span className="tool-activity-count">{events.length}개</span></summary>
+    <div className="tool-event-list">{events.map(event => <div className="tool-event" key={event.id}>
+      <div className="tool-event-heading"><strong>{toolLabel(event.name)}</strong><span className={`tool-event-status ${event.status === "approval_pending" ? "pending" : event.ok === false ? "error" : ""}`}>{event.status === "approval_pending" ? "승인 대기" : event.ok === false ? "확인 필요" : event.status === "running" ? "진행 중" : "완료"}</span></div>
+      {event.args_summary && <small>{event.args_summary}</small>}{event.summary && <p>{event.summary}</p>}
+      {event.approval && <div className="tool-approval-safe"><span>승인 ID</span><code>{event.approval.approval_id}</code>{event.approval.kind && <span>종류: {event.approval.kind}</span>}</div>}
+    </div>)}</div>
+  </details>;
+}
+
+function ApprovalCard({ item, onDecision }: { item: Approval; onDecision: (id: string, decision: "approve" | "reject") => void }) {
+  const payload = item.payload || {};
+  const kindLabel = item.kind === "memory.propose" ? "기억 저장" : item.kind === "image.generate" ? "이미지 생성" : item.kind === "calendar.create" ? "일정 생성" : item.kind;
+  const statusLabel = item.status === "pending" ? "승인 대기" : item.status === "processing" ? "처리 중" : item.status === "failed" ? "실패" : item.status === "approved" ? "승인 완료" : "거절됨";
+  const statusClass = item.status === "pending" ? "pending-pill" : `approval-state-pill ${item.status}`;
+  return <article className="approval-card">
+    <div className="approval-header"><span className={statusClass}>{item.status === "pending" && <i />}{statusLabel}</span><span className="approval-kind">{kindLabel}</span></div>
+    <h3>{item.kind === "memory.propose" ? "새 기억 저장 제안" : item.kind === "image.generate" ? "새 이미지 생성 제안" : payload.title || "승인 요청"}</h3>
+    <div className="approval-details">
+      {item.kind === "calendar.create" && payload.starts_at && <div><span>시작</span><strong>{formatDate(payload.starts_at, { year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" })}</strong></div>}
+      {item.kind === "calendar.create" && payload.ends_at && <div><span>종료</span><strong>{formatDate(payload.ends_at, { hour: "2-digit", minute: "2-digit" })}</strong></div>}
+      {item.kind === "calendar.create" && payload.notes && <div><span>메모</span><strong>{payload.notes}</strong></div>}
+      {item.kind === "memory.propose" && payload.content && <div className="approval-detail-wide"><span>저장할 기억</span><strong>{payload.content}</strong></div>}
+      {item.kind === "image.generate" && payload.prompt && <div className="approval-detail-wide"><span>프롬프트</span><strong>{payload.prompt}</strong></div>}
+      {item.kind === "image.generate" && payload.model && <div><span>모델</span><strong>{payload.model}</strong></div>}
+      {item.kind === "image.generate" && payload.size && <div><span>크기</span><strong>{payload.size}</strong></div>}
+    </div>
+    <div className="approval-boundary"><span className="info-mark">i</span><span>승인 ID: <code>{item.id}</code>{payload.destination && <> · 전달처: {payload.destination}</>} {payload.reversible !== undefined && <>· 되돌릴 수 있음: {payload.reversible ? "예" : "아니오"}</>}</span></div>
+    {item.status === "processing" && <p className="approval-state-note">처리 중입니다. 중복 실행을 막기 위해 이 요청을 다시 제출하지 않습니다.</p>}
+    {item.status === "failed" && <p className="approval-state-note failed">{item.result?.message || "요청을 처리하지 못했습니다."} 이 승인 요청은 자동 재시도되지 않았습니다. 필요하면 새 요청을 만드세요.</p>}
+    {item.status === "pending" && <div className="approval-actions"><button className="secondary-btn" onClick={() => onDecision(item.id, "reject")}>거절</button><button className="approve-btn" onClick={() => onDecision(item.id, "approve")}><Icon name="check" /> 승인</button></div>}
+  </article>;
+}
+
 export default function Home() {
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
@@ -247,19 +287,33 @@ export default function Home() {
     const streamId = `stream-${Date.now()}`;
     let finalMessage: Message | null = null;
     let streamConversationId: string | null = null;
+    let streamToolEvents: NonNullable<Message["tool_events"]> = [];
     try {
       await streamApi("/api/chat/stream", token, { conversation_id: activeId, content, document_ids: selectedDocs }, (name, data) => {
         if (name === "meta") {
           streamConversationId = data.conversation_id;
-          setMessages(prev => [...prev, { id: streamId, role: "assistant", content: "", sources: data.sources || [], status: "streaming", created_at: new Date().toISOString() }]);
+          setMessages(prev => [...prev, { id: streamId, role: "assistant", content: "", sources: data.sources || [], status: "streaming", created_at: new Date().toISOString(), tool_events: [] }]);
         } else if (name === "delta") {
           setMessages(prev => prev.map(item => item.id === streamId ? { ...item, content: item.content + data.text } : item));
+        } else if (name === "tool_call") {
+          const event = { id: data.id || `tool-${Date.now()}`, name: data.name || "unknown_tool", args_summary: data.args_summary, status: "running" };
+          streamToolEvents = [...streamToolEvents.filter(item => item.id !== event.id), event];
+          setMessages(prev => prev.map(item => item.id === streamId ? { ...item, tool_events: streamToolEvents } : item));
+        } else if (name === "tool_result") {
+          const event = data.tool_event || data;
+          streamToolEvents = [...streamToolEvents.filter(item => item.id !== event.id), event];
+          setMessages(prev => prev.map(item => item.id === streamId ? { ...item, tool_events: streamToolEvents } : item));
+        } else if (name === "approval_required") {
+          const approval = { approval_id: data.approval_id, kind: data.kind, status: "pending", preview: data.preview };
+          streamToolEvents = streamToolEvents.map(item => item.id === data.tool_call_id || item.approval?.approval_id === data.approval_id ? { ...item, status: "approval_pending", approval } : item);
+          setMessages(prev => prev.map(item => item.id === streamId ? { ...item, tool_events: streamToolEvents } : item));
         } else if (name === "done") {
-          finalMessage = data.message;
+          finalMessage = { ...data.message, tool_events: data.message?.tool_events || data.tool_events || streamToolEvents };
         }
       });
       if (!finalMessage) throw new Error("응답이 완료되기 전에 연결이 끊어졌습니다.");
-      const doneMessage: Message = finalMessage;
+      const completedMessage = finalMessage as Message;
+      const doneMessage: Message = { ...completedMessage, tool_events: completedMessage.tool_events || streamToolEvents };
       if (streamConversationId && streamConversationId !== activeId) setActiveId(streamConversationId);
       setMessages(prev => [...prev.filter(item => item.id !== optimistic.id && item.id !== streamId), optimistic, doneMessage]);
       await refreshConversations();
@@ -508,7 +562,7 @@ export default function Home() {
             <button onClick={() => fileInput.current?.click()}><span className="suggestion-icon blue">▤</span><span><strong>문서 요약</strong><small>PDF·텍스트 파일 이해</small></span><Icon name="arrow" /></button>
             <button onClick={() => { setView("calendar"); if (!integration?.connected) setError(integration?.configured ? "Google Calendar를 먼저 연결해 주세요." : "Google OAuth 설정이 필요합니다."); }}><span className="suggestion-icon green">◷</span><span><strong>일정 정리</strong><small>승인 후 일정 반영</small></span><Icon name="arrow" /></button>
             <button onClick={() => setView("memory")}><span className="suggestion-icon amber">✳</span><span><strong>나에 대해 기억하기</strong><small>직접 확인하고 관리</small></span><Icon name="arrow" /></button>
-          </div></div> : <div className="message-scroll"><div className="thread-heading"><span className="thread-kicker">대화</span><h2>{activeConversation?.title || "새 대화"}</h2></div>{messages.map(message => <article key={message.id} className={`message-row ${message.role}`}><div className={`message-avatar ${message.role}`}>{message.role === "assistant" ? <BrandMark /> : user.email.slice(0, 1).toUpperCase()}</div><div className="message-body"><div className="message-meta"><strong>{message.role === "assistant" ? "morrow" : "나"}</strong><time>{formatDate(message.created_at, { hour: "2-digit", minute: "2-digit" })}</time></div><div className="message-content">{message.content}</div>{message.sources?.length > 0 && <div className="sources-block"><div className="sources-title">참고한 출처 <span>{message.sources.length}</span></div><div className="source-list">{message.sources.map((source, index) => <a key={`${source.url || source.document_id}-${index}`} href={source.url || (source.document_id ? `#document-${source.document_id}` : undefined)} target={source.url ? "_blank" : undefined} rel="noreferrer" className="source-card"><span className="source-number">{source.index || index + 1}</span><span><strong>{source.title}</strong><small>{source.url || "업로드한 문서"}</small></span><Icon name="arrow" /></a>)}</div></div>}</div></article>)}{sending && !messages.some(item => item.status === "streaming" && item.content) && <div className="typing-row"><div className="message-avatar assistant"><BrandMark /></div><div className="typing-dots"><i /><i /><i /><span>응답을 준비하고 있어요</span></div></div>}<div ref={bottomRef} /></div>}
+          </div></div> : <div className="message-scroll"><div className="thread-heading"><span className="thread-kicker">대화</span><h2>{activeConversation?.title || "새 대화"}</h2></div>{messages.map(message => <article key={message.id} className={`message-row ${message.role}`}><div className={`message-avatar ${message.role}`}>{message.role === "assistant" ? <BrandMark /> : user.email.slice(0, 1).toUpperCase()}</div><div className="message-body"><div className="message-meta"><strong>{message.role === "assistant" ? "morrow" : "나"}</strong><time>{formatDate(message.created_at, { hour: "2-digit", minute: "2-digit" })}</time></div><div className="message-content">{message.content}</div><ToolActivity events={message.tool_events} />{message.sources?.length > 0 && <div className="sources-block"><div className="sources-title">참고한 출처 <span>{message.sources.length}</span></div><div className="source-list">{message.sources.map((source, index) => <a key={`${source.url || source.document_id}-${index}`} href={source.url || (source.document_id ? `#document-${source.document_id}` : undefined)} target={source.url ? "_blank" : undefined} rel="noreferrer" className="source-card"><span className="source-number">{source.index || index + 1}</span><span><strong>{source.title}</strong><small>{source.url || "업로드한 문서"}</small></span><Icon name="arrow" /></a>)}</div></div>}</div></article>)}{sending && !messages.some(item => item.status === "streaming" && item.content) && <div className="typing-row"><div className="message-avatar assistant"><BrandMark /></div><div className="typing-dots"><i /><i /><i /><span>응답을 준비하고 있어요</span></div></div>}<div ref={bottomRef} /></div>}
           <div className="composer-wrap"><div className="composer-hint"><span className="hint-dot" /> 외부 작업은 미리 확인하고 승인한 뒤에만 실행돼요.</div><form className="composer" onSubmit={sendMessage}>
             {selectedDocs.length > 0 && <div className="selected-files">{documents.filter(doc => selectedDocs.includes(doc.id)).map(doc => <span className="file-chip" key={doc.id}><span className="file-chip-dot" />{doc.file_name}<button type="button" onClick={() => setSelectedDocs(prev => prev.filter(id => id !== doc.id))} aria-label="첨부 해제"><Icon name="close" /></button></span>)}</div>}
             <textarea value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendMessage(); } }} placeholder="무엇이든 물어보세요…" rows={2} aria-label="메시지 입력" />
@@ -547,10 +601,10 @@ export default function Home() {
         {view === "calendar" && <section className="page-panel">
           <div className="page-heading"><div><div className="eyebrow">APPROVED ACTIONS</div><h1>일정</h1><p>Google 기본 캘린더를 읽고, 여기서 확인·승인한 일정만 생성합니다.</p></div><span className="page-icon calendar-icon"><Icon name="calendar" /></span></div>
           <div className={`integration-banner ${integration?.connected ? "connected" : ""}`}><div className="integration-badge"><Icon name="calendar" /></div><div className="integration-copy"><div><strong>{integration?.name || "Google Calendar"}{!integration?.connected && <span className="demo-tag">{integration?.configured ? "연결 전" : "설정 필요"}</span>}</strong><p>{integration?.notice || "Google Cloud OAuth 설정을 완료하면 연결할 수 있습니다."}</p><small>권한 범위: Google Calendar 일정 조회·관리</small></div></div><button className={integration?.connected ? "secondary-btn" : "primary-btn"} disabled={!integration?.connected && !integration?.configured} onClick={() => void toggleCalendar()}>{integration?.connected ? "연결 해제" : integration?.configured ? "Google 연결" : "설정 필요"}</button></div>
+          {approvals.some(item => ["pending", "processing", "failed"].includes(item.status)) && <section aria-labelledby="pending-approvals-title"><div className="section-title-row pending-title"><div><h2 id="pending-approvals-title">승인 및 요청 상태</h2><span>대기 중인 요청은 여기서 승인하거나 거절하고, 처리 중·실패 요청의 상태도 확인할 수 있습니다.</span></div></div>{approvals.filter(item => ["pending", "processing", "failed"].includes(item.status)).map(item => <ApprovalCard key={item.id} item={item} onDecision={(id, decision) => void handleApproval(id, decision)} />)}</section>}
           {integration?.connected ? <>
             <div className="section-title-row"><div><h2>새 일정 제안</h2><span>승인 전에는 캘린더가 바뀌지 않습니다.</span></div></div>
             <form className="event-form" onSubmit={proposeEvent}><div className="form-grid"><label className="field-label">일정 이름<input required value={eventTitle} onChange={e => setEventTitle(e.target.value)} placeholder="예: 치과 정기 검진" /></label><label className="field-label">시작<input required type="datetime-local" value={eventStart} onChange={e => setEventStart(e.target.value)} /></label><label className="field-label">종료<input required type="datetime-local" value={eventEnd} onChange={e => setEventEnd(e.target.value)} /></label><label className="field-label">메모 (선택)<input value={eventNotes} onChange={e => setEventNotes(e.target.value)} placeholder="위치, 준비물 등" /></label></div><div className="form-footer"><span>시간대는 현재 기기 설정을 사용합니다.</span><button className="primary-btn" disabled={!eventTitle.trim() || !eventStart || !eventEnd}>미리보기 요청 <Icon name="arrow" /></button></div></form>
-            {approvals.some(item => item.status === "pending") && <><div className="section-title-row pending-title"><div><h2>승인 대기</h2><span>검토 후 승인하거나 거절하세요.</span></div></div>{approvals.filter(item => item.status === "pending").map(item => <article key={item.id} className="approval-card"><div className="approval-header"><span className="pending-pill"><i /> 승인 대기</span><span className="approval-kind">일정 생성</span></div><h3>{item.payload.title}</h3><div className="approval-details"><div><span>시작</span><strong>{formatDate(item.payload.starts_at, { year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" })}</strong></div><div><span>종료</span><strong>{formatDate(item.payload.ends_at, { hour: "2-digit", minute: "2-digit" })}</strong></div>{item.payload.notes && <div><span>메모</span><strong>{item.payload.notes}</strong></div>}</div><div className="approval-boundary"><span className="info-mark">i</span><span>전달처: {item.payload.destination} · 되돌릴 수 있음: {item.payload.reversible ? "예" : "아니오"}</span></div><div className="approval-actions"><button className="secondary-btn" onClick={() => void handleApproval(item.id, "reject")}>거절</button><button className="approve-btn" onClick={() => void handleApproval(item.id, "approve")}><Icon name="check" /> 승인하고 일정 만들기</button></div></article>)}</>}
             <div className="section-title-row"><div><h2>캘린더 일정</h2><span>{events.length}개</span></div></div>{events.length ? <div className="event-list">{events.map(item => <article className="event-item" key={item.id}><div className="event-date"><strong>{new Intl.DateTimeFormat("ko-KR", { day: "2-digit" }).format(new Date(item.starts_at))}</strong><span>{new Intl.DateTimeFormat("ko-KR", { month: "short" }).format(new Date(item.starts_at))}</span></div><div className="event-copy"><strong>{item.title}</strong><span>{formatDate(item.starts_at)} – {formatDate(item.ends_at, { hour: "2-digit", minute: "2-digit" })}</span>{item.notes && <small>{item.notes}</small>}</div><span className="event-verified"><Icon name="check" /> 확인됨</span></article>)}</div> : <div className="empty-state compact"><div className="empty-state-icon"><Icon name="calendar" /></div><strong>아직 등록된 일정이 없습니다</strong><span>위에서 일정을 제안한 후 승인하면 여기에 표시됩니다.</span></div>}
           </> : <div className="connect-empty"><span className="connect-empty-icon"><Icon name="calendar" /></span><h2>{integration?.configured ? "Google Calendar를 연결하세요" : "Google OAuth 설정이 필요합니다"}</h2><p>{integration?.configured ? "연결을 누르면 Google 승인 화면으로 이동합니다. OAuth 범위와 계정은 Google에서 직접 확인할 수 있습니다." : "서버에 GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI, GOOGLE_TOKEN_ENCRYPTION_KEY를 설정한 뒤 연결할 수 있습니다."}</p><button className="primary-btn" disabled={!integration?.configured} onClick={() => void toggleCalendar()}>{integration?.configured ? "Google 연결" : "설정 필요"}</button></div>}
           <div className="info-banner"><span className="info-mark">i</span><p><strong>외부 변경 승인</strong> Google 일정 생성은 이 화면에서 내용을 확인하고 명시적으로 승인한 뒤에만 진행됩니다. 연결 전에는 계정 승인이나 API 요청을 시작하지 않습니다.</p></div>

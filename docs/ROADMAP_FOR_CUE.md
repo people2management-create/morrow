@@ -16,7 +16,7 @@
 | 항목 | 상태 | 근거 / 커밋 | 남은 것 |
 |---|---|---|---|
 | P0-0 모듈 분리 · 마이그레이션 · CI | **부분 완료** | 모듈 분리·마이그레이션 러너: [`4717d26`](https://github.com/people2management-create/morrow/commit/4717d268e6825e438980080a2beacd93ee038ba7) (`refactor: split backend into app modules`). main 통합: [`2302d79`](https://github.com/people2management-create/morrow/commit/2302d79a32ffd1e4ebc7ee4fd17123f39a41cc98) (`Merge remote-tracking branch 'origin/main'`, GitHub PR 없음·직접 병합). | 핵심은 들어갔으나 아래 **P0-0 남은 틈**이 있음. 이 틈은 P0-1을 **막지 않음**. 별도 작은 정리 PR로 나중에 해도 된다. |
-| P0-1 Tool registry + 에이전트 루프 | **대기** | `backend/app/tools/`·`agent_loop` 없음. 검색은 여전히 `is_search_request` 정규식. `/api/orchestrator/run`은 `backend/agent_orchestrator.py` 모의 작업자. `_model_request`/`stream_model`(`backend/app/shared.py`)은 `tools`/`tool_calls`를 보내지 않고 `delta.content`만 스트리밍. | **다음 작업** (아래 지시서). |
+| P0-1 Tool registry + 에이전트 루프 | **부분 완료** | 별도 PR에서 도구 레지스트리·내장 도구·native function-calling 루프, `0002_tool_calls.sql`, 승인 흐름, SSE UI, fake LLM 테스트와 문서 추가. 실 provider 호출 없이 백엔드 테스트 및 프런트 빌드로 확인. | **Qwen4-35B-A3B/Lemonade 수동 실사용 스모크 미실행**(이 작업 환경에서 수행하지 못함). 실제 한국어 `web_search`/`current_time` 호출을 확인한 뒤 `AGENT_MODE=auto` 운영 적용 여부를 별도로 검토. |
 | P0-2 문서 RAG | **대기** | `prepare_chat`가 문서당 `extracted_text[:14000]`을 그대로 프롬프트에 삽입. 청크·임베딩·FTS/벡터 테이블 없음. | |
 | P0-3 승인 게이트 일반화 + 인젝션 방어 | **대기** | 승인은 캘린더만. `approve_action`이 `kind != "calendar.create"`면 400. 웹/문서는 시스템 프롬프트와 `[비신뢰 … 콘텐츠]` 문자열 연결만. | P0-1은 쓰기 도구에 **기존 `approvals` 훅만** 연결하고, 이 항목의 본 구현(인젝션 래퍼·레드팀)은 다음으로 둔다. |
 | P0-4 기억 2.0 · 대화 검색 | **대기** | `memories`를 `ORDER BY updated_at DESC LIMIT 20`으로 항상 삽입(`backend/app/routers/chat.py`). 관련도 검색·제안 상태·메시지 FTS 없음. `/api/conversations?q=`는 제목 검색 수준. | |

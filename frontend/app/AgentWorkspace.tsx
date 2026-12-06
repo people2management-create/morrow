@@ -23,7 +23,7 @@ export default function AgentWorkspace({ prompt, targets, busy, result, onPrompt
   return <section className="page-panel">
     <div className="page-heading"><div><div className="eyebrow">TEAM ORCHESTRATION</div><h1>에이전트 오케스트레이터</h1><p>하나의 요청을 캘린더·코딩·이미지 담당 에이전트에게 나눠 맡기고 결과를 한곳에서 확인합니다.</p></div><span className="page-icon agent-icon">◎</span></div>
 
-    <div className="info-banner orchestrator-safety"><span className="info-mark">i</span><p><strong>현재는 로컬 모의 실행</strong> Google 계정 연결이나 외부 캘린더·유료 이미지 API 호출 없이 작업 분배만 시연합니다. 일정 생성, 코드 실행, 이미지 생성은 일어나지 않습니다.</p></div>
+    <div className="info-banner orchestrator-safety"><span className="info-mark">i</span><p><strong>시연용 · 현재는 로컬 모의 실행</strong> Google 계정 연결이나 외부 캘린더·유료 이미지 API 호출 없이 작업 분배만 시연합니다. 일정 생성, 코드 실행, 이미지 생성은 일어나지 않습니다.</p></div>
 
     <div className="agent-roster">
       {agentOptions.map(agent => <article className={`agent-roster-card ${agent.id}`} key={agent.id}>
@@ -47,7 +47,7 @@ export default function AgentWorkspace({ prompt, targets, busy, result, onPrompt
     {!targets.length && <div className="agent-selection-hint" role="status">실행할 담당 에이전트를 하나 이상 선택하세요.</div>}
 
     {result && <section className="orchestrator-results" aria-live="polite">
-      <div className="section-title-row"><div><h2>위임 결과</h2><span>{result.agents.length}개 에이전트 · {formatDate(result.created_at, { hour: "2-digit", minute: "2-digit" })}</span></div><span className="mock-run-pill">MOCK RUN</span></div>
+      <div className="section-title-row"><div><h2>위임 결과</h2><span>{result.agents.length}개 에이전트 · {formatDate(result.created_at, { hour: "2-digit", minute: "2-digit" })}</span></div><span className="mock-run-pill">시연용 · MOCK RUN</span></div>
       <div className="orchestration-summary"><span className="orchestration-summary-icon">✓</span><p>{result.summary}</p></div>
       {result.agents.length > 0 ? <div className="agent-result-grid">
         {result.agents.map(agent => {
