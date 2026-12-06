@@ -1,0 +1,40 @@
+export const API_BASE = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
+
+export type User = { id: string; email: string; memory_enabled: boolean };
+export type Conversation = { id: string; title: string; created_at: string; updated_at: string };
+export type Source = { kind: "web" | "document"; index?: number; title: string; url?: string; snippet?: string; document_id?: string };
+export type Message = { id: string; role: "user" | "assistant"; content: string; sources: Source[]; status?: string; created_at: string };
+export type DocumentItem = { id: string; file_name: string; mime_type: string; size_bytes: number; extracted_chars?: number; created_at: string };
+export type Memory = { id: string; content: string; source: string; created_at: string; updated_at: string };
+export type CalendarEvent = { id: string; title: string; starts_at: string; ends_at: string; notes: string; created_at: string };
+export type Approval = { id: string; kind: string; status: "pending" | "approved" | "rejected"; payload: { title: string; starts_at: string; ends_at: string; notes: string; destination: string; reversible: boolean }; result?: { message?: string }; created_at: string };
+export type Integration = { provider: string; name: string; connected: boolean; configured?: boolean; scopes: string[]; is_demo: boolean; notice: string; updated_at?: string | null };
+export type GeneratedImage = { id: string; prompt: string; url: string; created_at: string; size?: string };
+export type AuditItem = { id: string; action: string; details: Record<string, unknown>; created_at: string };
+
+export async function api<T>(path: string, token?: string | null, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+  const response = await fetch(`${API_BASE}${path}`, { ...init, headers, cache: "no-store" });
+  if (!response.ok) {
+    let message = `요청에 실패했습니다 (${response.status})`;
+    try {
+      const data = await response.json();
+      message = data.detail || message;
+    } catch {}
+    throw new Error(message);
+  }
+  if (response.status === 204) return undefined as T;
+  return response.json() as Promise<T>;
+}
+
+export function formatDate(value: string, options?: Intl.DateTimeFormatOptions) {
+  const date = new Date(value);
+  if (Number.isNaN(date.valueOf())) return value;
+  return new Intl.DateTimeFormat("ko-KR", options || { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(date);
+}
+
+export function formatBytes(size: number) {
+  return size < 1024 * 1024 ? `${Math.max(1, Math.round(size / 1024))} KB` : `${(size / 1024 / 1024).toFixed(1)} MB`;
+}

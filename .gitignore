@@ -1,0 +1,29 @@
+# Local secrets and environment files
+.env*
+**/.env*
+*.env
+
+# Local databases, uploads, generated data, and test account state
+backend/data/
+**/*.sqlite
+**/*.sqlite3
+**/*.db
+
+# Local environments and generated build/cache files
+.venv/
+venv/
+**/venv/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+*.log
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+
+# Local-only screenshots and demo captures
+debug-browser.png
+mock-provider-demo.png
+
+.DS_Store

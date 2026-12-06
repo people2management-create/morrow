@@ -1,0 +1,116 @@
+# morrow — 개인 AI 비서 MVP
+
+PRD를 바탕으로 만든 반응형 개인 AI 작업 공간입니다. 한국어 대화와 기록, 웹 검색 출처, 파일 업로드·요약, 사용자가 직접 관리하는 기억, 승인 기반 일정, 감사 기록을 제공합니다.
+
+> **실제 Google Calendar 연결:** Google OAuth를 지원합니다. OAuth 자격증명이 설정되기 전까지는 연결 버튼이 비활성화되고 계정 승인 요청도 시작되지 않습니다. Google 일정 변경은 사용자가 각 일정 제안을 명시적으로 승인한 뒤에만 수행됩니다. 기존 로컬 데모 캘린더 API는 테스트·하위 호환 목적으로 남아 있습니다.
+
+## 구성
+
+- `backend/` — Python 3.11+ / FastAPI / SQLite API
+- `frontend/` — TypeScript / Next.js 16.5 / React 19.2 웹앱
+- 인증은 이메일과 PBKDF2-SHA256 비밀번호 해시를 사용하며, 서버 발급 opaque bearer 세션은 SQLite에 해시 형태로 저장합니다.
+- 각 대화·기억·문서·일정·승인 요청은 계정 ID에 묶여 접근을 분리합니다.
+- 파일은 서버 로컬 디스크에 보관하고 최대 크기는 10MB입니다. PDF, TXT, Markdown, CSV, JSON, DOCX 텍스트 추출을 지원하며 이미지 분석은 비전 모델 설정이 있을 때에만 실행됩니다.
+- 웹 검색은 DuckDuckGo Instant Answer API 어댑터를 사용합니다. 검색 결과가 부족하거나 외부 API에 접근할 수 없으면 출처 기반 응답이 제한될 수 있습니다.
+- 코딩 화면은 서버 모델로 코드 초안을 생성하고 브라우저 편집기에서 수정·복사할 수 있습니다. 생성한 임의 코드를 서버에서 실행하지 않습니다.
+- 이미지 생성은 별도 이미지 API 자격증명이 있을 때만 요청 시 외부 API를 호출합니다. 모델 설정이 없으면 API와 화면의 핵심 흐름을 설명형 데모 응답으로 사용할 수 있습니다.
+
+## 실행
+
+필요 환경: Python 3.11 이상, Node.js 20.9 이상, npm.
+
+터미널 1 — API:
+
+```bash
+cd /workspace/personal-agent-mvp/backend
+python3 -m venv ../.venv
+../.venv/bin/python -m pip install -r requirements.txt
+../.venv/bin/uvicorn main:app --reload --host 0.0.0.0 --port 8000
+```
+
+터미널 2 — 웹앱:
+
+```bash
+cd /workspace/personal-agent-mvp/frontend
+npm install
+npm run dev
+```
+
+브라우저에서 <http://localhost:3000>을 열고 이메일과 8자 이상의 비밀번호로 데모 계정을 만드세요. API 상태는 <http://localhost:8000/api/health>에서 확인할 수 있으며 Swagger 문서는 <http://localhost:8000/docs>에 있습니다.
+
+원하면 저장소 루트에서 `./dev.sh`로 두 서버를 함께 실행할 수 있습니다. 이 스크립트는 Python 가상환경과 npm 의존성이 없으면 설치합니다.
+
+## 선택 설정
+
+백엔드 프로세스 환경 변수로 지정합니다. API 키는 브라우저에 노출되지 않습니다.
+
+```bash
+export OPENAI_API_KEY="..."
+export OPENAI_API_BASE="https://api.openai.com/v1"
+export OPENAI_MODEL="gpt-4o-mini"
+```
+
+호환 제공자에서는 `OPENAI_API_BASE`를 해당 제공자의 `/v1` API 루트로 바꾸고, 사용 가능한 모델 이름을 `OPENAI_MODEL`로 지정하세요. API 키나 토큰은 로그·모델 프롬프트에 기록하지 않습니다.
+
+### Google Calendar OAuth
+
+Google Cloud Console에서 Calendar API를 활성화하고 OAuth 클라이언트 유형을 **Web application**으로 만드세요. 승인된 리디렉션 URI에는 아래 `GOOGLE_REDIRECT_URI` 값을 정확히 등록하고, 동의 화면의 테스트 사용자에도 연결할 Google 계정을 추가합니다. 필요한 권한은 `https://www.googleapis.com/auth/calendar.events.owned`입니다.
+
+```bash
+export GOOGLE_CLIENT_ID="<OAuth client ID>"
+export GOOGLE_CLIENT_SECRET="<OAuth client secret>"
+export GOOGLE_REDIRECT_URI="https://<backend-host>/api/integrations/google-calendar/callback"
+export FRONTEND_URL="https://<frontend-host>/"
+export GOOGLE_TOKEN_ENCRYPTION_KEY="$(./.venv/bin/python -c 'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')"
+```
+
+키는 서버의 비밀 저장소에 보관하고, 같은 값으로 계속 유지하세요. 키를 잃거나 바꾸면 저장된 Google 토큰을 복호화할 수 없어 계정을 다시 연결해야 합니다. OAuth 콜백 URI는 공개 HTTPS 백엔드 주소여야 하며 Google Console 등록값과 완전히 일치해야 합니다. 연결은 사용자가 앱에서 **Google 연결**을 누를 때 시작됩니다.
+
+### 그림 생성
+
+별도 이미지 API 자격증명을 서버에 설정해야 합니다. 외부 이미지 API 요금은 그림 생성 버튼을 눌러 실제 생성을 요청했을 때 발생할 수 있으며, 앱 시작·화면 열기만으로는 생성 요청을 보내지 않습니다.
+
+```bash
+export IMAGE_API_KEY="<image provider API key>"
+export IMAGE_API_BASE="https://api.openai.com/v1"
+export IMAGE_MODEL="gpt-image-2.5-sunburst"
+```
+
+호환 제공자에 따라 `IMAGE_API_BASE`와 `IMAGE_MODEL`을 바꾸세요. `IMAGE_API_KEY`는 프런트엔드로 전달되지 않습니다.
+
+선택 환경 변수:
+
+- `DATABASE_PATH` — SQLite DB 파일 경로 (기본 `backend/data/agent.sqlite3`)
+- `UPLOAD_DIR` — 업로드 파일 경로 (기본 `backend/data/uploads`)
+- `CORS_ORIGINS` — 쉼표로 구분한 허용 프런트엔드 origin 목록
+- `NEXT_PUBLIC_API_URL` — 웹앱에서 접근할 백엔드 URL (기본 `http://localhost:8000`)
+- `FRONTEND_URL` — OAuth 콜백 완료 후 돌려보낼 프런트엔드 URL
+- `GENERATED_IMAGE_DIR` — 생성 이미지 저장 위치 (기본 `backend/data/generated`)
+
+## 테스트 및 빌드
+
+```bash
+cd /workspace/personal-agent-mvp/backend
+../.venv/bin/python -m pytest -q
+
+cd /workspace/personal-agent-mvp/frontend
+npm run build
+```
+
+테스트는 인증·계정 격리, 데모 캘린더의 승인 흐름, Google OAuth 설정·범위·상태 생성, Google 일정의 승인 후 생성 및 재시도 중복 방지, 코드 응답의 실행 비활성화, 자격증명이 없을 때 이미지 API 미호출, 기억 CRUD, 문서 업로드·삭제를 확인합니다. 테스트는 Google 계정 승인을 시작하거나 유료 이미지 API를 호출하지 않습니다.
+
+## 사용 흐름
+
+1. 계정을 만들고 대화를 시작합니다. “검색”, “최신”, “출처” 등이 포함된 요청은 백엔드에서 검색 어댑터를 호출하고, 반환된 링크를 메시지의 출처 카드로 보여줍니다.
+2. 문서를 첨부하면 저장 후 추출 텍스트를 대화 문맥에 포함합니다. 업로드한 파일은 문서 목록에 남으며, 사용자가 직접 삭제할 수 있습니다.
+3. 기억 탭에서 기억을 추가·수정·삭제하고 사용 여부를 전환합니다. 꺼도 이미 저장한 기억은 보존되지만 답변 문맥에 포함되지 않습니다.
+4. 일정 탭에서 OAuth를 설정한 뒤 Google Calendar를 연결하고 일정을 제안합니다. 미리보기에서 승인한 경우에만 Google 이벤트가 생성됩니다. 거절·승인 이력은 계정별 감사 기록에 남습니다.
+5. 코딩 탭에서 언어와 요구사항을 입력해 코드 초안을 만들고 편집·복사합니다. 생성 코드 실행은 지원하지 않습니다. 그림 생성 탭은 별도 이미지 API 자격증명을 설정한 뒤 사용하며, 요청당 제공자 요금이 발생할 수 있습니다.
+6. 설정에서 JSON 데이터 내보내기, 로그아웃, 계정/데이터 삭제, 최근 활동을 이용할 수 있습니다. JSON 내보내기에는 문서 텍스트와 메타데이터가 포함되며 원본 파일 바이너리는 포함하지 않습니다.
+
+## 의도적인 MVP 제한과 후속 작업
+
+- 세션은 bearer 토큰을 사용해 프런트엔드 브라우저 저장소에 보관합니다. 운영 서비스에서는 보안 속성이 있는 HttpOnly 쿠키, CSRF 보호, 이메일 검증, 비밀번호 재설정, 속도 제한, 토큰 회전이 필요합니다.
+- OAuth 연결은 개인용 MVP 구현입니다. 외부 배포 전 Google 검증·동의화면, TLS, 비밀 저장소, 운영자 접근 통제, 개인정보 고지 및 보안 검토가 필요합니다. 메일 발송/검색, 예약 큐, 푸시 알림, 다중 기기 동기화는 포함하지 않았습니다.
+- 문서 인용은 업로드 파일 단위로 표시하며, 검색 API가 반환하는 자료는 제목·스니펫·링크 수준입니다. 검색 페이지 전체를 수집하지 않습니다.
+- AI API가 비활성화되어 있을 때 로컬 대체 응답은 범용 대화 모델을 대체하지 않습니다. 동작 가능한 프로토타입이며 정식 출시 품질을 보장하지 않습니다.
