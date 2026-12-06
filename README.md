@@ -58,15 +58,17 @@ API 키 없이 `OPENAI_API_BASE`(예: `http://127.0.0.1:8181/v1`)와 `OPENAI_MOD
 
 ### 도구 호출 에이전트 (선택 기능)
 
-`AGENT_MODE=off|auto`로 native function-calling 루프를 제어합니다. 기본값은 `off`이며, 이때 기존 채팅·키워드 검색·스트리밍 경로를 그대로 사용합니다. `auto`로 설정하면 OpenAI 호환 Chat Completions의 `tools`/`tool_calls`를 사용해 웹 검색, 내 문서 읽기, 기억 조회, 연결된 캘린더 조회, 현재 시각 확인을 모델이 선택할 수 있습니다. 문서·기억은 현재 계정 소유 자료만 다루고 기억 사용이 꺼져 있으면 도구에서도 내용을 반환하지 않습니다.
+`AGENT_MODE=off|auto`로 native function-calling 루프를 제어합니다. 기본값은 `off`이며, 이때 기존 채팅·키워드 검색·스트리밍 경로를 그대로 사용합니다. `auto`로 설정하면 OpenAI 호환 Chat Completions의 `tools`/`tool_calls`를 사용해 웹 검색, 내 문서 읽기, 기억 조회, 연결된 캘린더 조회, 일정 제안, 현재 시각 확인을 모델이 선택할 수 있습니다. `calendar_propose_event`의 `provider=auto`는 연결된 Google Calendar를 우선하고, 없으면 연결된 데모 캘린더를 선택합니다. 문서·기억은 현재 계정 소유 자료만 다루고 기억 사용이 꺼져 있으면 도구에서도 내용을 반환하지 않습니다.
 
 기억 저장 제안, 일정 생성, 이미지 생성은 승인 요청만 만듭니다. 사용자가 승인하기 전에는 기억 저장, 캘린더 변경, 이미지 API 호출을 하지 않습니다. `AGENT_MAX_STEPS`는 도구 반복 상한(기본 6회, 허용 1–12), `AGENT_TOOL_TIMEOUT`은 도구별 시간 제한(기본 30초, 허용 1–180초)입니다. 서버 예시는 `backend/.env.example`에 있습니다.
 
-`AGENT_MODE=auto`일 때 `/api/chat/stream`은 기존 `meta`/`delta`/`done` 외에 `tool_call`, `tool_result`, `approval_required` 이벤트를 끼워 보낼 수 있습니다. 도구가 지원되지 않거나 모델이 호출을 반환하지 않는 등 첫 도구 실행 전에 루프를 사용할 수 없으면 경고·감사 기록을 남기고 기존 키워드 검색과 채팅 응답 경로로 폴백합니다. 도구 실행을 시작한 뒤 모델 응답이 중단되면 중복 실행을 피하기 위해 기존 경로를 다시 호출하지 않고 도구 내역과 중단 안내를 반환합니다.
+`AGENT_MODE=auto`일 때 도구 없는 성공 응답은 첫 모델 답변을 그대로 사용해 불필요한 재호출을 하지 않습니다. 응답이 비었거나 provider 오류로 루프를 쓸 수 없을 때에만 경고·감사 기록을 남기고 기존 키워드 검색과 채팅 응답 경로로 폴백합니다. 도구 실행을 시작한 뒤 모델 응답이 중단되면 중복 실행을 피하기 위해 기존 경로를 다시 호출하지 않고 도구 내역과 중단 안내를 반환합니다.
+
+`/api/chat/stream`은 `meta`/`delta`/`done` 외에 `tool_call`, `tool_result`, `approval_required`, 필요 시 `fallback` 이벤트를 보냅니다. 최종 답변의 `delta`는 upstream 스트림에서 받는 대로 전달하고, 도구 이벤트에는 0부터 시작하는 `step`과 배치 내 `index`가 포함됩니다. 도구 라운드나 폴백으로 판명되면 임시 텍스트는 지운 뒤 최종 응답을 저장합니다.
 
 ### 스트리밍 응답 (SSE)
 
-- `POST /api/chat/stream` — `/api/chat/send`와 같은 입력, `text/event-stream` 응답. 이벤트: `meta`(conversation_id, sources) → `delta`(text) 반복 → `done`(저장된 assistant 메시지; `/api/chat/send` 응답과 같은 형태). 완성된 답변은 스트림이 끝날 때 대화 기록에 저장됩니다.
+- `POST /api/chat/stream` — `/api/chat/send`와 같은 입력, `text/event-stream` 응답. 이벤트: `meta`(conversation_id, sources), `delta`(text) 반복, 선택적 `tool_call`/`tool_result`/`approval_required`/`fallback`, 마지막 `done`(저장된 assistant 메시지; `/api/chat/send` 응답과 같은 형태). 완성된 답변은 스트림이 끝날 때 대화 기록에 저장됩니다.
 - `POST /api/code/generate/stream` — 코드 초안 스트리밍. 이벤트: `delta` → `done`(answer) 또는 `error`.
 - 기존 `/api/chat/send`, `/api/code/generate`는 그대로 유지됩니다(비스트리밍). 웹앱 채팅과 코드 화면은 스트리밍 엔드포인트를 사용합니다.
 

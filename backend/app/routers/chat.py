@@ -173,6 +173,8 @@ def stream_chat(payload: ChatInput, user: dict[str, Any] = Depends(current_user)
                     data = event.get("data") or {}
                     if name == "fallback":
                         fallback = True
+                        parts.clear()
+                        yield sse("fallback", {"reason": event.get("reason", "")})
                     elif name == "complete":
                         completed = data
                     elif name == "delta":
@@ -180,6 +182,10 @@ def stream_chat(payload: ChatInput, user: dict[str, Any] = Depends(current_user)
                         if text:
                             parts.append(text); yield sse("delta", {"text": text})
                     elif name in {"tool_call", "tool_result", "approval_required"}:
+                        if name == "tool_call":
+                            # A stream may begin with text before the provider reveals this is a tool round.
+                            # Discard that provisional text from the saved answer; the UI also clears it.
+                            parts.clear()
                         if name == "tool_result":
                             if isinstance(event.get("tool_event"), dict):
                                 tool_events.append(event["tool_event"])

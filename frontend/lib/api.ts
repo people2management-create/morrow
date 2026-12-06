@@ -11,6 +11,8 @@ export type ToolEvent = {
   ok?: boolean;
   summary?: string;
   status?: string;
+  step?: number;
+  index?: number;
   approval?: { approval_id: string; kind?: string; status?: string; preview?: ToolApprovalPreview };
 };
 export type Message = { id: string; role: "user" | "assistant"; content: string; sources: Source[]; status?: string; created_at: string; tool_events?: ToolEvent[]; tool_records?: Record<string, unknown>[] };
