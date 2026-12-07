@@ -14,6 +14,12 @@ from app.shared import iso_now
 
 logger = logging.getLogger("morrow.memory.search")
 _FTS_TOKEN = re.compile(r"[\w]+", re.UNICODE)
+_MEMORY_STOPWORDS = frozenset({
+    "내", "내가", "나", "저", "제가", "제", "그", "이", "거", "것", "좀",
+    "뭐", "뭘", "뭐야", "뭐가", "어떤", "어떻게", "알려줘", "해줘", "말해줘", "있어", "있나",
+    "무엇", "무엇을", "무엇이",
+    "은", "는", "이", "가", "을", "를", "에", "에서", "으로", "로", "와", "과", "도", "만", "의",
+})
 _MEMORY_FIELDS = (
     "id,content,source,created_at,updated_at,kind,status,source_message_id,last_used_at,use_count"
 )
@@ -24,10 +30,14 @@ _QUALIFIED_MEMORY_FIELDS = (
 
 
 def _fts_query(query: str) -> str:
-    """Build safe unicode61 prefix terms, which also match common Korean endings."""
-    terms = list(dict.fromkeys(_FTS_TOKEN.findall(query)))
+    """Build a safe unicode61 query after dropping generic Korean query words."""
+    terms = list(dict.fromkeys(
+        term for term in _FTS_TOKEN.findall(query.casefold())
+        if term not in _MEMORY_STOPWORDS
+    ))
     return " OR ".join(
-        f'"{term.replace(chr(34), chr(34) * 2)}"*' for term in terms[:64]
+        f'"{term.replace(chr(34), chr(34) * 2)}"' + ("*" if len(term) >= 2 else "")
+        for term in terms[:64]
     )
 
 
@@ -142,7 +152,9 @@ def search_memories(user_id: str, query: str, top_k: int | None = None) -> list[
 def recent_active_memories(user_id: str, limit: int | None = None) -> list[dict[str, Any]]:
     """Return the existing recent-memory fallback, restricted to active rows."""
     requested = config.memory_fallback_recent() if limit is None else int(limit)
-    bounded = min(100, max(1, requested))
+    bounded = min(100, max(0, requested))
+    if bounded == 0:
+        return []
     with get_db() as conn:
         rows = conn.execute(
             f"SELECT {_MEMORY_FIELDS} FROM memories "

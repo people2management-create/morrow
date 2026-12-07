@@ -98,7 +98,7 @@ def prepare_chat(payload: ChatInput, user: dict[str, Any], *, legacy_search: boo
     memory_ids: list[str] = []
     if user.get("memory_enabled", True):
         memories = search_memories(str(user["id"]), payload.content, config.memory_top_k())
-        if not memories:
+        if not memories and config.memory_fallback_recent() > 0:
             memories = recent_active_memories(str(user["id"]), config.memory_fallback_recent())
         memory_ids = [str(row["id"]) for row in memories]
         if memory_ids:

@@ -192,7 +192,7 @@ def test_proposed_and_archived_memories_never_enter_prompt_or_tools(tmp_path, mo
     )
     assert "제안전용비밀어휘오렌지" not in context["memory_context"]
     assert "보관전용비밀어휘자주" not in context["memory_context"]
-    assert context["memory_ids"] == ["active-memory"]
+    assert context["memory_ids"] == []
 
     registry = build_registry()
     assert registry.names()[-1] == "search_memories"
@@ -212,6 +212,7 @@ def test_proposed_and_archived_memories_never_enter_prompt_or_tools(tmp_path, mo
 
 def test_recent_fallback_is_bounded_active_only_and_updates_usage(tmp_path, monkeypatch):
     client = make_client(tmp_path, monkeypatch)
+    monkeypatch.setenv("MEMORY_FALLBACK_RECENT", "20")
     _, user_id = signup(client, "memory-fallback@example.com")
     for index in range(25):
         insert_memory(

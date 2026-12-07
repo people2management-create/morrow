@@ -250,7 +250,7 @@ export GOOGLE_TOKEN_ENCRYPTION_KEY="$(.venv/bin/python -c 'from cryptography.fer
 
 ### Memory 2.0 (G1)
 
-채팅은 질문과 관련된 활성 기억을 최대 `MEMORY_TOP_K`개(기본 5개)만 문맥에 넣습니다. FTS5와 선택적 벡터 검색을 RRF로 결합하며, 검색 결과가 없을 때만 최근 활성 기억을 `MEMORY_FALLBACK_RECENT`개(기본 20개)까지 사용합니다. `proposed`와 `archived` 상태의 기억은 채팅 주입과 읽기 도구 검색에서 제외됩니다. 임베딩 endpoint가 없거나 서킷이 열려 있으면 외부 호출 없이 FTS5를 사용하고, FTS 결과도 없으면 최근 기억 폴백을 사용합니다. 누락된 활성 기억 벡터는 `MEMORY_BACKFILL_LIMIT`(기본 200개)씩 채웁니다.
+채팅은 질문과 관련된 활성 기억을 최대 `MEMORY_TOP_K`개(기본 5개)만 문맥에 넣습니다. FTS5와 선택적 벡터 검색을 RRF로 결합하며, 검색 결과가 없을 때 최근 활성 기억 폴백은 기본적으로 꺼져 있습니다(`MEMORY_FALLBACK_RECENT=0`, 범위 0–100). 임베딩이 꺼져 FTS5만 사용하는 환경에서는 검색 결과가 비기 쉬우므로, 최근 기억 폴백이 필요하면 `MEMORY_FALLBACK_RECENT=3`–`5`를 고려하세요. `proposed`와 `archived` 상태의 기억은 채팅 주입과 읽기 도구 검색에서 제외됩니다. 임베딩 endpoint가 없거나 서킷이 열려 있으면 외부 호출 없이 FTS5를 사용합니다. 누락된 활성 기억 벡터는 `MEMORY_BACKFILL_LIMIT`(기본 200개)씩 채웁니다.
 
 한국어 미니 골든셋(기억 30개·질의 10개) 비교에서는 `unicode61` 접두어 검색이 10/10, `trigram` 부분문자열 검색이 8/10의 정답 기억을 찾았습니다. 특히 `trigram`은 두 글자 검색어를 처리할 수 없어 `unicode61` 접두어 검색을 선택했습니다.
 
