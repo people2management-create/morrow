@@ -83,9 +83,9 @@ def create_app() -> FastAPI:
             "CORS_ORIGINS",
             "http://localhost:3000,http://127.0.0.1:3000",
         ).split(","),
-        allow_credentials=False,
+        allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type"],
+        allow_headers=["Authorization", "Content-Type", "X-CSRF-Token"],
     )
     application.add_middleware(SecurityHeadersMiddleware)
     for route_module in (

@@ -20,9 +20,9 @@ from xml.etree import ElementTree
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
-from fastapi import Depends, File, HTTPException, UploadFile
+from fastapi import Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, RedirectResponse
-from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, EmailStr, Field
 
 from app.config import *
@@ -32,7 +32,79 @@ import search_providers
 
 logger = logging.getLogger("morrow.backend")
 
-security = HTTPBearer(auto_error=False)
+SESSION_COOKIE_NAME = "morrow_session"
+CSRF_COOKIE_NAME = "morrow_csrf"
+CSRF_HEADER_NAME = "X-CSRF-Token"
+_SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+
+def _session_token_is_active(token: str) -> bool:
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    with get_db() as conn:
+        row = conn.execute("SELECT expires_at FROM sessions WHERE token_hash=?", (token_hash,)).fetchone()
+    if not row:
+        return False
+    try:
+        expires_at = datetime.fromisoformat(row["expires_at"])
+    except (TypeError, ValueError):
+        return False
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    return expires_at > utc_now()
+
+
+class CookieOrBearerAuth:
+    """Resolve a valid session cookie first, with explicit Bearer compatibility."""
+
+    def __call__(self, request: Request) -> HTTPAuthorizationCredentials | None:
+        cookie_token = request.cookies.get(SESSION_COOKIE_NAME)
+        authorization = request.headers.get("authorization", "")
+        scheme, _, bearer_token = authorization.partition(" ")
+        bearer_token = bearer_token.strip() if scheme.lower() == "bearer" else ""
+        bearer_active = bool(
+            bearer_token and auth_allow_bearer() and _session_token_is_active(bearer_token)
+        )
+
+        if cookie_token and _session_token_is_active(cookie_token):
+            if request.method.upper() in _SAFE_METHODS:
+                if bearer_active and not request.headers.get(CSRF_HEADER_NAME):
+                    return HTTPAuthorizationCredentials(scheme="bearer", credentials=bearer_token)
+            elif not request.headers.get(CSRF_HEADER_NAME) and bearer_active:
+                return HTTPAuthorizationCredentials(scheme="bearer", credentials=bearer_token)
+
+            if request.method.upper() not in _SAFE_METHODS:
+                csrf_cookie = request.cookies.get(CSRF_COOKIE_NAME, "")
+                csrf_header = request.headers.get(CSRF_HEADER_NAME, "")
+                csrf_ok = bool(csrf_cookie and csrf_header) and secrets.compare_digest(
+                    csrf_cookie.encode("utf-8"), csrf_header.encode("utf-8")
+                )
+                if not csrf_ok:
+                    # Explicit Bearer clients are not cookie-authenticated and remain CSRF-exempt.
+                    if bearer_active:
+                        return HTTPAuthorizationCredentials(scheme="bearer", credentials=bearer_token)
+                    raise HTTPException(status_code=403, detail="CSRF 토큰이 없거나 올바르지 않습니다.")
+
+                origin = request.headers.get("origin")
+                if origin:
+                    allowed: set[str] = set()
+                    configured_origins = (
+                        os.getenv("CORS_ORIGINS", "http://localhost:3000,http://127.0.0.1:3000"),
+                        os.getenv("AUTH_TRUSTED_ORIGINS", ""),
+                    )
+                    for origin_list in configured_origins:
+                        allowed.update(
+                            item.strip().rstrip("/") for item in origin_list.split(",") if item.strip()
+                        )
+                    if origin.rstrip("/") not in allowed:
+                        logger.warning("cookie-authenticated request has unconfigured Origin: %s", origin)
+            return HTTPAuthorizationCredentials(scheme="cookie", credentials=cookie_token)
+
+        if bearer_active:
+            return HTTPAuthorizationCredentials(scheme="bearer", credentials=bearer_token)
+        return None
+
+
+security = CookieOrBearerAuth()
 
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
@@ -104,6 +176,15 @@ def new_session(conn: sqlite3.Connection, user_id: str) -> str:
     )
     return token
 
+
+def session_expiry(conn: sqlite3.Connection, token: str) -> datetime:
+    token_hash = hashlib.sha256(token.encode()).hexdigest()
+    row = conn.execute("SELECT expires_at FROM sessions WHERE token_hash=?", (token_hash,)).fetchone()
+    if not row:
+        raise RuntimeError("created session is missing")
+    expires_at = datetime.fromisoformat(row["expires_at"])
+    return expires_at if expires_at.tzinfo else expires_at.replace(tzinfo=timezone.utc)
+
 def audit(conn: sqlite3.Connection, user_id: str, action: str, details: dict[str, Any] | None = None) -> None:
     conn.execute(
         "INSERT INTO audit_log(id,user_id,action,details_json,created_at) VALUES(?,?,?,?,?)",
@@ -111,7 +192,9 @@ def audit(conn: sqlite3.Connection, user_id: str, action: str, details: dict[str
     )
 
 def current_user(credentials: HTTPAuthorizationCredentials | None = Depends(security)) -> dict[str, Any]:
-    if not auth_allow_bearer() or not credentials or credentials.scheme.lower() != "bearer":
+    if not credentials or credentials.scheme.lower() not in {"cookie", "bearer"}:
+        raise HTTPException(status_code=401, detail="로그인이 필요합니다.")
+    if credentials.scheme.lower() == "bearer" and not auth_allow_bearer():
         raise HTTPException(status_code=401, detail="로그인이 필요합니다.")
     token_hash = hashlib.sha256(credentials.credentials.encode()).hexdigest()
     with get_db() as conn:

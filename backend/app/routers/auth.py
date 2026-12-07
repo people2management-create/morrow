@@ -5,10 +5,10 @@ import math
 import threading
 import time
 from collections import deque
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Callable
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from app.config import (
@@ -135,8 +135,39 @@ def _record_failure(key: str) -> None:
     rate_limiter.record_failure(key)
 
 
+def _set_auth_cookies(response: Response, request: Request, token: str, expires_at: datetime) -> None:
+    secure = auth_cookie_secure(request)
+    max_age = max(0, int((expires_at - utc_now()).total_seconds()))
+    response.set_cookie(
+        SESSION_COOKIE_NAME,
+        token,
+        max_age=max_age,
+        expires=expires_at,
+        path="/",
+        secure=secure,
+        httponly=True,
+        samesite="lax",
+    )
+    response.set_cookie(
+        CSRF_COOKIE_NAME,
+        secrets.token_urlsafe(32),
+        max_age=max_age,
+        expires=expires_at,
+        path="/",
+        secure=secure,
+        httponly=False,
+        samesite="lax",
+    )
+
+
+def _clear_auth_cookies(response: Response, request: Request) -> None:
+    secure = auth_cookie_secure(request)
+    response.delete_cookie(SESSION_COOKIE_NAME, path="/", secure=secure, httponly=True, samesite="lax")
+    response.delete_cookie(CSRF_COOKIE_NAME, path="/", secure=secure, httponly=False, samesite="lax")
+
+
 @router.post("/api/auth/signup")
-def signup(payload: AuthInput, request: Request) -> dict[str, Any]:
+def signup(payload: AuthInput, request: Request, response: Response) -> dict[str, Any]:
     email = _normalized_email(str(payload.email))
     key = _rate_key(request, email)
     _check_rate_limit(key)
@@ -190,6 +221,7 @@ def signup(payload: AuthInput, request: Request) -> dict[str, Any]:
                 (user_id, json.dumps(["일정 읽기", "일정 생성"], ensure_ascii=False), now),
             )
             token = new_session(conn, user_id)
+            expires_at = session_expiry(conn, token)
             audit(conn, user_id, "account.created")
     except InviteRejected:
         _record_failure(key)
@@ -199,11 +231,12 @@ def signup(payload: AuthInput, request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=409, detail="가입을 완료할 수 없습니다. 입력 정보를 확인해 주세요.")
 
     rate_limiter.clear(key)
+    _set_auth_cookies(response, request, token, expires_at)
     return {"token": token, "user": {"id": user_id, "email": email, "memory_enabled": True}}
 
 
 @router.post("/api/auth/login")
-def login(payload: AuthInput, request: Request) -> dict[str, Any]:
+def login(payload: AuthInput, request: Request, response: Response) -> dict[str, Any]:
     email = _normalized_email(str(payload.email))
     key = _rate_key(request, email)
     _check_rate_limit(key)
@@ -217,18 +250,26 @@ def login(payload: AuthInput, request: Request) -> dict[str, Any]:
             _record_failure(key)
             raise HTTPException(status_code=401, detail="이메일 또는 비밀번호가 올바르지 않습니다.")
         token = new_session(conn, user["id"])
+        expires_at = session_expiry(conn, token)
         audit(conn, user["id"], "auth.login")
 
     rate_limiter.clear(key)
+    _set_auth_cookies(response, request, token, expires_at)
     return {"token": token, "user": {"id": user["id"], "email": user["email"], "memory_enabled": bool(user["memory_enabled"])}}
 
 
 @router.post("/api/auth/logout")
-def logout(user: dict[str, Any] = Depends(current_user), credentials: HTTPAuthorizationCredentials | None = Depends(security)) -> dict[str, str]:
+def logout(
+    request: Request,
+    response: Response,
+    user: dict[str, Any] = Depends(current_user),
+    credentials: HTTPAuthorizationCredentials | None = Depends(security),
+) -> dict[str, str]:
     token_hash = hashlib.sha256(credentials.credentials.encode()).hexdigest()
     with get_db() as conn:
         conn.execute("DELETE FROM sessions WHERE token_hash=?", (token_hash,))
         audit(conn, user["id"], "auth.logout")
+    _clear_auth_cookies(response, request)
     return {"status": "ok"}
 
 
@@ -258,11 +299,12 @@ def change_password(
 
 
 @router.post("/api/auth/logout-all")
-def logout_all(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+def logout_all(request: Request, response: Response, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
     with get_db() as conn:
         conn.execute("DELETE FROM sessions WHERE user_id=?", (user["id"],))
         revoked = conn.execute("SELECT changes()").fetchone()[0]
         audit(conn, user["id"], "auth.logout_all", {"revoked_sessions": revoked})
+    _clear_auth_cookies(response, request)
     return {"status": "ok", "revoked_sessions": revoked}
 
 

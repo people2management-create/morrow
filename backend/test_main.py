@@ -571,6 +571,7 @@ def test_image_models_default_to_single_configured_model(tmp_path, monkeypatch):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("IMAGE_MODEL", "gpt-image-test")
     monkeypatch.setattr(api.httpx, "get", lambda *a, **k: (_ for _ in ()).throw(AssertionError("provider must not be listed for the default OpenAI base")))
+    client.cookies.clear()
     assert client.get("/api/images/models").status_code == 401
     data = client.get("/api/images/models", headers=headers).json()
     assert data["default"] == "gpt-image-test"

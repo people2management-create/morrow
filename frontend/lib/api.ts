@@ -67,11 +67,23 @@ export type OrchestratorRun = {
   agents: OrchestratorAgent[];
 };
 
-export async function api<T>(path: string, token?: string | null, init: RequestInit = {}): Promise<T> {
+function csrfToken(): string | null {
+  if (typeof document === "undefined") return null;
+  const match = document.cookie.match(/(?:^|;\s*)morrow_csrf=([^;]*)/);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
+function requestHeaders(init: RequestInit): Headers {
   const headers = new Headers(init.headers);
-  if (token) headers.set("Authorization", `Bearer ${token}`);
+  const csrf = csrfToken();
+  if (csrf) headers.set("X-CSRF-Token", csrf);
+  return headers;
+}
+
+export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = requestHeaders(init);
   if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
-  const response = await fetch(`${API_BASE}${path}`, { ...init, headers, cache: "no-store" });
+  const response = await fetch(`${API_BASE}${path}`, { ...init, headers, credentials: "same-origin", cache: "no-store" });
   if (!response.ok) {
     let message = `요청에 실패했습니다 (${response.status})`;
     try {
@@ -86,13 +98,11 @@ export async function api<T>(path: string, token?: string | null, init: RequestI
 
 export async function streamApi(
   path: string,
-  token: string | null | undefined,
   body: unknown,
   onEvent: (event: string, data: any) => void,
 ): Promise<void> {
-  const headers = new Headers({ "Content-Type": "application/json", Accept: "text/event-stream" });
-  if (token) headers.set("Authorization", `Bearer ${token}`);
-  const response = await fetch(`${API_BASE}${path}`, { method: "POST", headers, body: JSON.stringify(body), cache: "no-store" });
+  const headers = requestHeaders({ headers: { "Content-Type": "application/json", Accept: "text/event-stream" } });
+  const response = await fetch(`${API_BASE}${path}`, { method: "POST", headers, body: JSON.stringify(body), credentials: "same-origin", cache: "no-store" });
   if (!response.ok || !response.body) {
     let message = `요청에 실패했습니다 (${response.status})`;
     try {
@@ -124,6 +134,10 @@ export async function streamApi(
     if (done) break;
   }
   if (buffer.trim()) dispatch(buffer);
+}
+
+export async function fetchImage(path: string): Promise<Response> {
+  return fetch(`${API_BASE}${path}`, { credentials: "same-origin", headers: requestHeaders({}), cache: "no-store" });
 }
 
 export function formatDate(value: string, options?: Intl.DateTimeFormatOptions) {

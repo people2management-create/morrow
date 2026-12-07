@@ -6,7 +6,8 @@
     "dev": "next dev --hostname 0.0.0.0",
     "build": "next build",
     "start": "next start --hostname 0.0.0.0",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:auth-cookie": "node tests/auth-cookie.test.mjs"
   },
   "dependencies": {
     "lucide-react": "^1.88.0",

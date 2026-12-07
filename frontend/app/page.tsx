@@ -4,7 +4,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "re
 import { ArrowRight, ArrowUp, Brain, CalendarDays, Check, Code2, Image, LockKeyhole, MessageSquareText, Paperclip, Plus, Search, Settings2, Sparkles, X, type LucideIcon } from "lucide-react";
 import AgentWorkspace from "./AgentWorkspace";
 import {
-  API_BASE, api, streamApi, Approval, AuditItem, CalendarEvent, ClearEvent, Conversation, DocumentItem, formatBytes,
+  api, fetchImage, streamApi, Approval, AuditItem, CalendarEvent, ClearEvent, Conversation, DocumentItem, formatBytes,
   formatDate, GeneratedImage, ImageModelInfo, ImageModelList, imageModelLabel, IMAGE_MODEL_STORAGE_KEY, Integration, Memory, Message, OrchestratorAgentId, OrchestratorRun, User,
 } from "@/lib/api";
 
@@ -25,7 +25,7 @@ function BrandMark() {
   return <div className="brand-mark" aria-hidden="true"><span /><span /><span /><span /></div>;
 }
 
-function AuthScreen({ onAuthenticated }: { onAuthenticated: (token: string, user: User) => void }) {
+function AuthScreen({ onAuthenticated }: { onAuthenticated: (user: User) => void }) {
   const [mode, setMode] = useState<"login" | "signup">("signup");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -34,8 +34,8 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: (token: string, user
   async function submit(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError("");
     try {
-      const result = await api<{ token: string; user: User }>(`/api/auth/${mode}`, null, { method: "POST", body: JSON.stringify({ email, password }) });
-      onAuthenticated(result.token, result.user);
+      const result = await api<{ token?: string; user: User }>(`/api/auth/${mode}`, { method: "POST", body: JSON.stringify({ email, password }) });
+      onAuthenticated(result.user);
     } catch (err) { setError(err instanceof Error ? err.message : "로그인할 수 없습니다."); }
     finally { setBusy(false); }
   }
@@ -113,7 +113,6 @@ function ApprovalCard({ item, onDecision }: { item: Approval; onDecision: (id: s
 }
 
 export default function Home() {
-  const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [ready, setReady] = useState(false);
   const [view, setView] = useState<View>("chat");
@@ -160,61 +159,58 @@ export default function Home() {
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const stored = window.localStorage.getItem("personal-agent-token");
-    if (!stored) { setReady(true); return; }
-    setToken(stored);
-    api<User>("/api/me", stored).then(setUser).catch(() => window.localStorage.removeItem("personal-agent-token")).finally(() => setReady(true));
+    api<User>("/api/me").then(setUser).catch(() => setUser(null)).finally(() => setReady(true));
     api<typeof health>("/api/health").then(setHealth).catch(() => setHealth(null));
   }, []);
 
   const refreshConversations = useCallback(async (search = "") => {
-    if (!token) return;
-    try { setConversations(await api<Conversation[]>(`/api/conversations${search ? `?q=${encodeURIComponent(search)}` : ""}`, token)); }
+    if (!user) return;
+    try { setConversations(await api<Conversation[]>(`/api/conversations${search ? `?q=${encodeURIComponent(search)}` : ""}`)); }
     catch (err) { setError(err instanceof Error ? err.message : "대화를 불러오지 못했습니다."); }
-  }, [token]);
+  }, [user]);
 
   const refreshCalendar = useCallback(async () => {
-    if (!token) return;
+    if (!user) return;
     try {
       const [integrations, approvalItems] = await Promise.all([
-        api<Integration[]>("/api/integrations", token), api<Approval[]>("/api/approvals", token),
+        api<Integration[]>("/api/integrations"), api<Approval[]>("/api/approvals"),
       ]);
       const google = integrations.find(item => item.provider === "google-calendar") || null;
       setIntegration(google); setApprovals(approvalItems);
-      if (google?.connected) setEvents(await api<CalendarEvent[]>("/api/calendar/google-events", token));
+      if (google?.connected) setEvents(await api<CalendarEvent[]>("/api/calendar/google-events"));
       else setEvents([]);
     } catch (err) { setError(err instanceof Error ? err.message : "캘린더 정보를 불러오지 못했습니다."); }
-  }, [token]);
+  }, [user]);
 
   const refreshOther = useCallback(async () => {
-    if (!token) return;
+    if (!user) return;
     try {
       const [docs, memo, auditItems, status] = await Promise.all([
-        api<DocumentItem[]>("/api/documents", token), api<Memory[]>("/api/memories", token), api<AuditItem[]>("/api/audit?limit=30", token), api<typeof health>("/api/health"),
+        api<DocumentItem[]>("/api/documents"), api<Memory[]>("/api/memories"), api<AuditItem[]>("/api/audit?limit=30"), api<typeof health>("/api/health"),
       ]);
       setDocuments(docs); setMemories(memo); setAudit(auditItems); setHealth(status);
     } catch (err) { setError(err instanceof Error ? err.message : "데이터를 불러오지 못했습니다."); }
-  }, [token]);
+  }, [user]);
 
   useEffect(() => {
-    if (!token) return;
+    if (!user) return;
     refreshConversations(); refreshCalendar(); refreshOther();
-  }, [token, refreshConversations, refreshCalendar, refreshOther]);
+  }, [user, refreshConversations, refreshCalendar, refreshOther]);
 
   useEffect(() => {
-    if (!token) return;
+    if (!user) return;
     const result = new URLSearchParams(window.location.search).get("google_calendar");
     if (result) {
       setError(result === "connected" ? "Google Calendar가 연결됐습니다." : result === "setup_required" ? "Google OAuth 설정을 확인해 주세요." : "Google Calendar 연결이 완료되지 않았습니다.");
       window.history.replaceState({}, "", window.location.pathname);
       void refreshCalendar();
     }
-  }, [token, refreshCalendar]);
+  }, [user, refreshCalendar]);
 
   useEffect(() => {
-    if (!token) return;
+    if (!user) return;
     let active = true;
-    api<ImageModelList>("/api/images/models", token).then(list => {
+    api<ImageModelList>("/api/images/models").then(list => {
       if (!active) return;
       setImageModels(list.models);
       let saved = "";
@@ -222,7 +218,7 @@ export default function Home() {
       setImageModel(list.models.some(model => model.id === saved) ? saved : list.default);
     }).catch(() => undefined);
     return () => { active = false; };
-  }, [token]);
+  }, [user]);
 
   useEffect(() => {
     if (!imageBusy) { setImageElapsed(0); return; }
@@ -232,47 +228,47 @@ export default function Home() {
   }, [imageBusy]);
 
   useEffect(() => {
-    if (!token) return;
+    if (!user) return;
     let active = true;
-    api<GeneratedImage[]>("/api/images", token).then(async items => {
+    api<GeneratedImage[]>("/api/images").then(async items => {
       if (!active) return;
       setImages(items);
       const previews: Record<string, string> = {};
       await Promise.all(items.map(async item => {
         try {
-          const response = await fetch(`${API_BASE}${item.url}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+          const response = await fetchImage(item.url);
           if (response.ok && active) previews[item.id] = URL.createObjectURL(await response.blob());
         } catch {}
       }));
       if (active) setImagePreviews(previews);
     }).catch(() => undefined);
     return () => { active = false; };
-  }, [token]);
+  }, [user]);
 
   useEffect(() => {
-    if (!token || !activeId) { setMessages([]); return; }
-    api<Message[]>(`/api/conversations/${activeId}/messages`, token).then(setMessages).catch(err => setError(err.message));
+    if (!user || !activeId) { setMessages([]); return; }
+    api<Message[]>(`/api/conversations/${activeId}/messages`).then(setMessages).catch(err => setError(err.message));
     setSelectedDocs([]);
-  }, [activeId, token]);
+  }, [activeId, user]);
 
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [messages, sending]);
 
   const activeConversation = useMemo(() => conversations.find(item => item.id === activeId), [conversations, activeId]);
 
-  function authenticated(nextToken: string, nextUser: User) {
-    window.localStorage.setItem("personal-agent-token", nextToken); setToken(nextToken); setUser(nextUser); setReady(true);
+  function authenticated(nextUser: User) {
+    setUser(nextUser); setReady(true);
   }
 
   async function logout() {
-    if (token) { try { await api("/api/auth/logout", token, { method: "POST" }); } catch {} }
-    window.localStorage.removeItem("personal-agent-token"); setToken(null); setUser(null); setConversations([]); setMessages([]); setActiveId(null);
+    try { await api("/api/auth/logout", { method: "POST" }); } catch {}
+    setUser(null); setConversations([]); setMessages([]); setActiveId(null);
   }
 
   async function startNewChat() {
-    if (!token) return;
+    if (!user) return;
     setError("");
     try {
-      const created = await api<{ id: string; title: string }>("/api/conversations", token, { method: "POST" });
+      const created = await api<{ id: string; title: string }>("/api/conversations", { method: "POST" });
       setActiveId(created.id); setMessages([]); setView("chat"); setMobileMenu(false); await refreshConversations();
     } catch (err) { setError(err instanceof Error ? err.message : "새 대화를 시작하지 못했습니다."); }
   }
@@ -280,7 +276,7 @@ export default function Home() {
   async function sendMessage(event?: FormEvent) {
     event?.preventDefault();
     const content = draft.trim();
-    if (!content || !token || sending) return;
+    if (!content || !user || sending) return;
     setSending(true); setError(""); setDraft("");
     const optimistic: Message = { id: `local-${Date.now()}`, role: "user", content, sources: [], created_at: new Date().toISOString() };
     setMessages(prev => [...prev, optimistic]);
@@ -289,7 +285,7 @@ export default function Home() {
     let streamConversationId: string | null = null;
     let streamToolEvents: NonNullable<Message["tool_events"]> = [];
     try {
-      await streamApi("/api/chat/stream", token, { conversation_id: activeId, content, document_ids: selectedDocs }, (name, data) => {
+      await streamApi("/api/chat/stream", { conversation_id: activeId, content, document_ids: selectedDocs }, (name, data) => {
         if (name === "meta") {
           streamConversationId = data.conversation_id;
           setMessages(prev => [...prev, { id: streamId, role: "assistant", content: "", sources: data.sources || [], status: "streaming", created_at: new Date().toISOString(), tool_events: [] }]);
@@ -334,22 +330,22 @@ export default function Home() {
   }
 
   async function deleteConversation(id: string) {
-    if (!token || !window.confirm("이 대화와 메시지를 삭제할까요?")) return;
+    if (!user || !window.confirm("이 대화와 메시지를 삭제할까요?")) return;
     try {
-      await api(`/api/conversations/${id}`, token, { method: "DELETE" });
+      await api(`/api/conversations/${id}`, { method: "DELETE" });
       if (activeId === id) { setActiveId(null); setMessages([]); }
       await refreshConversations();
     } catch (err) { setError(err instanceof Error ? err.message : "대화를 삭제하지 못했습니다."); }
   }
 
   async function uploadFiles(fileList: FileList | null) {
-    if (!token || !fileList?.length) return;
+    if (!user || !fileList?.length) return;
     setError("");
     for (const file of Array.from(fileList)) {
       const body = new FormData(); body.append("file", file);
       const uploadUrl = activeId ? `/api/documents/upload?conversation_id=${encodeURIComponent(activeId)}` : "/api/documents/upload";
       try {
-        const uploaded = await api<DocumentItem>(uploadUrl, token, { method: "POST", body });
+        const uploaded = await api<DocumentItem>(uploadUrl, { method: "POST", body });
         setDocuments(prev => [uploaded, ...prev]); setSelectedDocs(prev => [...prev, uploaded.id]);
       } catch (err) { setError(`${file.name}: ${err instanceof Error ? err.message : "업로드 실패"}`); }
     }
@@ -357,19 +353,19 @@ export default function Home() {
   }
 
   async function removeDocument(id: string) {
-    if (!token) return;
-    try { await api(`/api/documents/${id}`, token, { method: "DELETE" }); setDocuments(prev => prev.filter(doc => doc.id !== id)); setSelectedDocs(prev => prev.filter(item => item !== id)); }
+    if (!user) return;
+    try { await api(`/api/documents/${id}`, { method: "DELETE" }); setDocuments(prev => prev.filter(doc => doc.id !== id)); setSelectedDocs(prev => prev.filter(item => item !== id)); }
     catch (err) { setError(err instanceof Error ? err.message : "문서를 삭제하지 못했습니다."); }
   }
 
   async function addOrUpdateMemory(event: FormEvent) {
-    event.preventDefault(); if (!token || !memoryDraft.trim()) return;
+    event.preventDefault(); if (!user || !memoryDraft.trim()) return;
     try {
       if (editingMemory) {
-        const changed = await api<Memory>(`/api/memories/${editingMemory}`, token, { method: "PUT", body: JSON.stringify({ content: memoryDraft.trim() }) });
+        const changed = await api<Memory>(`/api/memories/${editingMemory}`, { method: "PUT", body: JSON.stringify({ content: memoryDraft.trim() }) });
         setMemories(prev => prev.map(item => item.id === changed.id ? changed : item));
       } else {
-        const created = await api<Memory>("/api/memories", token, { method: "POST", body: JSON.stringify({ content: memoryDraft.trim(), source: "사용자 직접 추가" }) });
+        const created = await api<Memory>("/api/memories", { method: "POST", body: JSON.stringify({ content: memoryDraft.trim(), source: "사용자 직접 추가" }) });
         setMemories(prev => [created, ...prev]);
       }
       setMemoryDraft(""); setEditingMemory(null);
@@ -377,53 +373,53 @@ export default function Home() {
   }
 
   async function deleteMemory(id: string) {
-    if (!token) return;
-    try { await api(`/api/memories/${id}`, token, { method: "DELETE" }); setMemories(prev => prev.filter(item => item.id !== id)); }
+    if (!user) return;
+    try { await api(`/api/memories/${id}`, { method: "DELETE" }); setMemories(prev => prev.filter(item => item.id !== id)); }
     catch (err) { setError(err instanceof Error ? err.message : "기억을 삭제하지 못했습니다."); }
   }
 
   async function toggleMemory(enabled: boolean) {
-    if (!token) return;
-    try { await api("/api/me/preferences", token, { method: "PATCH", body: JSON.stringify({ memory_enabled: enabled }) }); setUser(prev => prev ? { ...prev, memory_enabled: enabled } : prev); }
+    if (!user) return;
+    try { await api("/api/me/preferences", { method: "PATCH", body: JSON.stringify({ memory_enabled: enabled }) }); setUser(prev => prev ? { ...prev, memory_enabled: enabled } : prev); }
     catch (err) { setError(err instanceof Error ? err.message : "기억 설정을 저장하지 못했습니다."); }
   }
 
   async function toggleCalendar() {
-    if (!token) return;
+    if (!user) return;
     try {
       if (integration?.connected) {
-        await api("/api/integrations/google-calendar", token, { method: "DELETE" });
+        await api("/api/integrations/google-calendar", { method: "DELETE" });
         await refreshCalendar(); await refreshOther();
       } else {
-        const result = await api<{ authorization_url: string }>("/api/integrations/google-calendar/connect", token, { method: "POST" });
+        const result = await api<{ authorization_url: string }>("/api/integrations/google-calendar/connect", { method: "POST" });
         window.location.assign(result.authorization_url);
       }
     } catch (err) { setError(err instanceof Error ? err.message : "캘린더 연결을 변경하지 못했습니다."); }
   }
 
   async function proposeEvent(event: FormEvent) {
-    event.preventDefault(); if (!token || !eventTitle.trim() || !eventStart || !eventEnd) return;
+    event.preventDefault(); if (!user || !eventTitle.trim() || !eventStart || !eventEnd) return;
     try {
       const starts_at = new Date(eventStart).toISOString(); const ends_at = new Date(eventEnd).toISOString();
-      await api("/api/calendar/proposals", token, { method: "POST", body: JSON.stringify({ title: eventTitle.trim(), starts_at, ends_at, notes: eventNotes, provider: "google-calendar", idempotency_key: crypto.randomUUID() }) });
+      await api("/api/calendar/proposals", { method: "POST", body: JSON.stringify({ title: eventTitle.trim(), starts_at, ends_at, notes: eventNotes, provider: "google-calendar", idempotency_key: crypto.randomUUID() }) });
       setEventTitle(""); setEventNotes(""); await refreshCalendar();
     } catch (err) { setError(err instanceof Error ? err.message : "일정 제안을 만들지 못했습니다."); }
   }
 
   async function handleApproval(id: string, decision: "approve" | "reject") {
-    if (!token) return;
-    try { await api(`/api/approvals/${id}/${decision}`, token, { method: "POST" }); await refreshCalendar(); await refreshOther(); }
+    if (!user) return;
+    try { await api(`/api/approvals/${id}/${decision}`, { method: "POST" }); await refreshCalendar(); await refreshOther(); }
     catch (err) { setError(err instanceof Error ? err.message : "승인 요청을 처리하지 못했습니다."); }
   }
 
   async function generateCode(event: FormEvent) {
     event.preventDefault();
-    if (!token || !codePrompt.trim() || codeBusy) return;
+    if (!user || !codePrompt.trim() || codeBusy) return;
     setCodeBusy(true); setError("");
     try {
       let answer = "";
       setCodeAnswer(""); setCodeDraft("");
-      await streamApi("/api/code/generate/stream", token, { prompt: codePrompt.trim(), language: codeLanguage }, (name, data) => {
+      await streamApi("/api/code/generate/stream", { prompt: codePrompt.trim(), language: codeLanguage }, (name, data) => {
         if (name === "delta") { answer += data.text; setCodeAnswer(answer); }
         else if (name === "done") { answer = data.answer; }
         else if (name === "error") { throw new Error(data.detail || "코드 초안을 만들지 못했습니다."); }
@@ -449,11 +445,11 @@ export default function Home() {
 
   async function generateImage(event: FormEvent) {
     event.preventDefault();
-    if (!token || !imagePrompt.trim() || imageBusy) return;
+    if (!user || !imagePrompt.trim() || imageBusy) return;
     setImageBusy(true); setError("");
     try {
-      const result = await api<GeneratedImage>("/api/images/generate", token, { method: "POST", body: JSON.stringify({ prompt: imagePrompt.trim(), size: "1024x1024", ...(imageModel ? { model: imageModel } : {}) }) });
-      const response = await fetch(`${API_BASE}${result.url}`, { headers: { Authorization: `Bearer ${token}` }, cache: "no-store" });
+      const result = await api<GeneratedImage>("/api/images/generate", { method: "POST", body: JSON.stringify({ prompt: imagePrompt.trim(), size: "1024x1024", ...(imageModel ? { model: imageModel } : {}) }) });
+      const response = await fetchImage(result.url);
       if (!response.ok) throw new Error("생성된 이미지를 불러오지 못했습니다.");
       const preview = URL.createObjectURL(await response.blob());
       setImages(prev => [result, ...prev.filter(item => item.id !== result.id)].slice(0, 12));
@@ -464,13 +460,13 @@ export default function Home() {
   }
 
   async function deleteImage(image: GeneratedImage) {
-    if (!token || imageDeleteBusy) return;
+    if (!user || imageDeleteBusy) return;
     const confirmed = window.confirm(`이 이미지를 삭제할까요?\n\n${image.prompt}\n\n삭제 후 복구할 수 없습니다.`);
     if (!confirmed) return;
     setImageDeleteBusy(image.id);
     setError("");
     try {
-      await api<{ status: string }>(`/api/images/${encodeURIComponent(image.id)}?confirm=true`, token, { method: "DELETE" });
+      await api<{ status: string }>(`/api/images/${encodeURIComponent(image.id)}?confirm=true`, { method: "DELETE" });
       const preview = imagePreviews[image.id];
       if (preview) URL.revokeObjectURL(preview);
       setImages(current => current.filter(item => item.id !== image.id));
@@ -489,10 +485,10 @@ export default function Home() {
 
   async function runOrchestration(event: FormEvent) {
     event.preventDefault();
-    if (!token || !orchestratorPrompt.trim() || !orchestratorTargets.length || orchestratorBusy) return;
+    if (!user || !orchestratorPrompt.trim() || !orchestratorTargets.length || orchestratorBusy) return;
     setOrchestratorBusy(true); setError(""); setOrchestrationResult(null);
     try {
-      const result = await api<OrchestratorRun>("/api/orchestrator/run", token, {
+      const result = await api<OrchestratorRun>("/api/orchestrator/run", {
         method: "POST",
         body: JSON.stringify({ prompt: orchestratorPrompt.trim(), agent_ids: orchestratorTargets }),
       });
@@ -509,22 +505,22 @@ export default function Home() {
   }
 
   async function exportData() {
-    if (!token) return;
+    if (!user) return;
     try {
-      const data = await api<Record<string, unknown>>("/api/export", token);
+      const data = await api<Record<string, unknown>>("/api/export");
       const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob); const link = document.createElement("a"); link.href = url; link.download = "personal-agent-export.json"; link.click(); URL.revokeObjectURL(url);
     } catch (err) { setError(err instanceof Error ? err.message : "내보내기에 실패했습니다."); }
   }
 
   async function deleteAccount() {
-    if (!token || !window.confirm("계정과 저장된 대화·문서·기억·일정을 모두 영구 삭제할까요? 이 작업은 되돌릴 수 없습니다.")) return;
-    try { await api("/api/account", token, { method: "DELETE" }); await logout(); }
+    if (!user || !window.confirm("계정과 저장된 대화·문서·기억·일정을 모두 영구 삭제할까요? 이 작업은 되돌릴 수 없습니다.")) return;
+    try { await api("/api/account", { method: "DELETE" }); await logout(); }
     catch (err) { setError(err instanceof Error ? err.message : "계정을 삭제하지 못했습니다."); }
   }
 
   if (!ready) return <div className="boot-screen"><BrandMark /><span>시작하는 중…</span></div>;
-  if (!token || !user) return <AuthScreen onAuthenticated={authenticated} />;
+  if (!user) return <AuthScreen onAuthenticated={authenticated} />;
 
   const nav = [
     { id: "chat" as View, label: "대화", icon: "chat" },
