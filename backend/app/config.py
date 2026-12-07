@@ -195,6 +195,14 @@ def memory_top_k() -> int:
     return _bounded_int("MEMORY_TOP_K", 5, 1, 20)
 
 
+def memory_vector_max_distance() -> float | None:
+    """Return the memory-only vector distance ceiling; None disables the ceiling."""
+    raw = os.getenv("MEMORY_VECTOR_MAX_DISTANCE", "0.9").strip().lower()
+    if raw in {"off", "none"}:
+        return None
+    return _bounded_float("MEMORY_VECTOR_MAX_DISTANCE", 0.9, 0.3, 2.0)
+
+
 def memory_fallback_recent() -> int:
     return _bounded_int("MEMORY_FALLBACK_RECENT", 0, 0, 100)
 

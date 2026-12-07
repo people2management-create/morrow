@@ -84,7 +84,7 @@ def require_sqlite_vec() -> None:
 
 def setup_fake_embeddings(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(config, "embeddings_dim", lambda: 32)
-    monkeypatch.setattr(config, "rag_vector_max_distance", lambda: 1.0)
+    monkeypatch.setattr(config, "memory_vector_max_distance", lambda: 0.9)
     monkeypatch.setenv("EMBEDDINGS_API_BASE", "http://fake-memory-embeddings.test/v1")
 
     def category(text: str) -> int:
