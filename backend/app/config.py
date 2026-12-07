@@ -150,3 +150,29 @@ def embeddings_breaker_failures() -> int:
 
 def embeddings_breaker_seconds() -> float:
     return _bounded_float("EMBEDDINGS_BREAKER_SECONDS", 60.0, 1.0, 3600.0)
+
+
+def signup_mode() -> str:
+    """Compatibility-first signup policy; invalid values fall back to open."""
+    value = os.getenv("SIGNUP_MODE", "open").strip().lower()
+    return value if value in {"open", "invite", "closed"} else "open"
+
+
+def auth_trust_proxy() -> bool:
+    return os.getenv("AUTH_TRUST_PROXY", "0").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def auth_allow_bearer() -> bool:
+    return os.getenv("AUTH_ALLOW_BEARER", "1").strip().lower() not in {"0", "false", "no", "off"}
+
+
+def auth_rate_limit_failures() -> int:
+    return _bounded_int("AUTH_RATE_LIMIT_FAILURES", 5, 1, 1000)
+
+
+def auth_rate_limit_window_seconds() -> int:
+    return _bounded_int("AUTH_RATE_LIMIT_WINDOW_SECONDS", 600, 1, 86400)
+
+
+def auth_lockout_seconds() -> int:
+    return _bounded_int("AUTH_LOCKOUT_SECONDS", 900, 1, 604800)
