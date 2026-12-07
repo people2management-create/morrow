@@ -31,7 +31,7 @@
 | P1-7 코드 실행 샌드박스 | **다음(진행 예정)** (웨이브 4, 도구 추가 트랙 중 첫째로 병합) | **H2 병합 완료로 시작 가능**(`ToolRisk`에 `execute` 추가; 루프는 `risk != "read"`를 이미 승인 경로로 보내므로 `agent_loop.py` 변경 없음; 예약 `0011`은 필요할 때만). 생성 코드를 서버에서 실행하지 않는 것이 현재 의도된 정책. Colima/Docker는 맥미니에 이미 있음(아래 실측). | **트랙 P1-7**(웨이브 4): 기본 `SANDBOX_ENABLED=false`. 이미지 준비·활성화는 사용자 결정. |
 | 판단 모델 벤치마크 (J1) | **다음(진행 예정)** (웨이브 4) | `docs/research/judge-model-proposal.md`(연구 제안서). 거리 1.0 vs Clef-flash vs bge-reranker-v2-m3 vs Qwen4 yes/no를 되풀이 실행하는 **오프라인 하네스**(운영 연결 없음). | **J1** 하네스 → 사용자가 Clef-flash를 맥미니에 노출한 뒤 실측 → 채택 결정 → J3(운영 연결, Cue 시작 금지). |
 | 답변 자체 점검 (J2) | **다음(진행 예정)** (웨이브 4, 설계·스텁만) | 배선 없는 `services/verifier.py` 스텁 + `docs/research/answer-verifier-design.md`, `AGENT_VERIFY=off` 기본. | 루프 배선(J2b)은 J1 결과 + N5·P1-5 병합 뒤(웨이브 5). |
-| 에이전트 모드 준비 점검 (R1) | **다음(진행 예정)** (웨이브 4, 테스트·문서 전용) | 운영 `AGENT_MODE=off`, 에이전트 경로는 임시 인스턴스에서만 검증됨. | **R1** 시나리오 테스트·읽기 전용 점검기·go/no-go 점검표. 켜는 것은 사용자 결정. |
+| 에이전트 모드 준비 점검 (R1) | **부분 완료** (코드·테스트·점검표 완료, 사용자 확인 대기) | 운영 `AGENT_MODE=off`, 읽기 전용 `backend/readiness/check.py`·fake 기반 `backend/test_agent_readiness.py`·`docs/AGENT_MODE_READINESS.md`. | 운영 전환은 사용자 결정. N5 병합 뒤 `AGENT_TOOL_CONCURRENCY=3` 병렬 시나리오를 후속 추가. |
 | P2-1~P2-7 | **대기** | §4 원문 유지. P2-5는 P1-7로 승격·명세를 옮김. | |
 | (로드맵 외) 생성 이미지 삭제 | **완료** | [`4746f52`](https://github.com/people2management-create/morrow/commit/4746f529566fa2b30eac240c1502281cd333a01f) — 확인 후 본인 이미지만 삭제, 경로 이탈 거부, 테스트 포함. | 로드맵 P0/P1 항목은 아님. |
 
