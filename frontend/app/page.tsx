@@ -6,6 +6,7 @@ import AgentWorkspace from "./AgentWorkspace";
 import SandboxApprovalPreview from "./SandboxApprovalPreview";
 import ContextCompaction from "./ContextCompaction";
 import McpSettings from "./McpSettings";
+import SchedulesPanel from "./SchedulesPanel";
 import {
   api, fetchImage, streamApi, Approval, AuditItem, CalendarEvent, ClearEvent, Conversation, ConversationSearchResult, DocumentItem, formatBytes,
   formatDate, GeneratedImage, ImageModelInfo, ImageModelList, imageModelLabel, IMAGE_MODEL_STORAGE_KEY, Integration, Memory, Message, OrchestratorAgentId, OrchestratorRun, User,
@@ -13,7 +14,7 @@ import {
 import { clearLegacySessionToken } from "@/lib/legacy-session";
 import MarkdownMessage from "@/lib/MarkdownMessage.mjs";
 
-type View = "chat" | "orchestrator" | "memory" | "calendar" | "code" | "images" | "settings";
+type View = "chat" | "orchestrator" | "memory" | "calendar" | "code" | "images" | "schedules" | "settings";
 
 function Icon({ name }: { name: string }) {
   const icons: Record<string, LucideIcon> = {
@@ -619,12 +620,14 @@ export default function Home() {
     { id: "images" as View, label: "그림 생성", icon: "image" },
     { id: "memory" as View, label: "기억", icon: "memory" },
     { id: "calendar" as View, label: "일정", icon: "calendar" },
+    { id: "schedules" as View, label: "예약·알림", icon: "calendar" },
     { id: "settings" as View, label: "설정", icon: "settings" },
   ];
   const mobileTabs = [
     { id: "chat" as View, label: "대화", icon: "chat" },
     { id: "orchestrator" as View, label: "에이전트", icon: "agents" },
     { id: "calendar" as View, label: "일정", icon: "calendar" },
+    { id: "schedules" as View, label: "예약·알림", icon: "calendar" },
     { id: "memory" as View, label: "기억", icon: "memory" },
   ];
 
@@ -717,6 +720,7 @@ export default function Home() {
           <div className="settings-section"><div className="section-title-row"><div><h2>최근 활동</h2><span>최근 30건의 계정 작업 · 민감 내용은 기록하지 않습니다.</span></div></div><div className="audit-list">{audit.slice(0, 10).map(item => <div key={item.id} className="audit-item"><span className="audit-indicator" /><div><strong>{auditLabel(item.action)}</strong><span>{formatDate(item.created_at, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span></div></div>)}{audit.length === 0 && <div className="muted small-pad">아직 기록이 없습니다.</div>}</div></div>
           <div className="runtime-note"><span className="runtime-dot" />API {health?.status === "ok" ? "정상" : "확인 필요"}<span className="runtime-separator">·</span>{health?.is_mock ? `모의 제공자: ${health.provider_name || "로컬 모의 API"}` : health?.model_configured ? "모델 제공자 연결됨" : "데모 응답 모드"}<span className="runtime-separator">·</span>SQLite 로컬 저장</div>
         </section>}
+        {view === "schedules" && <SchedulesPanel />}
         {view === "orchestrator" && <AgentWorkspace
           prompt={orchestratorPrompt}
           targets={orchestratorTargets}

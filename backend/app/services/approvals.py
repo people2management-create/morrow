@@ -326,6 +326,28 @@ def _mcp_call_handler(conn: sqlite3.Connection, row: sqlite3.Row, user: dict[str
     return ApprovalExecution(response=response)
 
 
+def _schedule_create_handler(conn: sqlite3.Connection, row: sqlite3.Row, user: dict[str, Any]) -> ApprovalExecution:
+    from app.services.scheduler import insert_schedule
+
+    payload = json.loads(row["payload_json"])
+    payload.pop("title", None)  # Presentation-only summary used by the existing approval card.
+    schedule = insert_schedule(conn, str(user["id"]), payload)
+    result = {"schedule_id": schedule["id"], "message": "승인한 예약 작업을 저장했습니다."}
+    now = iso_now()
+    conn.execute(
+        "UPDATE approvals SET status='approved',result_json=?,updated_at=? WHERE id=?",
+        (json.dumps(result, ensure_ascii=False), now, row["id"]),
+    )
+    audit(
+        conn,
+        str(user["id"]),
+        "approval.executed",
+        {"approval_id": row["id"], "kind": row["kind"], "schedule_id": schedule["id"], "tool_call_id": row["tool_call_id"]},
+    )
+    return ApprovalExecution(
+        response={"id": row["id"], "status": "approved", "result": result, "idempotent_replay": False},
+    )
+
 APPROVAL_HANDLERS = ApprovalHandlerRegistry()
 APPROVAL_HANDLERS.register("memory.propose", _memory_proposal_handler)
 APPROVAL_HANDLERS.register("image.generate", _image_generation_handler)
@@ -333,6 +355,8 @@ APPROVAL_HANDLERS.register("calendar.create", _calendar_create_handler)
 APPROVAL_HANDLERS.register("code.run", _code_run_handler)
 
 APPROVAL_HANDLERS.register("mcp.call", _mcp_call_handler)
+
+APPROVAL_HANDLERS.register("schedule.create", _schedule_create_handler)
 
 
 def _record_approval_failure(user_id: str, approval_id: str, kind: str, tool_call_id: str | None) -> None:

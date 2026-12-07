@@ -151,3 +151,38 @@ export function formatDate(value: string, options?: Intl.DateTimeFormatOptions) 
 export function formatBytes(size: number) {
   return size < 1024 * 1024 ? `${Math.max(1, Math.round(size / 1024))} KB` : `${(size / 1024 / 1024).toFixed(1)} MB`;
 }
+
+export type ScheduleRun = {
+  id: string;
+  status: "running" | "completed" | "failed" | "skipped";
+  conversation_id?: string | null;
+  error?: string | null;
+  scheduled_for: string;
+  started_at?: string | null;
+  finished_at?: string | null;
+};
+export type Schedule = {
+  id: string;
+  user_id: string;
+  name: string;
+  prompt: string;
+  cron_expr: string | null;
+  run_at: string | null;
+  timezone: string;
+  enabled: boolean;
+  last_run_at: string | null;
+  next_run_at: string | null;
+  created_at: string;
+  updated_at: string;
+  runs?: ScheduleRun[];
+};
+export type ScheduleNotification = {
+  id: string;
+  schedule_id: string;
+  schedule_run_id: string | null;
+  title: string;
+  body: string;
+  conversation_id: string | null;
+  read_at: string | null;
+  created_at: string;
+};

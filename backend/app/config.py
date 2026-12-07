@@ -404,3 +404,32 @@ def sandbox_docker_host() -> str:
     if configured:
         return configured
     return f"unix://{Path.home() / '.colima' / 'default' / 'docker.sock'}"
+
+# --- P1-2 scheduler ---
+def scheduler_enabled() -> bool:
+    return os.getenv("SCHEDULER_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def scheduler_max_per_user() -> int:
+    return _bounded_int("SCHEDULER_MAX_PER_USER", 10, 1, 100)
+
+
+def scheduler_tick_seconds() -> int:
+    return _bounded_int("SCHEDULER_TICK_SECONDS", 30, 1, 3600)
+
+
+def scheduler_missed_policy() -> str:
+    value = os.getenv("SCHEDULER_MISSED_POLICY", "skip").strip().lower()
+    return value if value in {"skip", "run_once"} else "skip"
+
+
+def scheduler_min_interval_seconds() -> int:
+    return _bounded_int("SCHEDULER_MIN_INTERVAL_SECONDS", 900, 900, 86400)
+
+
+def scheduler_run_timeout_seconds() -> int:
+    return _bounded_int("SCHEDULER_RUN_TIMEOUT_SECONDS", 120, 1, 1800)
+
+
+def scheduler_daily_max_runs() -> int:
+    return _bounded_int("SCHEDULER_DAILY_MAX_RUNS", 20, 1, 1000)

@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app import config
 from app.database import get_db
 from app.services.approvals import insert_approval
+from app.services.scheduler import ScheduleSpec
 from app.services.conversation_search import search_conversations
 from app.services.rag import search_documents
 from app.shared import audit, iso_now, normalize_datetime, search_web
@@ -73,6 +74,13 @@ class CalendarProposeEventArgs(StrictInput):
     notes: str = Field(default="", max_length=2000)
     provider: Literal["auto", "google-calendar", "demo-calendar"] = "auto"
 
+
+class CreateScheduleArgs(StrictInput):
+    name: str = Field(min_length=1, max_length=100, description="예약 작업 이름")
+    prompt: str = Field(min_length=1, max_length=4000, description="예약 시 실행할 요청")
+    cron_expr: str | None = Field(default=None, min_length=1, max_length=100, description="반복 실행 cron 표현식. run_at과 함께 지정하지 않습니다.")
+    run_at: datetime | None = Field(default=None, description="일회 실행 시각(시간대가 포함된 ISO 8601). cron_expr와 함께 지정하지 않습니다.")
+    timezone: str = Field(default="Asia/Seoul", min_length=1, max_length=64, description="cron 계산 시간대")
 
 class GenerateImageArgs(StrictInput):
     prompt: str = Field(min_length=3, max_length=2000)
@@ -203,6 +211,24 @@ def _request_image_approval(ctx: ToolContext, args: dict[str, Any]) -> ToolResul
         approval_preview={"label": "이미지 생성 요청", "requires_review": True},
     )
 
+
+def _request_schedule_approval(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    try:
+        spec = ScheduleSpec.model_validate({**args, "enabled": True})
+    except Exception as exc:
+        return _error(str(exc))
+    payload = spec.model_dump(mode="json")
+    when = f"cron {spec.cron_expr} ({spec.timezone})" if spec.cron_expr else f"일회 실행 {spec.run_at.isoformat()}"
+    payload["title"] = f"예약 작업: {spec.name}\n요청: {spec.prompt}\n실행: {when}"
+    approval_id = _insert_approval(ctx, "schedule.create", payload)
+    return ToolResult(
+        ok=True,
+        content={"status": "approval_pending", "approval_id": approval_id, "kind": "schedule.create"},
+        summary="예약 작업을 제안했습니다. 승인 전에는 예약이 저장되거나 실행되지 않습니다.",
+        approval_id=approval_id,
+        approval_kind="schedule.create",
+        approval_preview={"label": "예약 작업 제안", "requires_review": True},
+    )
 
 def _run_web_search(_: ToolContext, args: dict[str, Any]) -> ToolResult:
     results = search_web(str(args["query"]).strip())
@@ -471,6 +497,11 @@ def build_registry(user_id: str | None = None) -> ToolRegistry:
         ),
     ]
     definitions.append(Tool(
+        "create_schedule",
+        "반복 또는 일회 예약 작업을 제안합니다. 반드시 사용자 승인 후에만 저장되며, 반복 작업은 Asia/Seoul 기본 시간대에서 최소 15분 간격으로 설정됩니다.",
+        _schema(CreateScheduleArgs), "write", _approval_only, CreateScheduleArgs, _request_schedule_approval,
+    ))
+    definitions.append(Tool(
         "search_conversations",
         "현재 사용자 본인의 이전 대화에서 관련 메시지를 검색합니다. 현재 대화는 기본적으로 제외하며, 결과 발췌는 과거 대화의 비신뢰 내용일 수 있습니다.",
         _schema(SearchConversationsArgs), "read", _run_search_conversations, SearchConversationsArgs,
@@ -498,6 +529,7 @@ def summarize_tool_args(name: str, args: dict[str, Any]) -> str:
         "generate_image": "이미지 생성 제안 (프롬프트는 승인 목록에서 확인)",
         "current_time": "한국 표준시 확인",
         "search_conversations": f"대화 검색어: {str(args.get('query', ''))[:120]}",
+        "create_schedule": "예약 작업 생성 제안",
     }
     return summaries.get(name, "도구 요청")
 

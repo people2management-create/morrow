@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import config, database
-from app.routers import admin, auth, calendar, chat, conversations, documents, integrations, memories, mcp, system
+from app.routers import admin, auth, calendar, chat, conversations, documents, integrations, memories, mcp, schedules, system
 
 
 class SecurityHeadersMiddleware:
@@ -82,6 +82,8 @@ async def lifespan(application: FastAPI):
     )
 
     scheduler_started = start_backfill_scheduler()
+    from app.services.scheduler import start_scheduler, stop_scheduler
+    schedule_started = start_scheduler()
     vector_available = vector_store_available()
     max_distance = config.rag_vector_max_distance()
     logging.getLogger("morrow.rag").info(
@@ -98,6 +100,7 @@ async def lifespan(application: FastAPI):
         yield
     finally:
         stop_backfill_scheduler()
+        stop_scheduler()
         if not task.done():
             await task
 
@@ -129,6 +132,7 @@ def create_app() -> FastAPI:
         integrations,
         memories,
         mcp,
+        schedules,
         system,
     ):
         application.include_router(route_module.router)
