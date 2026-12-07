@@ -158,6 +158,11 @@ def test_fts_query_drops_korean_stopwords_and_keeps_single_character_exact():
     assert _fts_query("내 차 연식 알려줘") == '"차" OR "연식"*'
     assert _fts_query("내가 무엇을 알려줘") == ""
     assert _fts_query("차") == '"차"'
+    assert _fts_query("그리고 나는 이것 어때") == ""
+    assert _fts_query("나이 아이 이사 가구 도서 거리 제주 내일 그림 이름 저녁 어제") == (
+        '"나이"* OR "아이"* OR "이사"* OR "가구"* OR "도서"* OR "거리"* OR '
+        '"제주"* OR "내일"* OR "그림"* OR "이름"* OR "저녁"* OR "어제"*'
+    )
 
 
 @pytest.mark.parametrize("use_vectors", [False, True], ids=["fts-only", "fake-vectors"])

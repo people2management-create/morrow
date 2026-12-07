@@ -18,6 +18,10 @@ _MEMORY_STOPWORDS = frozenset({
     "내", "내가", "나", "저", "제가", "제", "그", "이", "거", "것", "좀",
     "뭐", "뭘", "뭐야", "뭐가", "어떤", "어떻게", "알려줘", "해줘", "말해줘", "있어", "있나",
     "무엇", "무엇을", "무엇이",
+    "그리고", "그런데", "그러나", "하지만", "그래서", "그럼", "이것", "그것", "저것",
+    "이거", "그거", "저거", "이게", "그게", "이건", "그건", "저건",
+    "나는", "나도", "나만", "내가", "제가", "저는", "저도", "제는",
+    "걸", "뭔가", "어때", "어떄", "어디", "언제", "누가",
     "은", "는", "이", "가", "을", "를", "에", "에서", "으로", "로", "와", "과", "도", "만", "의",
 })
 _MEMORY_FIELDS = (
@@ -80,7 +84,7 @@ def search_memories(user_id: str, query: str, top_k: int | None = None) -> list[
             try:
                 max_k = min(config.rag_vector_max_k(), vector_count)
                 k = min(max(100, limit * 20), max_k)
-                max_distance = config.rag_vector_max_distance()
+                max_distance = config.memory_vector_max_distance()
                 while k:
                     candidates = conn.execute(
                         "SELECT memory_id,distance FROM memory_vectors "

@@ -16,6 +16,8 @@ SESSION_DAYS = 14
 _logger = logging.getLogger("morrow.rag.config")
 _rag_distance_warning_lock = threading.Lock()
 _rag_distance_warning_emitted = False
+_memory_distance_warning_lock = threading.Lock()
+_memory_distance_warning_emitted = False
 _approval_warning_lock = threading.Lock()
 _approval_policy_warning_emitted = False
 _auto_approve_warning_emitted = False
@@ -193,6 +195,27 @@ def embeddings_breaker_seconds() -> float:
 # --- memory ---
 def memory_top_k() -> int:
     return _bounded_int("MEMORY_TOP_K", 5, 1, 20)
+
+
+def memory_vector_max_distance() -> float | None:
+    """Return the stricter, memory-specific normalized-L2 distance ceiling."""
+    global _memory_distance_warning_emitted
+    raw = os.getenv("MEMORY_VECTOR_MAX_DISTANCE", "0.9").strip()
+    if not raw:
+        return 0.9
+    if raw.lower() in {"off", "none", "disabled"}:
+        return None
+    try:
+        value = float(raw)
+        if math.isfinite(value) and 0.3 <= value <= 2.0:
+            return value
+    except ValueError:
+        pass
+    with _memory_distance_warning_lock:
+        if not _memory_distance_warning_emitted:
+            _memory_distance_warning_emitted = True
+            _logger.warning("invalid MEMORY_VECTOR_MAX_DISTANCE; using default 0.9")
+    return 0.9
 
 
 def memory_fallback_recent() -> int:
