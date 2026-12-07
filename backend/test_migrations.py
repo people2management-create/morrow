@@ -1,6 +1,7 @@
 import sqlite3
 
 from app import config
+from app import database
 from app.database import init_db
 
 
@@ -112,3 +113,39 @@ def test_v2_database_upgrade_preserves_existing_documents_and_fts_tracks_chunk_l
         conn.execute("DELETE FROM documents WHERE id='d'")
         assert conn.execute("SELECT COUNT(*) FROM document_chunks").fetchone() == (0,)
         assert conn.execute("SELECT COUNT(*) FROM chunks_fts").fetchone() == (0,)
+
+
+def test_migration_runner_applies_missing_version_below_an_already_recorded_version(tmp_path, monkeypatch):
+    database_path = tmp_path / "version-gap.sqlite3"
+    migrations_dir = tmp_path / "migrations"
+    migrations_dir.mkdir()
+    (migrations_dir / "0004_gap_repair.sql").write_text(
+        "CREATE TABLE gap_repair (value TEXT NOT NULL); INSERT INTO gap_repair VALUES ('applied');",
+        encoding="utf-8",
+    )
+    (migrations_dir / "0005_already_applied.sql").write_text(
+        "CREATE TABLE should_not_repeat (value TEXT);",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(config, "DB_PATH", database_path)
+    monkeypatch.setattr(database, "MIGRATIONS_DIR", migrations_dir)
+    with sqlite3.connect(database_path) as conn:
+        conn.execute(
+            "CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)"
+        )
+        conn.executemany(
+            "INSERT INTO schema_migrations VALUES(?,?,?)",
+            [(3, "0003_previous.sql", "2026-01-01"), (5, "0005_already_applied.sql", "2026-01-01")],
+        )
+
+    init_db()
+
+    with sqlite3.connect(database_path) as conn:
+        assert conn.execute("SELECT value FROM gap_repair").fetchall() == [("applied",)]
+        assert conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall() == [
+            (3,), (4,), (5,)
+        ]
+        assert conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='should_not_repeat'"
+        ).fetchone() is None
+    assert len(list((tmp_path / "backups").glob("version-gap.pre-migration-v0004-*.sqlite3"))) == 1

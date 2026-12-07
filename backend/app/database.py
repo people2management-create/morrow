@@ -68,8 +68,18 @@ def init_db() -> None:
     with sqlite3.connect(path, timeout=30) as conn:
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
-        current_version = _database_version(conn)
-        pending_migrations = [(version, migration_path) for version, migration_path in _migration_files() if version > current_version]
+        has_migration_table = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'"
+        ).fetchone()
+        applied_versions = (
+            {int(row[0]) for row in conn.execute("SELECT version FROM schema_migrations").fetchall()}
+            if has_migration_table else set()
+        )
+        pending_migrations = [
+            (version, migration_path)
+            for version, migration_path in _migration_files()
+            if version not in applied_versions
+        ]
         if pending_migrations:
             _backup_before_migration(path, pending_migrations[0][0])
 
@@ -93,4 +103,3 @@ def init_db() -> None:
                 if conn.in_transaction:
                     conn.rollback()
                 raise
-            current_version = version

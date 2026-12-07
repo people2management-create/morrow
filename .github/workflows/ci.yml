@@ -11,6 +11,8 @@ jobs:
   backend:
     name: Backend tests
     runs-on: ubuntu-latest
+    env:
+      REQUIRE_SQLITE_VEC: "1"
     steps:
       - name: Check out repository
         uses: actions/checkout@v4

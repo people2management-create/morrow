@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 from pathlib import Path
 
@@ -27,6 +28,11 @@ def make_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     api.init_db()
     config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     return TestClient(api.app)
+
+
+@pytest.fixture(autouse=True)
+def reset_embedding_circuit_breaker(monkeypatch):
+    monkeypatch.setattr(embeddings, "_breaker", embeddings._CircuitBreaker())
 
 
 def signup(client: TestClient, email: str) -> tuple[dict[str, str], str]:
@@ -245,7 +251,12 @@ def test_openai_compatible_embedding_client_validates_response(monkeypatch):
 
 
 def test_optional_sqlite_vec_hybrid_search_and_delete(tmp_path, monkeypatch):
-    pytest.importorskip("sqlite_vec")
+    try:
+        import sqlite_vec  # noqa: F401
+    except ImportError:
+        if os.getenv("REQUIRE_SQLITE_VEC") == "1":
+            pytest.fail("REQUIRE_SQLITE_VEC=1 but sqlite-vec could not be imported")
+        pytest.skip("sqlite-vec is optional outside strict CI")
     client = make_client(tmp_path, monkeypatch)
     headers, user_id = signup(client, "vector-rag@example.com")
     monkeypatch.setattr(config, "embeddings_dim", lambda: 3)
