@@ -1,34 +1,34 @@
 # morrow 개선 로드맵 — Cue(코딩 에이전트)용 작업 명세
 
-> 작성일: 2026-12-07 (Asia/Seoul) · 상태 갱신: 2026-12-07 (Asia/Seoul, P0-2 1차 구현 병합·맥미니 스모크 후 **병렬 트랙 A·B·C**로 재편)
-> 기준 코드: 맥미니 운영 `main` @ [`4ae3f1d`](https://github.com/people2management-create/morrow/commit/4ae3f1db554c081259a1f18ca5937c7f14a9c73f) (PR #10 병합, P0-2 1차 구현). 운영 `AGENT_MODE`는 여전히 **off**(사용자가 따로 켤지 결정, Cue 과제 아님).
+> 작성일: 2026-12-07 (Asia/Seoul) · 상태 갱신: 2026-12-07 (Asia/Seoul, 트랙 A·B·C 병합·운영 배포와 두 차례 스모크 후 **웨이브 2: 트랙 D1·E·F·G1**로 재편)
+> 기준 코드: 맥미니 운영 `main` @ [`0f2d745`](https://github.com/people2management-create/morrow/commit/0f2d745) (PR #13 A·#12 B·#14 C1·#15 C2 병합). 운영 `AGENT_MODE`는 여전히 **off**(사용자가 따로 켤지 결정, Cue 과제 아님).
 > 목적: 오픈소스 AI 비서/에이전트 프로젝트와 비교해 morrow에서 **더 발전시켜야 할 기능**을 찾고, Cue가 그대로 구현할 수 있는 **작업 단위(Task)** 로 정리한다.
-> Cue는 이 문서를 읽고 **「다음 작업 (Cue 지시서) — 병렬 작업 계획」** 의 트랙(**A: P0-2 RAG 수정 → 필수·먼저**, **B: P0-1 후속 N2·N3**, **C: P0-5 인증 하드닝 C1→C2**)을 **트랙마다 별도 브랜치·PR**로 진행한다. 각 PR은 진행 현황 표에서 **자기 트랙 행만** 고친다. 트랙을 섞지 말고, 지시서에 없는 항목(P0-3·P0-4·P1-7 등)은 대기 표의 조건이 충족될 때까지 시작하지 말 것.
+> Cue는 이 문서를 읽고 **「다음 작업 (Cue 지시서) — 병렬 작업 계획 (웨이브 2)」** 의 트랙(**D1: B11 도구 상한 최종 턴 → 필수·먼저**, **E: RAG 운영성 B7·B8·거리 하한**, **F: 인증 마무리 B10·B12·관리자 CLI**, **G1: P0-4 1단계 검색형 기억**)을 **트랙마다 별도 브랜치·PR**로 진행한다. 각 PR은 진행 현황 표에서 **자기 트랙 행만** 고친다. 트랙을 섞지 말고, 지시서의 「웨이브 2 대기 항목」(P0-3·N5·G2 등)은 시작 조건이 충족될 때까지 시작하지 말 것. 운영 `AGENT_MODE`·재스모크·실기기 확인은 사용자 몫이다.
 > 근거 표기: ✅ = 해당 저장소 README/공식 문서/디렉터리에서 직접 확인함 · ❓ = 확인하지 못했거나 문서가 모호함(구현 전에 직접 확인할 것) · ❌ = 없음.
-> 모든 저장소 링크는 `…/tree/HEAD/…`(기본 브랜치) 형식이다. 스타 수·최근 푸시 시각은 2026-12-06 GitHub API 기준이다. 진행 현황은 2026-12-07 `main` @ `4ae3f1d`, P0-1 재스모크와 P0-2 맥미니 스모크 보고서 기준이다.
+> 모든 저장소 링크는 `…/tree/HEAD/…`(기본 브랜치) 형식이다. 스타 수·최근 푸시 시각은 2026-12-06 GitHub API 기준이다. 진행 현황은 2026-12-07 `main` @ `0f2d745`, P0-1 재스모크·P0-2 재스모크(`P0-2-rerun-20261207.md`)·P0-5 C1/C2 스모크(`P0-5-C1C2-20261207.md`) 보고서 기준이다.
 
 ---
 
 ## 진행 현황
 
-상태 값: **완료** / **부분 완료** / **진행 중** / **다음(진행 예정)** / **대기**. 부분만 된 작업을 완료로 표기하지 말 것. 확인 기준은 `main` @ `4ae3f1d` 소스(맥미니 `~/Projects/morrow`와 동일)이다. 트랙(A/B/C)은 「다음 작업」을 보고, 각 PR은 자기 트랙 행만 고친다.
+상태 값: **완료** / **부분 완료** / **진행 중** / **다음(진행 예정)** / **대기**. 부분만 된 작업을 완료로 표기하지 말 것. 확인 기준은 `main` @ `0f2d745` 소스(맥미니 `~/Projects/morrow`와 동일)이다. 트랙(D1/E/F/G1)은 「다음 작업」을 보고, 각 PR은 자기 트랙 행만 고친다.
 
 | 항목 | 상태 | 근거 / 커밋 | 남은 것 |
 |---|---|---|---|
 | P0-0 모듈 분리 · 마이그레이션 · CI | **부분 완료** | 모듈 분리·마이그레이션 러너: [`4717d26`](https://github.com/people2management-create/morrow/commit/4717d268e6825e438980080a2beacd93ee038ba7) (`refactor: split backend into app modules`). main 통합: [`2302d79`](https://github.com/people2management-create/morrow/commit/2302d79a32ffd1e4ebc7ee4fd17123f39a41cc98) (`Merge remote-tracking branch 'origin/main'`, GitHub PR 없음·직접 병합). | 핵심은 들어갔으나 아래 **P0-0 남은 틈**이 있음. 이 틈은 P0-1을 **막지 않음**. 별도 작은 정리 PR로 나중에 해도 된다. |
 | P0-1 Tool registry + 에이전트 루프 | **완료** | 코드: [PR #5](https://github.com/people2management-create/morrow/pull/5) (`31dc745`) + [PR #8](https://github.com/people2management-create/morrow/pull/8) 병합 [`5d7c126`](https://github.com/people2management-create/morrow/commit/5d7c126f01df7a9d34fdcee7fab2c17d67b9173b) (`e0a8087` feat, CI 4/4 green). 재스모크(2026-12-07 KST, 보고서 `~/Projects/morrow-local/smoke/P0-1-qwen4-rerun-20261207.md`): EVO-X2 Lemonade `Qwen4-35B-A3B-Q4_K_M`. **B1** 통과(데모 연결 시 `provider=auto` → `demo-calendar` 승인 카드, 승인 전 이벤트 0·후 1; 미연결 시 카드 없음·연결 안내 오류). **B2** 통과(무도구 턴 업스트림 호출 1회, 이전 2회). **B3** 통과(무도구 TTFT 0.85s, 358 `delta`; 도구 후 최종 답은 마지막 `tool_result` 뒤 약 2.8s부터 스트림). **B4** 통과(`step`/`index`). 회귀 전부 통과, 다중 도구 19.9s(이전 25s), 인젝션 5/5(문서 3·검색 2, 승인 전 쓰기 0). | 운영 `AGENT_MODE`는 **off 유지**. `auto`로 켤지는 사용자가 따로 결정하며 Cue 과제가 아니다. 후속 N1–N4는 아래 목록, 완료를 막지 않음. |
-| P0-2 문서 RAG | **부분 완료** (Track A 코드 PR [#13](https://github.com/people2management-create/morrow/pull/13); 사용자 재스모크 대기) | 1차 구현 [PR #10](https://github.com/people2management-create/morrow/pull/10) 병합 [`4ae3f1d`](https://github.com/people2management-create/morrow/commit/4ae3f1db554c081259a1f18ca5937c7f14a9c73f). 맥미니 스모크(2026-12-07 KST)에서는 BM25(FTS5)만 동작했고 벡터 경로는 활성화되지 않았다. Track A PR #13은 B1–B5와 A8을 구현하고, `REQUIRE_SQLITE_VEC=1` 엄격 테스트를 포함한다(백엔드 73 tests, 프런트 typecheck/build 통과). B4 임계값은 선택 설정으로 기본 비활성; 운영 스모크 코퍼스가 이 작업환경에 없어 권장값은 미측정 상태다. B6은 Track B 범위다. | **사용자 재배포 후 재스모크 대기:** `vector_indexed: true`, 시작 시 벡터 사용 가능 로그, 의역 질의 top6 7/8 이상, 임베딩 서버 중단 시 질의 timeout 내 FTS5 응답을 확인하기 전까지 부분 완료 유지. B4 권장값은 운영 코퍼스 측정 뒤에만 설정. |
-| P0-1 후속 (N1–N4) | **부분 완료** (N2·N3 코드 완료) | N2·N3 코드 완료. B6 확인: 에이전트의 문서 출처는 `done.message.sources`로 병합되어 웹 UI 카드에 표시됨(검증은 Track B PR). | 사용자 재스모크 대기(N2: S10 호출 수 ≤ 상한, N3: 비웹 구독자에서 `clear` 수신). N1은 운영자 작업, N4는 사용자 결정 + P0-3 뒤. |
-| P0-3 승인 게이트 일반화 + 인젝션 방어 | **대기** | P0-1이 `memory.propose`·`image.generate`·`calendar.create` 승인 훅을 추가함. 비신뢰 본문 래퍼·레드팀 세트는 아직 없음(시스템 프롬프트와 `[비신뢰 …]` 문자열만). 재스모크에서 인젝션 5/5는 통과했으나 이는 본 구현이 아님. | **A·B 병합 뒤**(`agent_loop.py`·`builtin.py` 충돌). 예약 마이그레이션 `0007`. |
-| P0-4 기억 2.0 · 대화 검색 | **대기** | `memories`를 `ORDER BY updated_at DESC LIMIT 20`으로 항상 삽입(`backend/app/routers/chat.py`). 관련도 검색·제안 상태·메시지 FTS 없음. `/api/conversations?q=`는 제목 검색 수준. | 트랙 A 병합 뒤(임베딩 클라이언트·`vector_store_available()` 의존). 예약 `0008–0009`. |
-| P0-5 인증·운영 보안 하드닝 | **부분 완료** (C2 PR #15; 사용자 스모크 대기) | C1 [PR #14](https://github.com/people2management-create/morrow/pull/14) 병합. C2 [PR #15](https://github.com/people2management-create/morrow/pull/15), 커밋 [`af2e2b2`](https://github.com/people2management-create/morrow/commit/af2e2b2): 쿠키 세션·CSRF·프런트 토큰 제거, Bearer 기본 호환 유지; 백엔드 97 tests, 프런트 인증 계약/typecheck/build 통과. 마이그레이션은 불필요해 `0006`을 만들지 않음. | PR 병합 및 **사용자 재배포 후 Tailscale `:8443`에서 로그인·채팅 스트림·이미지·로그아웃 수동 확인 대기**. 확인 전까지 부분 완료 유지. |
+| P0-2 문서 RAG | **완료** | 1차 [PR #10](https://github.com/people2management-create/morrow/pull/10) `4ae3f1d` → 수정 Track A [PR #13](https://github.com/people2management-create/morrow/pull/13) `2ef0f8b`. 운영 배포·재스모크(2026-12-07 KST, 보고서 `~/Projects/morrow-local/smoke/P0-2-rerun-20261207.md`, 운영 `c2aa0c3`; P0-5 스모크에서 `0f2d745`로 회귀 재확인): **벡터 경로 운영 실가동** — DB 벡터 **183/183**(hr.txt 1 + 182청크 PDF, 시작 백필이 자동 생성), 사이드카 `llama-server` task 43건 증가, 인프로세스 RRF 점수 0.0298 > 단일 목록 최대 1/61(BM25·벡터 양쪽 히트). 정확 키워드 **5/5 top1**. 의역 8개 정답 쪽 top6: BM25 2/8 → **7/8**(top1 5개; 실패 "휴가를 쪼개서 쓸 수 있나요"는 거리 하한 1.0에서 통과 8/8). 검색 38–69ms. 장문 후반(16,021자, p9) QA 의역 포함 **5/5**(운영 off), 에이전트 auto+Qwen4 `search_documents` **5/5**(폴백 0, 도구 1–3회). 모델에 청크 전문 전달(`text` 715–1,363자, 카드 `snippet` 260–300자)·페이지 인용 정답. **사용자 격리:** 타 사용자 청크 ≈940개에서 피해자 의역 6/6, 누출 0, 타인 문서 id 404; 어휘 겹침 없는 메모가 `RAG_VECTOR_MAX_K` 2000에서 3/3, 100에서 0/3(적응형 k 효과). **서킷브레이커:** 임베딩 hang(SIGSTOP) 시 처음 2회 3.0s → 오픈 후 3–8ms, 60s 뒤 프로브 성공(0.05s); 프로세스 종료 시 질의 2–11ms·업로드 0.13s ready·채팅 정상, 장애 중 올린 문서는 `/reindex`로 복구. 사이드카 RSS 816MB, 운영 `verify_prod.py` 21/21. | **완료.** 후속(완료를 막지 않음): **트랙 E** — B7 헬스·로그 가시성, B8 임베딩 복구 후 자동 백필(지금은 시작 시 1회뿐), `RAG_VECTOR_MAX_DISTANCE` 기본 1.0(정답 최대 0.969, 무관 질의 8개 중 7개의 top1이 1.055 이상 — 여유 0.03). B9(서킷 60초 중 하이브리드 꺼짐)는 설계된 동작. |
+| P0-1 후속 (N1–N4) | **부분 완료** (N3 완료 · N2 부분) | N2·N3 [PR #12](https://github.com/people2management-create/morrow/pull/12) `c2aa0c3`. **N3 완료:** 실제 브라우저(Chrome 158 headless, 임시 백엔드 `AGENT_MODE=auto`)에서 사전 텍스트 490자가 DOM에 표시된 뒤 `clear` 3.5ms 후 0자, 최종 답에 사전 텍스트 없음, 이벤트 순서 `meta→delta→clear→tool_call→…→delta→done`, 저장 메시지는 사전 텍스트 제외(스트림 522자 vs 저장 460자). **N2 부분:** 상한 동작 확인 — 8주제 턴 27회 → **11회**(93.5s, 시간은 웹검색 지연이 지배), `AGENT_MAX_TOOL_CALLS=4`에서 3/3회 4회 실행·4회 skipped 후 "4건 미실행"을 밝힌 정상 답변(audit `agent.tool_cap_reached`). **B11:** 기본 상한 12에서 3회 중 1회, 상한이 라운드 경계에서 정확히 소진된 뒤 도구 없는 최종 요청에서 Qwen4가 `<tool_call><function=web_search>…` 원문 221자를 최종 답변으로 출력. B6 확인: `done.message.sources`에 문서 출처(page·chunk_number·snippet) 포함. 보고서 `P0-2-rerun-20261207.md`·`P0-5-C1C2-20261207.md`. | **트랙 D1**(B11)이 N2를 마무리. N5(읽기 도구 병렬 실행)는 P0-3 뒤. N1은 인프라, N4는 정책 결정. |
+| P0-3 승인 게이트 일반화 + 인젝션 방어 | **대기** | P0-1이 `memory.propose`·`image.generate`·`calendar.create` 승인 훅을 추가함. 비신뢰 본문 래퍼·레드팀 세트는 아직 없음(시스템 프롬프트와 `[비신뢰 …]` 문자열만). 재스모크에서 인젝션 5/5는 통과했으나 이는 본 구현이 아님. | **D1·G1 병합 뒤**(`agent_loop.py`·`builtin.py`·`calendar.py`·`prepare_chat` 충돌, 웨이브 2). 예약 마이그레이션 `0007`. |
+| P0-4 기억 2.0 · 대화 검색 | **다음(진행 예정)** (트랙 G1) | `memories`를 `ORDER BY updated_at DESC LIMIT 20`으로 항상 삽입(`backend/app/routers/chat.py`). 관련도 검색·제안 상태·메시지 FTS 없음. `/api/conversations?q=`는 제목 검색 수준. | 임베딩 클라이언트·sqlite-vec 로더가 준비됨. **G1**(검색형 기억·기억 벡터·`0008`)은 지금(E 병합 뒤 병합), **G2**(자동 제안·대화 검색·UI·`0009`)는 G1 뒤. |
+| P0-5 인증·운영 보안 하드닝 | **부분 완료** (C1·C2 병합·운영 배포, 폰 재로그인 확인 대기) | C1 [PR #14](https://github.com/people2management-create/morrow/pull/14) `748ff4d`, C2 [PR #15](https://github.com/people2management-create/morrow/pull/15) `0f2d745`(마이그레이션 `0005`만; `0006`은 만들지 않음). 운영 스모크(2026-12-07 KST 14:36–15:20, 보고서 `~/Projects/morrow-local/smoke/P0-5-C1C2-20261207.md`, 백엔드 97 tests, 운영 설정 `SIGNUP_MODE=closed`·`AUTH_COOKIE_SECURE=1`·`AUTH_TRUST_PROXY=0`·`AUTH_ALLOW_BEARER=1`): **통과** — 보안 헤더(API·프런트), 기존 Bearer 토큰, 가입 closed 403, 대문자 이메일 로그인, 쿠키 속성(`morrow_session` HttpOnly·Secure·SameSite=Lax·14일, `morrow_csrf` 읽기 가능), CSRF(헤더 없음·잘못된 값 403, 올바르면 200), 새로고침 로그인 유지, SSE 스트리밍(TTFT 5.3s, 365 delta, 압축 없음, UI 점진 증가), 웹검색·문서 RAG·이미지 생성/삭제(쿠키), 로그아웃(두 쿠키 삭제·서버측 폐기), 속도 제한(5회 실패 후 6번째 429 `Retry-After: 900`, 잠금 중 올바른 비밀번호도 429, 다른 이메일 영향 없음, 임시 설정에서 복구), 초대 모드·비밀번호 변경·logout-all(임시 DB), 브라우저 흐름(로그인→채팅→새로고침→설정→로그아웃), P0-2 회귀. 새 이슈 B10(레거시 토큰 잔존)·B12(closed인데 가입 폼 기본)·B13(제한 키가 사실상 이메일 단위). | **사용자 몫:** 휴대폰·쓰던 브라우저에서 **한 번 재로그인**(새 프런트는 예전 토큰을 읽지 않음)하고 `:8443`에서 로그인·채팅 스트림·이미지·로그아웃 확인(iOS Safari/Android 실기기는 미확인) → 확인 뒤 완료로 올림. **Cue 과제:** 트랙 F(B10·B12·관리자 CLI). B13·`SIGNUP_MODE`·`AUTH_ALLOW_BEARER`는 운영자 결정. |
 | P1-1 MCP | **대기** | — | |
 | P1-2 예약 작업 · 리마인더 | **대기** | — | |
 | P1-3 PWA · 웹 푸시 | **대기** | — | |
 | P1-4 일정 조회 도구화 · 메일 읽기 | **대기** | `/api/calendar/google-events`는 있으나 에이전트 도구가 아님. 메일 연동 없음. | P0-1의 `calendar_list_events`가 조회를 도구로 노출하는 첫 단계. 메일·충돌 검사 UI는 이 항목에서. |
 | P1-5 관측 · 평가 | **대기** | `audit_log`만 있음. `llm_calls` 테이블·evals 하네스 없음. | |
 | P1-6 컨텍스트 Compact | **대기** | 최근 메시지 12개 고정. | |
-| P1-7 코드 실행 샌드박스 | **대기** | **P0-3 뒤 후보**(승인 훅·`ToolRisk` 변경이 B·P0-3과 겹침). 생성 코드를 서버에서 실행하지 않는 것이 현재 의도된 정책. Colima/Docker는 맥미니에 이미 있음(아래 실측). | 별도 PR, 트랙 A·B·P0-3 이후. 예약 `0011`(필요 시). |
+| P1-7 코드 실행 샌드박스 | **대기** | **P0-3 뒤 후보**(승인 훅·`ToolRisk` 변경이 B·P0-3과 겹침). 생성 코드를 서버에서 실행하지 않는 것이 현재 의도된 정책. Colima/Docker는 맥미니에 이미 있음(아래 실측). | 별도 PR, P0-3 이후. 예약 `0011`(필요 시). |
 | P2-1~P2-7 | **대기** | §4 원문 유지. P2-5는 P1-7로 승격·명세를 옮김. | |
 | (로드맵 외) 생성 이미지 삭제 | **완료** | [`4746f52`](https://github.com/people2management-create/morrow/commit/4746f529566fa2b30eac240c1502281cd333a01f) — 확인 후 본인 이미지만 삭제, 경로 이탈 거부, 테스트 포함. | 로드맵 P0/P1 항목은 아님. |
 
@@ -52,112 +52,214 @@
 
 ---
 
-## 다음 작업 (Cue 지시서) — 병렬 작업 계획
+## 다음 작업 (Cue 지시서) — 병렬 작업 계획 (웨이브 2)
 
-**Cue가 트랙을 돌리는 법 (한 줄):** 트랙마다 `main`에서 따로 브랜치를 따서 **트랙당 PR 하나(C만 둘)** 로 올리고, 각 PR은 **자기 트랙의 진행 현황 행만** 고치며, 병합 전에 `main`으로 rebase해 CI가 초록인 것을 확인한다.
+**Cue가 트랙을 돌리는 법 (한 줄):** 트랙마다 `main`에서 따로 브랜치를 따서 **트랙당 PR 하나**로 올리고(G는 G1·G2 두 PR), 각 PR은 **자기 트랙의 진행 현황 행만** 고치며, 병합 전에 `main`으로 rebase해 CI(백엔드 `REQUIRE_SQLITE_VEC=1` 포함)가 초록인 것을 확인한다.
 
-사용자가 "RAG는 별도 영역이니 가능한 한 함께 진행"하도록 정했다(2026-12-07). 아래는 `main` @ [`4ae3f1d`](https://github.com/people2management-create/morrow/commit/4ae3f1db554c081259a1f18ca5937c7f14a9c73f)(PR #10 병합)의 실제 파일을 기준으로 한 파일 소유 지도와 트랙 설계다. **동시에 진행하는 트랙은 A·B·C 셋뿐**이다. 나머지는 파일이 겹치거나 앞 트랙에 의존해서 기다린다(맨 아래 표).
+웨이브 1(트랙 A·B·C)은 모두 병합·운영 배포됐고(`main` @ [`0f2d745`](https://github.com/people2management-create/morrow/commit/0f2d745), 맥미니 운영, `AGENT_MODE` off), 사용자가 두 번 스모크했다(결과는 진행 현황 표와 맨 아래 「완료 기록」). 이번 웨이브는 그 스모크에서 나온 결함·후속과 다음 기능(P0-4)을 **현재 트리의 실제 파일**을 기준으로 나눈 것이다. **지금 동시에 진행하는 트랙은 D1·E·F·G1 넷**이다(모두 서로 다른 파일 구역). 나머지(P0-3, N5 등)는 파일이 겹쳐서 앞 트랙 병합을 기다린다(「웨이브 2 대기 항목」).
 
 | 트랙 | 항목 | 규모 | 시작 | 병합 순서 | 예약 마이그레이션 |
 |---|---|---|---|---|---|
-| **A (필수, 먼저)** | P0-2 문서 RAG **수정** (B1–B5, 마이그레이션 러너 보강) | S–M | 지금 | **1번째** | 원칙적으로 없음. 필요하면 `0004`만 |
-| **B** | P0-1 후속 **N2**(턴당 도구 호출 상한) + **N3**(도구 전 본문 SSE) + B6 확인 | S–M | 지금 | A와 무관(2번째 이후) | 없음 |
-| **C1 → C2** | P0-5 인증 하드닝. C1 = 속도 제한·가입 모드·보안 헤더·비밀번호 변경(백엔드) / C2 = 쿠키 세션 + CSRF + 프런트 `localStorage` 토큰 제거 | M (두 PR) | 지금 | C1은 **A 병합 뒤**, C2는 C1 뒤 | C1 `0005`, C2 `0006`(필요 시) |
+| **D1 (필수, 먼저)** | **B11**: 도구 상한 도달 시 최종 무도구 턴 강제 + 원문 `<tool_call>` 마크업 제거 | S | 지금 | **1번째** (작고 에이전트 모드 켜기 전 필수) | 없음 |
+| **E** | RAG 운영성: **B7** 헬스에 벡터 저장소·임베딩 서킷 상태 노출 + 로그 레벨, **B8** 임베딩 복구 후 자동 백필, `RAG_VECTOR_MAX_DISTANCE` 기본 **1.0**(ON) | S–M | 지금 | D1 다음(파일은 무관, 늦은 쪽이 rebase) | 없음 |
+| **F** | 인증 마무리: **B10** 레거시 `localStorage` 토큰 삭제, **B12** 가입 모드에 맞는 첫 화면, **관리자 CLI**(비밀번호 재설정·역할 지정) | S | 지금 | 아무 때나 | 없음 |
+| **G1** | **P0-4 1단계**: 검색형 기억 주입 + 기억 임베딩 + 기억 상태 컬럼 | M | 지금 | **E 병합 뒤**(백필 훅 사용) | `0008` |
 
 ### 공통 규칙 (모든 트랙)
 
-- 한 PR = 한 트랙(C는 C1, C2 두 PR). **트랙끼리 섞지 말 것.** 다른 트랙의 파일을 "겸사겸사" 고치지 말 것.
-- 각 PR은 진행 현황 표에서 **자기 항목 행만** 수정한다. 다른 트랙 행·「다음 작업」의 다른 트랙 절은 건드리지 않는다(문서 충돌 방지).
-- 부분만 된 것을 **완료**로 쓰지 말 것. 아래 각 트랙의 "진행 현황 규칙"을 따른다.
-- `.env`/`.env.local` 커밋 금지, 운영 서버 재시작 금지, 운영 `AGENT_MODE` 변경 금지, 모델 바이너리(GGUF) 커밋·다운로드 금지. 신규 env는 `backend/.env.example`과 README에 **자기 블록**으로 추가(아래 충돌 규칙).
-- 기존 테스트와 CI(백엔드 pytest, 프런트 typecheck/build)가 통과해야 한다. 새 테스트는 가능하면 **새 파일**에 둔다(`test_main.py` 같은 공용 파일 수정 최소화).
-- 실제 외부 API·유료 API·실 임베딩 서버를 테스트에서 호출하지 않는다(fake/monkeypatch).
+- 한 PR = 한 트랙(G만 G1, G2 두 PR). **트랙끼리 섞지 말 것.** 다른 트랙 소유 파일을 "겸사겸사" 고치지 말 것.
+- 각 PR은 진행 현황 표에서 **자기 트랙 행만** 수정한다(D1은 「P0-1 후속」, E는 「P0-2」, F는 「P0-5」, G는 「P0-4」). 다른 트랙 행과 지시서의 다른 트랙 절은 건드리지 않는다.
+- 부분만 된 것을 **완료**로 쓰지 말 것. 각 트랙의 "진행 현황 규칙"을 따른다. **재스모크·실기기 확인은 사용자 몫**이며 Cue가 대신 완료로 올리지 않는다.
+- `.env`/`.env.local` 커밋·수정 금지, 운영 서버 재시작 금지, **운영 `AGENT_MODE` 변경 금지**(켤지는 사용자 결정), 모델 바이너리(GGUF) 커밋·다운로드 금지, 사이드카 설치·변경 금지. 신규 env는 `backend/.env.example`과 README에 **자기 트랙 제목의 새 블록**으로 추가하고, 기본값은 운영을 깨지 않는 쪽으로 한다.
+- 기존 테스트와 CI(백엔드 pytest, 프런트 typecheck/build/`test:auth-cookie`)가 통과해야 한다. 새 테스트는 가능하면 **새 파일**에 둔다(`test_main.py` 등 공용 파일 수정 최소화).
+- 실제 외부 API·유료 API·실 임베딩 서버·실 모델을 테스트에서 호출하지 않는다(fake/monkeypatch, 시계 주입).
+- 프런트 문구·에러 메시지는 한국어, 식별자는 영어. 비밀·사설 호스트명·개인 경로를 문서·로그·테스트에 넣지 말 것.
 
-### 파일 소유 지도 (`main` @ `4ae3f1d` 기준)
+### 파일 소유 지도 (`main` @ `0f2d745` 기준)
 
-한 칸에 한 트랙만 쓰는 것이 원칙이다. 두 트랙이 같은 파일을 쓰면 **구역(함수/블록)** 을 나눈다.
+한 칸에 한 트랙만 쓰는 것이 원칙이다. 두 트랙이 같은 파일을 쓰면 **함수/구역**을 나눈다. 표에 없는 파일은 이번 웨이브에서 수정하지 않는다.
 
 | 파일 | 소유 | 비고 |
 |---|---|---|
-| `backend/app/services/rag.py`, `embeddings.py`, `chunking.py` | **A** | 다른 트랙은 수정 금지. 아래 "인터페이스 약속"으로만 사용 |
-| `backend/app/routers/documents.py` | **A** | |
-| `backend/app/database.py` | **A** | 마이그레이션 러너 보강(A8). 다른 트랙 수정 금지 |
-| `.github/workflows/ci.yml` | **A** | sqlite-vec 엄격 모드(A2). C가 CI를 바꿔야 하면 A 병합 뒤에 |
-| `backend/test_rag.py` | **A** | |
-| `backend/app/routers/chat.py` | **A**: `_document_prompt_items`·`fallback_answer`(문서 부분) / **B**: `stream_chat`·`send_chat`의 이벤트 처리 | 서로 다른 함수. 한쪽이 다른 쪽 함수를 건드리지 말 것 |
-| `backend/app/tools/builtin.py` | **A**: `_run_search_documents`·`_run_read_document` 및 그 결과 필드 / 그 밖(웹 검색·기억·일정·이미지)은 **어느 트랙도 수정 금지** | N4, P0-3, P0-4, P1-7이 이 파일을 크게 바꾸므로 후속 웨이브에서 직렬로 |
-| `backend/app/services/agent_loop.py` | **B** | A·C 수정 금지. P0-3/P1-5/P1-7도 B 병합 뒤에 |
-| `backend/test_agent_loop.py` | **B** | |
-| `backend/app/routers/auth.py`, `backend/app/shared.py`(`AuthInput`, `new_session`, `current_user`) | **C** | `current_user(...) -> dict` 시그니처 유지(모든 라우터가 의존) |
-| `backend/app/__init__.py` | **C**: CORS·미들웨어·보안 헤더 / A는 PR #10의 lifespan 재색인 훅만 있고 **이번엔 수정 금지** | |
-| `backend/test_auth_hardening.py`(신규) | **C** | `test_main.py`를 늘리지 말 것 |
-| `backend/app/config.py` | **공유**: 각자 **자기 섹션 헤더 주석 블록**을 만들고 그 안에만 추가 | A = embeddings/rag 블록(기존 파일 끝), B = agent 블록(기존 `agent_*` 옆), C = auth 블록(`SESSION_DAYS` 아래 새 블록) |
-| `frontend/app/page.tsx` | **B**: SSE 처리 구역(`delta`/`tool_call`/`fallback` 분기, 약 296–312행) 및 출처 표시 / **C**: 인증·토큰 구역(약 163–268행, 이미지/파일 `fetch`의 `Authorization`) | 650줄 단일 파일의 서로 다른 구역. C2는 가능하면 구역을 `lib/auth.ts` 등으로 **옮겨서** 충돌 면적을 줄인다 |
-| `frontend/lib/api.ts` | **B**: `ToolEvent`·`Source` 타입 / **C**: `API_BASE`, `api()`·`postJson()`의 헤더·`credentials` 구역 | |
-| `frontend/next.config.ts` | **C** | 보안 헤더 |
-| `backend/.env.example`, `README.md` | **공유**: 각 트랙이 **자기 제목의 새 블록/절**을 추가 | 기존 줄 수정·재정렬 금지(충돌 방지) |
-| `docs/ROADMAP_FOR_CUE.md` | **공유**: 자기 진행 현황 **행만** | |
+| `backend/app/services/agent_loop.py`, `backend/test_agent_loop.py` | **D1** | 다른 트랙 수정 금지. P0-3·N5도 D1 뒤 |
+| `backend/test_agent_tool_cap.py`(신규) | **D1** | B11 테스트는 새 파일에 |
+| `frontend/app/page.tsx` | **D1**: SSE `clear` 분기(약 294–296행) / **F**: `AuthScreen`(29–60행)과 앱 시작 효과(로그인 복원부) / **G2**: 기억·대화 검색 화면(웨이브 2) | 서로 다른 구역. 충돌 시 **양쪽 변경을 모두 남긴다** |
+| `frontend/lib/api.ts` | **D1**: `ClearEvent` 타입 한 줄 / **G1**: `Memory` 타입 / 그 밖 수정 금지 | 줄 단위 소유 |
+| `backend/app/services/embeddings.py`, `rag.py`, `chunking.py` | **E** | G1은 읽기·import만(`rag.vector_store_available`, `rag._load_vector_store`, `embeddings.embed_texts`) |
+| `backend/app/routers/system.py` | **E**: `health()` 함수 / **G1**: `delete_account`의 벡터 삭제와 `export` 함수의 기억 조회 | 서로 다른 함수 |
+| `backend/app/__init__.py` | **E**: `lifespan`·로깅 설정 / **다른 트랙은 수정 금지**(CORS·`SecurityHeadersMiddleware`는 이번 웨이브에 변경 없음) | |
+| `backend/app/routers/auth.py` | **F**: 신규 `GET /api/auth/config` 추가만 | 기존 핸들러 수정 금지 |
+| `backend/app/cli.py`, `backend/test_admin_cli.py`, `backend/test_auth_config.py`(신규) | **F** | |
+| `frontend/lib/legacy-session.ts`(신규), `frontend/tests/auth-cookie.test.mjs` | **F** | |
+| `backend/app/services/memory_index.py`, `memory_search.py`(신규), `backend/test_memory_search.py`(신규) | **G1** | |
+| `backend/app/routers/chat.py` | **G1**: `prepare_chat`의 기억 블록(약 96–101·139–140행)과 `meta` 이벤트 한 줄 | `stream_chat`의 에이전트 이벤트 처리는 이번 웨이브에 변경 없음(D1 포함) |
+| `backend/app/routers/memories.py` | **G1** | |
+| `backend/app/routers/calendar.py` | **G1**: 기억 제안 승인 분기(`memory.propose`)의 색인 호출 한 줄만 / 그 밖 승인 로직은 P0-3 소유(웨이브 2) | |
+| `backend/app/tools/builtin.py` | **G1**: `_run_list_memories`와 새 도구 항목(`build_registry` **끝에 추가만**) / 그 밖(웹 검색·문서·일정·이미지·승인 헬퍼)은 **수정 금지** | P0-3·N4·P1-x가 이 파일을 크게 바꾸므로 웨이브 2에서 직렬로 |
 | `backend/app/migrations/` | **번호 예약제** | 아래 규칙 |
+| `backend/app/config.py` | **공유**: 각자 **자기 섹션 헤더 주석 블록**을 만들고 그 안에만 추가 | E = 기존 rag/embeddings 블록 + 백필 블록, F = 필요 없음, G1 = `# --- memory ---` 새 블록, D1 = 기존 agent 블록 |
+| `backend/.env.example`, `README.md` | **공유**: 각 트랙이 **자기 제목의 새 블록/절**을 추가(E는 기존 `RAG_VECTOR_MAX_DISTANCE` 줄만 수정 허용) | 기존 줄 재정렬 금지 |
+| `.github/workflows/ci.yml`, `backend/app/database.py`, `backend/app/shared.py`, `frontend/next.config.ts`, `backend/app/tools/base.py` | **이번 웨이브 수정 금지** | 필요하면 선행 PR을 따로(규칙 3) |
+| `docs/ROADMAP_FOR_CUE.md` | **공유**: 자기 진행 현황 **행만** | |
 
 ### 충돌·병합 규칙
 
-1. **병합 순서:** A를 가장 먼저 병합한다(작고, 운영 핫픽스 성격). B는 A와 파일이 달라 언제든 병합 가능. C1은 **A 병합 뒤**(마이그레이션 번호 규칙 때문), C2는 C1 뒤. 둘째로 병합하는 PR이 **rebase 책임**을 진다. 병합 전 `git fetch && git rebase origin/main` 후 CI 재확인.
-2. **마이그레이션 번호 예약:** A `0004`(필요할 때만), C1 `0005`, C2 `0006`(필요할 때만), 후속 웨이브 P0-3 `0007`, P0-4 `0008–0009`, P1-5 `0010`, P1-7 `0011`. 예약된 번호가 비어 있어도 괜찮다(빈 번호 허용). **다른 트랙의 번호를 쓰지 말 것.** 현재 러너(`database.py`)는 `version > 현재 최대 버전`만 적용하므로, 높은 번호가 먼저 병합·적용된 DB에서는 **낮은 번호가 영원히 적용되지 않는다.** 그래서 A8(러너 보강)이 병합되기 전에는 번호 순서대로만 병합하고, A8 이후에는 `schema_migrations`에 없는 버전을 모두 적용한다.
-3. **작은 인터페이스 변경이 필요하면** 별도 선행 PR로 올리고 해당 파일 소유 트랙에 먼저 병합한다. 다른 트랙 파일을 같은 PR에서 고치지 말 것.
-4. **env·README 충돌:** 새 변수는 자기 트랙 제목 아래 새 블록으로 추가한다(기존 줄 수정 금지). 충돌이 나면 **양쪽 블록을 모두 남기는 것**이 정답이다.
-5. **프런트 충돌:** B가 먼저 병합되면 C2는 rebase 후 SSE 구역을 건드리지 않았는지 확인한다. C2가 `page.tsx`를 크게 바꿔야 하면(인증 구역 분리) 그 분리만 담은 작은 선행 PR(C2a)을 먼저 낸다.
+1. **병합 순서:** D1 → E → G1. F는 언제든. 늦게 병합하는 PR이 **rebase 책임**을 진다(`git fetch && git rebase origin/main` 후 CI 재확인). G1은 E가 추가하는 `rag.register_backfill_hook`을 쓰므로 E 병합 뒤에 연결 커밋을 넣는다.
+2. **마이그레이션 번호 예약:** G1 `0008`, G2 `0009`, P0-3 `0007`, P1-5 `0010`, P1-7 `0011`. `0004`·`0006`은 의도적으로 비어 있으니 **채우지 말 것**(다른 번호로 대체 금지). `database.init_db`는 현재 **`schema_migrations`에 없는 버전을 모두 적용**하므로(A8) 순서가 바뀌어 병합돼도 낮은 번호가 건너뛰어지지 않는다. 다른 트랙의 번호를 쓰지 말 것. D1·E·F는 스키마를 바꾸지 않는다.
+3. **작은 인터페이스 변경이 필요하면** 별도 선행 PR로 해당 파일 소유 트랙에 먼저 올린다. 다른 트랙 파일을 같은 PR에서 고치지 말 것.
+4. **env·README 충돌:** 새 변수는 자기 트랙 제목 아래 새 블록으로 추가한다. 충돌이 나면 **양쪽 블록을 모두 남기는 것**이 정답이다.
+5. **프런트 충돌:** `page.tsx`는 구역이 다르면 git이 대부분 자동 병합한다. 충돌이 나면 상대 구역은 그대로 두고 내 구역만 다시 적용한다. 큰 구조 변경(컴포넌트 분리)은 선행 PR로.
 6. **인터페이스 약속(트랙 간 계약):**
-   - A가 노출하는 것(후속 P0-4가 사용): `embeddings.embed_texts(texts, *, purpose="index"|"query") -> list[list[float]] | None`(서킷브레이커·짧은 timeout 포함, 실패는 `None`), `rag.vector_store_available(conn=None) -> bool`. 이 이름·시그니처를 A가 정하고 이후 바꾸지 않는다. 기존 `embed_texts(texts)` 호출은 `purpose` 기본값 `"index"`로 호환.
-   - B: SSE 이벤트 이름은 그대로 두고 **추가만** 한다(`clear`). 기존 필드 삭제·이름 변경 금지.
-   - C: `Authorization: Bearer`는 기본으로 **계속 동작**(`AUTH_ALLOW_BEARER` 기본 `1`). 스모크 스크립트·테스트가 깨지면 안 된다.
+   - 임베딩: `embeddings.embed_texts(texts, *, purpose="index"|"query") -> list[list[float]] | None`(실패·서킷 오픈이면 `None`, 네트워크 호출 없이 즉시 반환). **E는 이 시그니처를 바꾸지 않는다.** E가 추가하는 것: `embeddings.circuit_state() -> "closed"|"open"|"half_open"`(네트워크 호출 없음), `embeddings.add_recovery_listener(fn)`, `rag.register_backfill_hook(fn: Callable[[], int])`, `rag.vector_store_available()`는 기존 그대로.
+   - 벡터 저장소: G1은 기억용 벡터 테이블(`memory_vectors`, vec0)을 **자기 모듈에서 lazy 생성**한다. 문서 벡터 테이블(`document_chunk_vectors`)과 `rag.py` 내부를 건드리지 않는다.
+   - SSE: 이벤트 이름·기존 필드는 유지하고 **추가만** 한다(D1: `clear`의 `reason`에 `"sanitize"` 추가, G1: `meta`에 `memory_ids` 추가).
+   - 인증: `current_user(...) -> dict` 시그니처 유지, Bearer 기본 호환(`AUTH_ALLOW_BEARER=1`) 유지.
 
 ---
 
-### Track A — P0-2 문서 RAG 수정 (필수, 먼저)
+### Track D1 — B11: 도구 상한 도달 최종 턴 (필수, 먼저)
 
-**목표:** 2026-12-07 맥미니 스모크(`~/Projects/morrow-local/smoke/P0-2-rag-20261207.md`)에서 드러난 결함을 고쳐 **벡터 검색이 실제로 동작**하게 한다. 임시 패치로 의역 질의 정답 쪽 top6 포함이 BM25 2/8 → 하이브리드 7/8로 올랐다. 이 PR이 병합되고 **사용자가 재배포해 재스모크하기 전까지 P0-2는 부분 완료**다.
+**배경(스모크 실측):** 운영 설정과 같은 기본 상한 12에서 N2 시나리오 3회 중 1회, 상한이 라운드 경계에서 정확히 소진된 뒤 **도구 목록을 뺀 최종 요청**에 Qwen4가 텍스트로 `<tool_call><function=web_search>…` 마크업(221자)을 출력했고 그것이 그대로 최종 답변이 됐다. 상한 4에서는 3/3 정상(미실행 건을 밝힌 답변). 따라서 N2는 **부분 완료**다.
 
-**소유 파일:** `services/rag.py`, `services/embeddings.py`, `services/chunking.py`, `routers/documents.py`, `database.py`, `.github/workflows/ci.yml`, `test_rag.py`, (구역) `routers/chat.py::_document_prompt_items`, `tools/builtin.py` 문서 도구 함수, `config.py` embeddings/rag 블록.
+**코드 진단(`main` @ `0f2d745`):** `run_agent_loop`는 `allow_tools = tool_call_count < tool_call_limit`로 요청에서 `tools`/`tool_choice`만 뺀다(`_request_completion`/`_request_stream_completion`, 약 110–160행). 모델에게 "이제 도구 없이 답하라"는 지시가 **없다.** 응답은 `calls`가 비면 `answer = response.content`를 **그대로** 최종 답으로 쓴다(약 325–345행). `_decode_text_tool_call`은 정확한 JSON 봉투(JSON 코드 블록 또는 `<tool_call>{…}</tool_call>`)만 해석하고 `<function=…>` XML은 해석하지 않으므로(의도된 안전 규칙, **유지**) 이 마크업은 호출도 답도 아닌 채로 통과한다. 스트림 모드에서는 이미 `delta`로 사용자 화면에 나간 뒤이며, `stream_chat`은 `parts`(= `delta`의 합)를 저장하므로 `complete.answer`만 고쳐서는 부족하다.
 
-**진단(코드로 확인함):** `rag._load_vector_store()`가 `import sqlite_vec; sqlite_vec.load(conn)`만 부른다. Python `sqlite3`는 기본이 확장 로드 금지(`enable_load_extension`)라 일부 환경(맥미니)에서 `OperationalError: not authorized`가 나고, 바로 아래 `except Exception`이 삼켜 `logger.debug`로만 남겨 **항상 BM25 전용**이 된다. **CI가 놓친 이유:** CI는 `requirements.txt`로 `sqlite-vec 0.1.9`를 **설치하고** 66개가 통과했다(`4ae3f1d` CI 로그). 즉 Linux CI Python에서는 `enable_load_extension` 호출 없이도 로드가 되어 테스트가 통과했고, 맥미니 Python에서만 실패했다(원인 환경 차이는 추정 ❓). 따라서 "CI에 설치"만으로는 부족하고, **로드 허용 호출을 코드와 테스트로 고정**해야 한다.
+**소유 파일:** `services/agent_loop.py`, `test_agent_loop.py`(기존 보강)·`test_agent_tool_cap.py`(신규), `frontend/app/page.tsx`의 `clear` 분기, `frontend/lib/api.ts`의 `ClearEvent` 타입, `config.py` agent 블록(필요 시), `.env.example`/README의 agent 블록. **건드리지 말 것:** `tools/builtin.py`, `chat.py`, RAG·인증 파일, 도구 병렬화(N5는 웨이브 2).
 
 #### 수정 항목
 
-- **A1 (B1, 필수) 확장 로드 허용.** `_load_vector_store`를 다음 형태로 바꾼다.
-  ```python
-  conn.enable_load_extension(True)
-  try:
-      sqlite_vec.load(conn)
-  finally:
-      conn.enable_load_extension(False)
-  ```
-  `enable_load_extension` 속성이 없는 Python(예: 확장 로드를 빼고 빌드)이면 **WARNING 로그 한 번**(프로세스당)으로 "벡터 검색 비활성: FTS5만 사용"을 남기고 `False`를 반환한다. 예외를 삼키되 `logger.warning`(원인 클래스+메시지, 한 번만)으로 올려 운영 로그에서 보이게 한다. 시작 시(`reindex_pending_documents` 안, `rag.py`만 수정) 벡터 사용 가능 여부를 한 줄로 로그한다. 새 함수 `vector_store_available(conn=None) -> bool`을 공개한다(후속 P0-4가 쓴다).
-- **A2 (필수) CI·테스트로 재발 방지.**
-  - 단위 테스트(실 `sqlite_vec` 불필요): 가짜 `sqlite_vec` 모듈과 호출을 기록하는 가짜 연결로 `enable_load_extension(True)` → `load` → `enable_load_extension(False)` 순서를 검증.
-  - **엄격 연결 테스트:** `sqlite3.Connection`의 서브클래스(`sqlite3.connect(..., factory=...)`)로 `enable_load_extension(True)`가 불리기 전의 `load_extension`을 `OperationalError("not authorized")`로 막고, 이 연결로 `index_document` → `vector_indexed is True`, `search_documents`가 벡터 경로를 쓰는지(가짜 임베딩 서버 + 거리 순서) 확인. 이 테스트는 **수정 전 코드에서 실패**해야 한다.
-  - `test_optional_sqlite_vec_...`의 `pytest.importorskip("sqlite_vec")`는 CI에서 건너뛰지 못하게 한다: CI에서 `REQUIRE_SQLITE_VEC=1`을 주고, 그 값이면 import 실패를 **skip이 아니라 실패**로 처리한다.
-  - (선택) CI에 `macos-latest` 백엔드 잡을 추가해 로컬 배포 환경과 같은 계열에서 벡터 테스트를 돈다. 비용이 크면 생략하고 위 엄격 연결 테스트로 대체.
-- **A3 (B2, 필수) 모델에 청크를 자르지 않고 전달.** 청크는 약 476–1,375자(중앙값 851)인데 `_snippet(max_chars=700)`이 모델용 결과도 700자로 잘라, 질의어가 청크 앞쪽에 없으면 뒤쪽 정답이 사라졌다. 검색 결과 항목을 **`text`(청크 전문, 상한 `RAG_CHUNK_MAX_CHARS` 기본 2000)** 와 **`snippet`(UI 출처 카드용, 질의어 중심 약 300자)** 로 나누고, 모델에 들어가는 문맥(`chat.py::_document_prompt_items`, `tools/builtin.py`의 `search_documents`/`read_document` 결과)은 `text`를 쓴다. 출처 카드는 `snippet`을 쓴다. 새 필드는 **추가만** 한다(기존 `snippet` 키 유지). 같은 700자 자르기가 `chat.py`(47행 `page_text[:700]`)와 `builtin.py`(235·239행 `[:700]`)에도 있으니 모델용 경로인지 UI용 경로인지 구분해서 정리한다.
-- **A4 (B3, 필수) 벡터 KNN의 사용자 필터.** 지금은 전 사용자 대상으로 `k=max(100, limit*20)`을 뽑은 뒤 사용자·문서 필터를 건다. 사용자·문서가 늘면 내 청크가 후보에서 밀린다. **필수 수정:** 적응형 k — 허용 청크 수가 `limit`에 못 미치고 `k`가 전체 벡터 수 이하이면 `k`를 두 배로 늘려 재조회(상한 예: 2,000, 설정 `RAG_VECTOR_MAX_K`). **선택:** vec0의 파티션 키/메타데이터 컬럼으로 `user_id`를 KNN 안에서 거르기(sqlite-vec 지원 버전을 문서로 확인 ❓; 벡터 테이블은 마이그레이션이 아니라 lazy 생성이므로 재생성 시 아래 A7 백필이 채운다). 격리는 이미 `_select_chunk_rows`의 사용자 필터로 유지되므로 **깨지 말 것.**
-- **A5 (B4, 권장) 벡터 거리 하한.** 벡터 결과에 하한이 없어 무관한 질의에도 항상 `limit`개가 나온다. `RAG_VECTOR_MAX_DISTANCE`(기본 **미설정=끔**)를 추가하고, 설정 시 그 거리보다 먼 벡터 후보는 버린다. 맥미니 스모크 코퍼스(`~/Projects/morrow-local/smoke/rag/`)로 정답/무관 질의의 거리 분포를 측정해 **권장 값을 PR 본문과 `.env.example` 주석에 기록**한다(측정 없이 기본값을 켜지 말 것). 참고로 스모크 sanity는 코사인 유사도 0.77 vs 0.34였다(L2 거리로 환산하면 약 0.68 vs 1.15, 정규화 벡터 기준 추정).
-- **A6 (B5, 필수) 임베딩 hang 방어.** `embeddings_timeout()` 기본 20초가 질의마다 붙어 SIGSTOP 시 검색이 +20s였다.
-  - 질의용/색인용 timeout 분리: `EMBEDDINGS_QUERY_TIMEOUT`(기본 3초), `EMBEDDINGS_INDEX_TIMEOUT`(기본은 기존 `EMBEDDINGS_TIMEOUT` 값 20초 호환). `httpx.Timeout`으로 connect 1초 + read 값 분리.
-  - **서킷브레이커:** 연속 실패(타임아웃·연결 오류·5xx) `N`회(기본 2) 후 `EMBEDDINGS_BREAKER_SECONDS`(기본 60) 동안 열린 상태로 두고, 열린 동안 `embed_texts`는 **네트워크 호출 없이 즉시 `None`**을 반환한다(= FTS5만). 시간이 지나면 한 번만 시험 호출(half-open)해 성공하면 닫는다. 프로세스 로컬, 스레드 안전, **시계 주입 가능**(테스트용).
-  - `embed_texts(texts, *, purpose="index"|"query")`로 시그니처 확장(위 인터페이스 약속). 검색(`search_documents`)은 `"query"`, 색인은 `"index"`.
-  - 업로드 응답이 임베딩 hang에 묶이지 않는지 확인(스모크에서는 업로드 응답은 즉시, 색인 20.1s였다). 브레이커가 열려 있으면 색인은 벡터 없이 `ready`로 끝나므로 A7이 나중에 채운다.
-- **A7 (권장) 벡터 누락 문서 백필 + 재색인 안내.** B1 때문에 지금 운영의 모든 문서는 청크·FTS만 있고 **벡터가 없다.** 수정 배포 후에는 문서마다 `POST /api/documents/{id}/reindex`가 필요하지만, 다른 사용자의 문서(예: 182청크 PDF)는 서버가 그 계정 토큰을 갖고 있지 않다. 그래서 `rag.backfill_missing_vectors(limit=…)`를 추가한다: 시작 시 `EMBEDDINGS_API_BASE`가 설정되고 `vector_store_available()`일 때만 **백그라운드 스레드**로, 청크는 있으나 벡터 행이 없는 문서를 `index_document(document_id, user_id)`로(서버 내부 호출, 토큰 불필요) 채운다. 시작을 막지 않고, 한 번에 처리할 문서 수 상한과 브레이커를 따른다. README와 PR 본문에 "배포 후 로그에서 백필 완료 확인 또는 `/reindex`" 절차를 쓴다.
-- **A8 (필수, 작음) 마이그레이션 러너 보강.** `database.init_db`가 `version > MAX(version)`만 적용한다. `schema_migrations`에 **없는 버전을 모두 오름차순으로 적용**하도록 바꾼다(빈 번호·역순 병합 허용). 레거시(버전 미기록) DB 처리·백업 동작은 그대로. `test_migrations.py` 또는 새 파일에 "v3까지 적용 + v5 기록·v4 누락 → v4 적용" 테스트를 추가한다.
+- **D1-1 (필수) 한도 도달 시 지시 추가.** `allow_tools`가 `False`가 되는 요청(= 상한 도달 후 첫 모델 요청)을 보내기 직전에 `working`에 한국어 안내 메시지를 **한 번만** 추가한다: "도구 호출 한도에 도달했습니다. 더 이상 도구를 호출하지 말고, 지금까지의 도구 결과만으로 최종 답변을 한국어로 작성하세요. 실행하지 못한 항목이 있으면 답변에서 밝혀 주세요." role은 `user`(채팅 템플릿이 중간 `system`을 거부하는 모델이 있으므로 `system`은 쓰지 않는다 ❓ Qwen4 템플릿 확인 후 필요하면 조정). 이 메시지는 **저장되는 대화에 들어가지 않는다**(루프 내부 `working`에만).
+- **D1-2 (필수) 원문 도구 호출 마크업 제거.** 순수 함수 `strip_tool_call_markup(text: str) -> str`를 추가하고 **모든 최종 답변**(도구 사용 여부와 무관, 스트림·비스트림)에 적용한다. 제거 대상: `<tool_call>…</tool_call>`(닫는 태그 없는 꼬리 포함), `<function=…>…</function>`, `<function_calls>…</function_calls>`, `<tools>…</tools>`, `<parameter=…>…</parameter>`. 일반 문장·코드 블록·"function"이라는 단어는 건드리지 않는다(과소 제거가 과다 제거보다 낫다). 제거 후 앞뒤 공백·빈 줄 정리.
+- **D1-3 (필수) 제거 결과가 비면 한 번 재요청, 그래도 비면 고정 문구.** 최종 답변이 마크업뿐이어서 비게 되면 D1-1 지시를 붙여 **비스트림·무도구 요청을 1회** 더 보내고 같은 정리를 적용한다. 그래도 비면 기존 문구("도구 결과를 정리하지 못했습니다. 한 번 더 구체적으로 물어봐 주세요.")를 쓴다. 재요청은 최대 1회(무한 루프 금지). 단, `tool_steps == 0`이고 정리 결과가 비는 경우는 기존대로 레거시 경로 폴백(`fallback: no_tool_calls`)을 유지한다.
+- **D1-4 (필수) 스트림에서의 교체.** 이미 `delta`로 나간 텍스트가 정리 결과와 다르면 `clear` 이벤트(`{"step": n, "reason": "sanitize"}`)를 보낸 뒤 정리된 최종 답을 `delta`로 다시 보낸다(`stream_chat`은 `clear`에서 `parts`를 비우므로 저장본도 정리본이 된다 — **`chat.py` 수정 불필요**, 이 동작을 테스트로 고정). 기존 `reason: "tool_round"` 동작은 불변. 프런트는 `ClearEvent.reason`을 `"tool_round" | "sanitize"`로 넓히고, `page.tsx`의 `clear` 분기는 두 값 모두 해당 스트리밍 메시지 내용을 비운다(알 수 없는 값은 무시).
+- **D1-5 (권장) 정상 경로 불변 확인.** 상한 미만 턴, 도구 없는 턴, 정상 최종 답은 **글자 하나 바뀌지 않는다**(정리 함수는 마크업이 없으면 입력과 동일). `AGENT_MODE` 기본(off) 경로는 이 코드를 타지 않음을 테스트로 확인.
 
-**테스트(A):** A1–A8 각각을 고정하되, 필수 회귀는 다음이다. (1) 엄격 연결에서 수정 전 실패/수정 후 벡터 사용. (2) 청크 뒷부분(예: 1,000자 이후)에만 있는 사실이 도구 결과·프롬프트에 포함. (3) 사용자 B의 더 가까운 벡터 300개가 있어도 사용자 A의 검색에 A의 청크가 나온다(고정 k=120이면 실패하는 케이스). (4) 서버가 느릴 때 첫 검색이 질의 timeout 이내, 브레이커가 열린 뒤 검색에 네트워크 호출 0, 시간 경과 후 복구. (5) 러너 누락 번호 적용. (6) 기존 격리·삭제·FTS 폴백 테스트 유지(`test_rag.py`, `test_agent_loop.py`).
+**테스트(D1, fake 모델 필수):**
+1. **재현 테스트:** 라운드마다 서로 다른 `web_search`를 요청해 상한(`AGENT_MAX_TOOL_CALLS`를 작게, 그리고 `4+4+4 = 12`처럼 **라운드 경계에서 정확히 소진**되는 구성) 도달 → 무도구 최종 요청에서 fake가 `<tool_call><function=web_search><parameter=query>…</parameter></function></tool_call>`을 반환. 기대: 최종 답변에 `<tool_call>`/`<function` 없음, 재요청 1회 후 정상 문장이면 그 문장, 계속 마크업이면 고정 문구. 스트림·비스트림 모두.
+2. 상한 도달 후 첫 무도구 요청 본문에 **도구가 없고** D1-1 안내 메시지가 **정확히 한 번** 들어 있다.
+3. 스트림: 마크업이 `delta`로 나간 뒤 `clear(reason="sanitize")` → 정리된 `delta` → `done`; `stream_chat` 저장 메시지에 마크업 없음(기존 `stream_chat` 테스트 방식으로).
+4. `strip_tool_call_markup` 단위: 닫는 태그 없음, 중첩·여러 개, 마크업 없는 입력 불변, 본문 중간 설명 문장 보존.
+5. 기존 21+ 에이전트 테스트(상한·`skipped`·감사 `agent.tool_cap_reached` 포함) 전부 통과.
 
-**수용 기준(A):**
-1. PR 테스트가 전부 통과하고, A2의 엄격 연결 테스트는 수정 전 코드에서 실패함을 PR 본문에 적는다.
-2. 사용자가 재배포한 뒤 맥미니 재스모크에서 **벡터 경로가 활성**이다: 문서 `reindex`/백필 응답 `vector_indexed: true`, 시작 로그에 벡터 사용 가능 한 줄, 의역 질의(스모크 8개) 정답 쪽 top6 포함이 **7/8 이상**, 임베딩 서버를 멈춘 상태에서도 검색이 질의 timeout(기본 3초) 안에 FTS5로 응답. (이 재스모크는 사용자 몫이며 PR 단계에서는 fake로만 검증.)
-3. 격리 테스트 유지, 운영 `.env`·`AGENT_MODE`·사이드카 설정을 건드리지 않음.
+**수용 기준(D1):** 위 테스트 통과, 기존 전체 테스트 통과, `AGENT_MODE`·운영 설정 불변. **사용자 재스모크(기본 상한 12, N2 8주제 시나리오 5회 이상)에서 최종 답변에 원문 도구 호출 마크업 0건**이 확인되기 전까지 N2는 부분 완료.
 
-**진행 현황 규칙(A):** P0-2 행은 **부분 완료 유지**. PR이 병합되면 행의 "남은 것"을 "사용자 재배포 후 벡터 경로 재스모크(A 수용 기준 2)"로 바꾼다. 재스모크 통과를 확인하는 것은 사용자/오케스트레이터이며 Cue가 완료로 올리지 않는다.
+**진행 현황 규칙(D1):** 「P0-1 후속」 행에서 N2를 "B11 코드 완료, 재스모크(기본 상한 12, ≥5회) 대기"로만 적고 행 상태는 **부분 완료** 유지(N1·N4 남음). N3는 이미 완료다.
 
-**범위 밖(A):** P0-4(기억 임베딩), P0-3, 재랭커, EVO-X2에 임베딩 올리기, 사이드카 설치·`.env` 수정, 청킹 알고리즘 변경(B2는 전달 방식만).
+**범위 밖(D1):** 병렬 도구 실행(N5), 승인 게이트 변경(P0-3), `_decode_text_tool_call`이 XML을 **해석**하도록 확장(금지 — 마크업은 제거만), 도구 목록을 유지한 채 `tool_choice:"none"`로 바꾸기(실험하려면 PR 본문에 결과만 기록, 기본값 변경 금지), `AGENT_MAX_TOOL_CALLS` 기본값 변경.
+
+---
+
+### Track E — RAG 운영성: B7 · B8 · 거리 하한 기본값
+
+**배경:** P0-2는 운영에서 벡터 경로가 실가동(183/183)하지만 스모크가 운영성 문제 셋을 남겼다. **B7:** 앱의 `logger.info`가 uvicorn 기본 설정에서 출력되지 않아 로그만으로는 벡터 활성 여부를 알 수 없다. **B8:** 백필은 시작 시 1회뿐이라 임베딩 장애 중 올린 문서는 재시작이나 수동 `/reindex` 전까지 BM25 전용이다. **B4 후속:** 거리 하한이 기본 미설정이라 무관한 질의에도 벡터 결과가 항상 `limit`개 나온다.
+
+**소유 파일:** `services/embeddings.py`, `services/rag.py`, `routers/system.py`의 `health()`, `app/__init__.py`의 `lifespan`·로깅 설정, `config.py` rag/embeddings 블록, `.env.example`/README의 RAG 블록, 신규 `test_rag_ops.py`. **건드리지 말 것:** 검색 결과 형식(`text`/`snippet`/`score`), 청킹, 인증·에이전트 파일, 사이드카·`.env`.
+
+#### 수정 항목
+
+- **E1 (B7, 필수) 헬스 노출.** `GET /api/health`(인증 없음, 프런트가 호출)에 필드를 **추가만** 한다: `"vector_store": {"available": bool}`, `"embeddings": {"configured": bool, "circuit": "closed|open|half_open|disabled"}`(`disabled` = `EMBEDDINGS_API_BASE` 미설정). `embeddings.circuit_state()`는 락만 쓰고 **네트워크 호출이 없다.** `vector_store_available()`는 호출마다 확장을 로드하지 않도록 프로세스 내 **캐시(성공/실패 모두, 예: 60초 TTL)** 를 둔다. 노출 금지: 임베딩 URL·모델 경로·다른 사용자 데이터·청크/문서 수. 기존 필드 불변. 선택: 프런트 설정 화면 표시는 이번 범위 밖.
+- **E2 (B7, 필수) 로그가 보이게.** uvicorn 기본 설정에서도 `morrow.*` 로거의 INFO가 출력되도록, `create_app`/`lifespan`에서 `morrow` 로거에 핸들러가 없을 때만 `StreamHandler`와 레벨(`LOG_LEVEL`, 기본 `INFO`)을 설정한다(중복 핸들러·루트 로거 변경 금지, 테스트에서 핸들러가 늘어나지 않는지 확인). 시작 시 "벡터 저장소 사용 가능 여부 / 임베딩 설정 여부 / 거리 하한" 한 줄을 INFO로 남긴다(URL·키 제외).
+- **E3 (B8, 필수) 자동 백필.**
+  - `backfill_missing_vectors`에 **single-flight**(논블로킹 락; 이미 실행 중이면 즉시 0 반환)를 추가한다.
+  - **복구 트리거:** 서킷이 열림/반열림에서 **닫힘으로 전환될 때** 등록된 리스너를 한 번 호출(`embeddings.add_recovery_listener`). `rag`는 이 리스너로 백그라운드 스레드 백필을 예약한다(전환 스레드를 막지 않음).
+  - **안전망 주기 실행:** `RAG_BACKFILL_INTERVAL_SECONDS`(기본 **600**, `0` = 끔, 범위 0–86400)마다 한 번, 데몬 스레드가 `Event.wait`로 대기하고 종료 시 깨끗이 멈춘다(`lifespan` 종료 훅). 임베딩 미설정이거나 `vector_store_available()`가 거짓이면 아무것도 하지 않는다. 서킷이 열려 있으면 이번 주기를 건너뛴다.
+  - **훅 등록:** `rag.register_backfill_hook(fn: Callable[[], int])`를 공개해 다른 모듈(G1의 기억 벡터 백필)이 같은 트리거에 얹을 수 있게 한다. 훅 예외는 삼키고 WARNING 한 번.
+  - 문서당 처리량 상한(`RAG_VECTOR_BACKFILL_LIMIT`)과 서킷브레이커를 그대로 따른다. 업로드 응답은 임베딩에 묶이지 않는다(기존 동작 유지).
+- **E4 (B4 후속, 필수) 거리 하한 기본 ON.** `config.rag_vector_max_distance()`의 **미설정 기본값을 `1.0`** 으로 바꾼다. 끄려면 `RAG_VECTOR_MAX_DISTANCE=off`(또는 `none`/`disabled`), 다른 값은 숫자. 잘못된 값은 기본 1.0으로 되돌리고 WARNING 한 번. **근거(맥미니 실측, bge-m3 Q8_0, sqlite-vec L2, 정규화 벡터):** 정답 청크 13개 질의에서 최단 거리 min 0.778 / 중앙 0.914 / **max 0.969**, 코퍼스에 답이 없는 질의 8개의 top1은 min 0.933 / 중앙 1.106 / max 1.227. T=1.00에서 **정답 13/13 유지, 무관 질의 벡터 히트 1/8**; 임시 인스턴스로 켜 본 결과 의역 8개 **8/8** top6(임계값 없을 때 7/8), 무관 질의 결과 0–3건(없을 때 항상 6건). **한계:** 정답 최대(0.969)와 임계값의 여유가 **0.03**뿐이고 표본이 13/8개라 일반화되지 않는다. 그래서 env로 덮어쓸 수 있게 하고, `.env.example`·README에 위 수치와 "정답 최대 거리가 1.0에 가까워지면 1.05로 완화, 임베딩 모델/양자화를 바꾸면 재측정"을 적는다.
+  - **성능 가드(코드 확인 사항):** 현재 적응형 k 루프는 `len(vector_rows) < limit`이면 k를 두 배로 늘려 `max_k`(기본 2000)까지 재조회한다. 거리 하한이 켜지면 정상 질의에서도 `limit`개가 안 찰 수 있어 **매번 최대 k까지 재조회**하게 된다. KNN 후보는 거리순이므로 **가장 먼 후보가 이미 하한을 넘었으면 더 키우지 않고 중단**하도록 고친다(사용자 필터 때문에 모자란 경우와 하한 때문에 모자란 경우를 구분).
+- **B9 (조치 없음, 문서화):** 서킷이 열린 60초 동안 하이브리드가 꺼지는 것은 설계된 동작이다. `EMBEDDINGS_BREAKER_SECONDS`/`EMBEDDINGS_BREAKER_FAILURES`로 운영자가 조정할 수 있음을 README 한 줄로만 적는다(코드 변경 없음).
+
+**테스트(`test_rag_ops.py`, 실 서버·실 sqlite-vec 불필요 부분은 fake):** 헬스 JSON 형태와 노출 금지 필드 부재, `circuit_state` 전이(주입 시계), 닫힘 전환 시 리스너 1회 호출·백필 예약, single-flight(동시 호출 시 한쪽 0), 주기 스레드 시작·종료·간격 0이면 미시작, 훅 등록·예외 격리, 거리 하한 기본값 1.0과 `off`·잘못된 값, 하한 적용 시 먼 벡터 결과 제외, **KNN 재조회 횟수**(하한 때문에 모자란 경우 1회로 끝, 사용자 필터 때문에 모자란 경우는 기존처럼 증가), 로그 핸들러 중복 없음. `REQUIRE_SQLITE_VEC=1` 엄격 테스트와 기존 RAG 테스트 유지. 거리 하한 기본 변경으로 기대값이 바뀌는 기존 테스트는 근거를 PR에 적고 고친다.
+
+**수용 기준(E):** 위 테스트 통과, 검색 결과 형식 불변, 키워드·격리·서킷 동작 불변. **사용자 재배포 후 확인:** `/api/health`에서 `vector_store.available: true`·`embeddings.circuit: "closed"`, 서버 로그에 시작 한 줄, 임베딩 서버를 잠시 멈추고 문서 1건을 올린 뒤 복구하면 재시작·`/reindex` 없이 벡터가 채워짐, 의역 8개 top6 8/8·정확 키워드 5/5 top1·무관 질의에서 항상 6건이 나오지 않음.
+
+**진행 현황 규칙(E):** 「P0-2」 행은 **완료 유지**. 행의 "후속" 칸에만 "트랙 E 코드 완료, 사용자 재배포 확인 대기"를 적는다(P0-2 완료 자체는 번복하지 않는다).
+
+**범위 밖(E):** 청킹 변경, 재랭커, 검색 결과 스키마 변경, 임베딩 서버·사이드카 설치·`.env` 수정, 기억 임베딩(G1), B13(제한 키)·인증 변경.
+
+---
+
+### Track F — 인증 마무리: B10 · B12 · 관리자 CLI
+
+**배경(P0-5 스모크):** C1·C2는 운영에서 통과했다. 남은 작은 결함 둘과 운영 공백 하나가 있다. **B10:** 새 프런트가 예전 `personal-agent-token`을 읽지 않지만 **지우지도 않아** 브라우저 저장소에 14일 유효한 Bearer 토큰이 남는다(`AUTH_ALLOW_BEARER=1`이라 XSS 시 노출면). **B12:** 운영이 `SIGNUP_MODE=closed`인데 첫 화면 기본이 "작업 공간 만들기"(가입) 폼이다. **공백:** 앱 안에 비밀번호 재설정 경로가 없다(비밀번호 변경은 현재 비밀번호가 필요하고 가입은 닫혀 있음). 비밀번호를 잊으면 DB를 손으로 고쳐야 한다.
+
+**소유 파일:** `frontend/app/page.tsx`의 `AuthScreen`(29–60행)과 앱 시작 효과(로그인 복원부), 신규 `frontend/lib/legacy-session.ts`, `frontend/tests/auth-cookie.test.mjs`, `backend/app/routers/auth.py`(신규 라우트 **추가만**), 신규 `backend/app/cli.py`, `backend/test_admin_cli.py`, `backend/test_auth_config.py`. **건드리지 말 것:** 로그인·가입·쿠키·CSRF·속도 제한 로직, `shared.py`, `next.config.ts`, SSE 구역, 다른 트랙 파일.
+
+#### 수정 항목
+
+- **F1 (B10, 필수) 레거시 토큰 삭제.** 앱 시작 시(첫 렌더 효과) `localStorage`의 예전 토큰 키를 `removeItem`으로 지운다. `auth-cookie.test.mjs`가 `api.ts`·`page.tsx`에 그 **문자열 리터럴이 없음**을 단언하고 있으므로, 키 이름은 신규 `lib/legacy-session.ts`의 상수 한 곳에만 두고 `clearLegacySessionToken()`만 내보낸다(`getItem`/`setItem` 금지). 테스트를 고쳐 "리터럴은 `legacy-session.ts`에만 있고, 그 파일은 `removeItem`만 호출한다"를 단언한다. 지운 토큰으로 서버 세션이 폐기되지는 않는다(필요하면 사용자가 `logout-all`) — PR 본문에 적는다.
+- **F2 (B12, 필수) 가입 모드에 맞는 첫 화면.**
+  - 백엔드: 인증 없는 `GET /api/auth/config` → `{"signup_mode": "open"|"invite"|"closed"}` **만** 반환(다른 설정·카운트·버전 노출 금지). `config.signup_mode()` 재사용, 캐시 헤더 `no-store`.
+  - 프런트: `AuthScreen`의 초기 모드를 **`login`** 으로 하고(깜박임 방지로 설정 로딩 전에도 로그인 폼), 설정을 받아 `closed`면 "계정 만들기" 전환 버튼과 가입 문구를 **숨긴다**("가입은 현재 닫혀 있습니다" 한 줄 안내). `invite`면 가입 폼에 **초대 코드 입력**을 추가해 `invite_code`로 보낸다(현재 프런트는 `invite_code`를 보내지 않는다). `open`이면 기존 동작. 설정 요청 실패 시 로그인 폼만 보이고 가입 전환은 숨긴다(안전한 쪽).
+  - **테스트:** `test_auth_config.py`(세 모드 값, 인증 없이 200, 응답 키가 `signup_mode` 하나뿐, `no-store`), 프런트 계약 테스트(`test:auth-cookie` 확장 또는 새 `.mjs`): 초기 모드 `login`, `closed`에서 가입 UI 숨김 분기와 `invite_code` 전송 코드 존재를 소스 단언으로 고정.
+- **F3 (필수, 작음) 관리자 CLI: 비밀번호 재설정·역할 지정.** 비밀번호 재설정 메일이 없고(`메일 연동 없음`) 가입이 닫힌 단일 사용자 운영에서, 잊었을 때의 **유일한 합법 경로**를 코드로 만든다. `python -m app.cli <명령>`(작업 디렉터리 `backend/`, 서버를 멈출 필요 없음):
+  - `reset-password <email>`: 새 비밀번호를 `getpass`로 **두 번** 입력받는다(argv·환경 변수로 받지 않는다 — 셸 기록·프로세스 목록 유출 방지). `--password-stdin` 옵션은 파이프 입력용으로만 허용. 최소 길이는 `AuthInput`과 동일. 성공 시 해당 사용자의 **모든 세션 삭제**와 감사 로그 `auth.password_reset_cli`(비밀번호·해시 기록 금지). 이메일은 로그인과 같은 정규화(대소문자 무시)로 찾고, 없으면 사용자 존재 여부를 따지지 않고 "해당 계정을 찾을 수 없습니다"로 종료 코드 1.
+  - `set-role <email> <user|admin>`: `users.role` 변경(초대 모드에서 첫 관리자를 지정하는 공식 경로). 감사 로그 `auth.role_changed_cli`.
+  - `list-users`: 이메일·역할·가입 시각만 출력(해시·토큰·세션 수 출력 금지).
+  - DB 경로는 `config.DB_PATH`를 쓰고, 파일이 없으면 만들지 않고 오류로 끝난다(`init_db` 호출 금지). 비밀번호 해싱은 기존 `shared.password_hash`를 **재사용**한다(새 알고리즘 금지). 속도 제한은 서버 메모리에만 있으므로 잠긴 계정은 서버 재시작 또는 잠금 시간 경과 후 풀린다는 점을 README의 "비밀번호를 잊었을 때" 절(새 블록)에 적는다.
+  - **테스트(`test_admin_cli.py`):** 임시 DB에서 재설정 후 새 비밀번호로 로그인 성공·이전 비밀번호 401·기존 세션 401, argv로 비밀번호를 받지 않음(파서에 해당 옵션 없음), 없는 계정 종료 코드 1, `set-role`, `list-users` 출력에 해시/토큰 문자열 없음, 감사 행에 비밀 없음.
+
+**수용 기준(F):** 테스트 통과, 프런트 typecheck/build/`test:auth-cookie`, 기존 인증 테스트 불변. **사용자 확인:** 폰·브라우저를 열면 로그인 폼이 먼저 보이고 가입 UI가 없다, 개발자도구에서 예전 토큰 키가 사라진다.
+
+**진행 현황 규칙(F):** 「P0-5」 행은 **부분 완료 유지**(사용자의 폰 재로그인 확인 대기). "후속" 칸에만 "트랙 F 코드 완료(B10·B12·CLI)"를 적는다.
+
+**범위 밖(F):** 비밀번호 재설정 **웹 화면·이메일 발송**, TOTP/MFA, `AUTH_ALLOW_BEARER=0`·`SIGNUP_MODE` 운영값 변경(운영자 결정), **B13**(제한 키가 사실상 이메일 단위 — 아래 「사용자 몫」), 쿠키/CSRF 로직 변경.
+
+---
+
+### Track G1 — P0-4 1단계: 검색형 기억 (E 병합 뒤 병합)
+
+**배경:** 기억은 아직 `ORDER BY updated_at DESC LIMIT 20`을 **항상** 프롬프트에 넣는다(`chat.py` `prepare_chat`). 임베딩 클라이언트(`embed_texts(purpose="query")`, 서킷브레이커)와 sqlite-vec 로더가 P0-2로 갖춰졌으므로 §4 P0-4의 1단계(기억 검색·주입)를 시작할 수 있다. 자동 제안·대화 검색·UI는 G2(웨이브 2).
+
+**소유 파일:** 신규 `services/memory_index.py`·`services/memory_search.py`·`test_memory_search.py`, `routers/memories.py`, `routers/chat.py`의 `prepare_chat` 기억 블록과 `meta` 한 줄, `routers/calendar.py`의 기억 제안 **승인 분기**(색인 호출 한 줄), `tools/builtin.py`의 `_run_list_memories`와 새 도구 항목(레지스트리 끝에 추가만), `routers/system.py`의 `delete_account`(기억 벡터 삭제)와 `/api/export`의 기억 조회(새 필드 추가), `migrations/0008_memory_search.sql`, `frontend/lib/api.ts`의 `Memory` 타입, `config.py` `# --- memory ---` 블록. **건드리지 말 것:** `rag.py`·`embeddings.py` 내부(import만), `agent_loop.py`, 승인 로직 일반화(P0-3), 인증 파일, `page.tsx`(UI는 G2), 문서 도구.
+
+#### 수정 항목
+
+- **G1-1 (필수) 마이그레이션 `0008_memory_search.sql`.** `memories`에 컬럼 추가: `kind TEXT NOT NULL DEFAULT 'fact'`(`fact|preference|task`), `status TEXT NOT NULL DEFAULT 'active'`(`active|proposed|archived`), `source_message_id TEXT`, `last_used_at TEXT`, `use_count INTEGER NOT NULL DEFAULT 0`. 기존 행은 모두 `active`. FTS5 가상 테이블 `memories_fts(memory_id UNINDEXED, content)`와 insert/update/delete 트리거(`chunks_fts`와 같은 방식; 기존 행 채우기 포함). 인덱스 `(user_id, status)`. 마이그레이션은 멱등·롤백 가능한 단일 트랜잭션이어야 하고 기존 `0001`–`0005`와 충돌하지 않는다. **한국어 FTS 토크나이저:** `unicode61`과 `trigram`을 소량 골든셋(기억 30개·질의 10개, 한국어)으로 비교해 **선택 근거를 PR 본문에 기록**한다(측정 없이 정하지 말 것 ❓ trigram이 후보).
+- **G1-2 (필수) 기억 벡터 색인.** `memory_index.py`: 기억 벡터 테이블 `memory_vectors`(vec0, 차원은 `config.embeddings_dim()`)를 **lazy 생성**(`rag._load_vector_store(conn, create=True)`를 import해 확장 로드, `rag.py` 수정 금지). `index_memory(memory_id, user_id) -> bool`(최선 노력, `embed_texts([...], purpose="index")`; 서킷이 열려 있거나 `None`이면 조용히 `False`, 요청을 막지 않음), `delete_memory_vectors(...)`, `delete_user_memory_vectors(user_id)`. 호출 지점: `memories.py`의 추가·수정·삭제, `calendar.py`의 `memory.propose` 승인 분기. 임베딩이 없으면 기억 CRUD는 지금과 똑같이 동작해야 한다. `status != 'active'` 기억은 색인하지 않는다.
+- **G1-3 (필수) 검색형 주입.** `memory_search.search_memories(user_id, query, top_k) -> list[dict]`: FTS5(BM25)와 벡터 KNN을 RRF(K=60)로 병합하는 **문서 검색과 같은 구조**(사용자 필터는 KNN 뒤가 아니라 후보 확장(적응형 k)+필터로 처리하고, 거리 하한은 `RAG_VECTOR_MAX_DISTANCE` 재사용). **오직 `status='active'`만** 반환. `prepare_chat`의 "최근 20개 전부"를 `MEMORY_TOP_K`(기본 **5**, 1–20)개 검색 결과로 교체한다. **폴백:** 임베딩이 꺼져 있어 벡터 후보가 없으면 FTS 결과만 쓰고, FTS 결과도 없으면 **기존 동작(최근 수정순 `MEMORY_FALLBACK_RECENT`개, 기본 20 = 현행 유지)** 으로 되돌린다. `memory_enabled=0`이면 아무것도 주입하지 않는다(기존 규칙). 주입된 기억의 `last_used_at`·`use_count`를 갱신하고 `prepare_chat`이 사용한 `memory_ids`를 반환, `stream_chat`의 `meta` 이벤트에 `memory_ids`를 **추가만** 한다.
+- **G1-4 (필수) 도구.** `list_memories` 도구는 `status='active'`만 반환(상한 유지). 새 읽기 도구 `search_memories`(인자 `query`, `limit`)를 `build_registry` **끝에** 추가(`risk="read"`). 결과는 기존 도구 결과 형식(`ToolResult`)을 따르고, 기억 본문은 비신뢰 텍스트로 취급한다는 기존 시스템 프롬프트 문구를 바꾸지 않는다(래핑 일반화는 P0-3).
+- **G1-5 (필수) 데이터 수명.** `GET /api/memories`는 기본 `status=active`만(쿼리 `status=`로 선택), 응답에 새 필드 포함. `/api/export`에 새 필드 포함(키 추가만). 계정 삭제(`delete_account`)·기억 삭제 시 기억 벡터와 FTS 행이 남지 않는다. **백필:** `memory_index.backfill_missing_memory_vectors() -> int`(벡터 없는 `active` 기억만, 상한 `MEMORY_BACKFILL_LIMIT` 기본 200)를 만들고, E 병합 후 `rag.register_backfill_hook(memory_index.backfill_missing_memory_vectors)`로 연결한다(`lifespan` 수정 금지).
+- **G1-6 (필수) 설정.** `MEMORY_TOP_K=5`, `MEMORY_FALLBACK_RECENT=20`, `MEMORY_BACKFILL_LIMIT=200`. `.env.example`/README의 `# Memory 2.0 (G1)` 새 블록에 문서화. 임베딩 미설정이면 FTS+폴백만으로 동작한다고 명시.
+
+**테스트(`test_memory_search.py`, fake 임베딩·`REQUIRE_SQLITE_VEC=1` 엄격):** 기억 100개 중 "내가 좋아하는 커피?" 질의에서 관련 기억이 top-5에 들고 무관 기억은 주입되지 않음; **`status='proposed'`/`archived`는 프롬프트·도구·검색 어디에도 절대 나오지 않음**(회귀); 사용자 격리(다른 계정 기억 0건)와 적응형 후보 확장(타 사용자 기억 다수); 임베딩 꺼짐/서킷 오픈 시 FTS·폴백 동작; 삭제·계정 삭제 시 벡터/FTS 정리; `use_count`·`last_used_at` 갱신; `meta.memory_ids`; 마이그레이션 `0008`(기존 기억 보존·FTS 채움·재실행 멱등); 새 도구의 스키마; 기존 기억 CRUD·export 테스트 유지.
+
+**수용 기준(G1):** 위 테스트 통과, 기억 CRUD·승인(`memory.propose`) 흐름·export 불변(필드 추가만), `AGENT_MODE`·운영 설정 불변. **사용자 재배포·확인 후:** 기억이 20개 이상일 때 관련 기억만 응답에 반영, 임베딩 서버를 멈춰도 채팅·기억 추가가 정상.
+
+**진행 현황 규칙(G1):** 「P0-4」 행을 **진행 중(G1 코드 완료, G2 남음)** 으로 적고 완료로 올리지 말 것. 자동 제안·대화 검색·UI는 G2.
+
+**범위 밖(G1):** 자동 기억 제안(`MEMORY_AUTO_PROPOSE`), 대화 전문 검색(`messages_fts`)·`search_conversations`, 기억 탭 UI·"사용한 기억 보기", 엔티티 링킹, 승인 게이트 변경.
+
+---
+
+### 웨이브 2 대기 항목과 시작 조건 (지금 시작하지 말 것)
+
+| 항목 | 기다리는 이유 (현재 트리 기준) | 시작 조건 | 예약 번호 |
+|---|---|---|---|
+| **G2** P0-4 2단계: 자동 기억 제안(`MEMORY_AUTO_PROPOSE`, 기본 off) + 대화 전문 검색(`messages_fts`, `GET /api/search/conversations`, `search_conversations` 도구) + 기억 탭 "제안된 기억"·"사용한 기억 보기" | G1의 컬럼·검색 모듈에 의존, `page.tsx` 기억 화면 구역·`conversations.py`·`builtin.py` 도구 추가 | **G1 병합 뒤** | `0009` |
+| **P0-3** 승인 게이트 일반화 + 인젝션 방어 | `agent_loop.py`(승인·도구 결과 래핑), `tools/base.py`, `builtin.py`의 승인 헬퍼(`_insert_approval`, `_request_*`), `calendar.py`의 `approve_action`, `chat.py::prepare_chat`의 비신뢰 래핑을 한꺼번에 바꾼다 → **D1(agent_loop)·G1(prepare_chat·builtin·calendar)과 직접 충돌** | **D1·G1 병합 뒤**(우선순위 높음: P1-1·P1-7·`AGENT_MODE` 운영 전 선행) | `0007` |
+| **N5** 한 배치의 읽기 도구 병렬 실행 | `run_agent_loop`의 호출 루프를 재구성하므로 **D1·P0-3과 같은 구역** — 승인 훅이 P0-3에서 바뀐 뒤에 해야 두 번 고치지 않는다. 시간은 웹 검색 지연이 지배(스모크: 8주제 11회 93.5s) | **P0-3 병합 뒤**(앞당기려면 D1 직후 N5를 먼저, 그 경우 P0-3이 그 뒤) | 없음 |
+| **P1-5** 관측 + 평가 | `agent_loop.py`·`embeddings.py`·`shared.stream_model` 계측 → D1·E·P0-3과 겹침 | D1·E·P0-3 뒤 | `0010` |
+| **P1-7** 코드 실행 샌드박스 | `tools/base.py::ToolRisk`에 `"execute"` 추가·승인 훅 → P0-3과 충돌 | P0-3 뒤 | `0011`(필요 시) |
+| **P1-3** PWA + 웹 푸시 | 서비스 워커·푸시는 쿠키 인증(C2)과 맞물리는데 **휴대폰 실기기에서 로그인 확인이 아직 없음**. 의미 있는 푸시는 P1-2(예약 작업)가 필요 | 사용자 폰 확인 뒤, P1-2와 함께 | 별도 |
+| **P1-1 / P1-2 / P1-4 / P1-6** | 도구 레지스트리·승인(P0-3)·`prepare_chat`(G·P1-6) 변경이 겹침 | P0-3 뒤(P1-6은 G 뒤) | 별도 |
+| **N4** 캘린더 미연결 시 제안 정책 | `builtin.py` 일정 도구 변경 + **정책(미연결 시 데모 캘린더 허용 여부)은 사용자 결정** | 사용자 결정 + P0-3 뒤 | — |
+| **P0-0 잔여**(ruff·OpenAPI 스냅샷·`shared.py` 분해) | `shared.py`/`config.py` 대규모 이동은 모든 트랙과 충돌 | 병렬 트랙이 모두 끝난 조용한 시점 | — |
+
+동시 트랙을 넷으로 둔 이유: D1·E·F·G1은 소유 파일이 서로 겹치지 않고(`system.py`·`page.tsx`·`api.ts`·`config.py`만 구역 분리) 각각 작거나(D1·E·F) 독립적이다(G1). 웨이브 2의 P0-3·N5는 `agent_loop.py`가 사실상 한 파일이라 **직렬**이어야 한다. G2와 P0-3은 `builtin.py`·`calendar.py`·`prepare_chat`이 겹치므로 G1 병합 뒤에도 **둘을 동시에 열지 말고** 순서(P0-3 → G2, 사용자가 원하면 반대)를 오케스트레이터가 정한다.
+
+### 사용자 몫 (Cue 과제 아님)
+
+- **P0-5 실기기 확인:** 새 프런트는 예전 토큰을 읽지 않으므로 **휴대폰(및 쓰던 브라우저)에서 한 번 이메일·비밀번호로 다시 로그인**해야 한다. Tailscale `:8443`에서 로그인·채팅 스트림·이미지·로그아웃을 확인(iOS Safari/Android는 박스에 브라우저가 없어 **미확인**). 확인되면 P0-5를 완료로 올릴 수 있다.
+- **운영 `AGENT_MODE`** (off 유지/`auto`)는 사용자 결정이다. D1·N5 재스모크 전까지 켜지 않는 것을 권장한다.
+- **운영 인증 설정:** `SIGNUP_MODE`(현재 `closed`)·`AUTH_ALLOW_BEARER`(현재 `1`)·초대 모드용 관리자 지정(F3 CLI로 가능). **B13**(모든 요청이 `127.0.0.1`로 보여 로그인 잠금 키가 사실상 이메일 단위 → tailnet 안에서 남의 이메일을 15분 잠글 수 있음)은 단일 사용자 tailnet에서는 허용 범위로 두고, 실 IP가 필요하면 Caddy `trusted_proxies` + Tailscale Serve의 XFF를 확인한 뒤 `AUTH_TRUST_PROXY=1`(운영 설정 변경 — 사용자 결정).
+- **N1**(SearXNG 업스트림 간헐 0건)·**N4 정책**·EVO-X2/사이드카 운영은 코드가 아니다.
+
+### 완료 기록 (다시 구현하지 말 것)
+
+- **P0-1** [PR #5](https://github.com/people2management-create/morrow/pull/5) + [PR #8](https://github.com/people2management-create/morrow/pull/8) `5d7c126` 완료(재스모크 B1–B4 통과).
+- **Track A — P0-2 수정** [PR #13](https://github.com/people2management-create/morrow/pull/13) (`2ef0f8b`): B1(확장 로드 허용)·B2(청크 전문 전달)·B3(적응형 k)·B5(질의/색인 timeout 분리+서킷브레이커)·시작 백필·마이그레이션 러너 보강(A8)·`REQUIRE_SQLITE_VEC` 엄격 테스트. 재스모크 통과(진행 현황).
+- **Track B — N2·N3** [PR #12](https://github.com/people2management-create/morrow/pull/12) (`c2aa0c3`): `AGENT_MAX_TOOL_CALLS`, SSE `clear`. N3 실브라우저 확인 완료, N2는 B11로 부분 완료(Track D1).
+- **Track C — P0-5** C1 [PR #14](https://github.com/people2management-create/morrow/pull/14) (`748ff4d`), C2 [PR #15](https://github.com/people2management-create/morrow/pull/15) (`0f2d745`): 속도 제한·`SIGNUP_MODE`·보안 헤더·비밀번호 변경·`0005`, HttpOnly 쿠키+CSRF+프런트 토큰 제거. 운영 스모크 통과(진행 현황). 마이그레이션 `0004`·`0006`은 만들어지지 않았다.
 
 #### 참고: 임베딩 제공자 결정 (유지)
 
@@ -192,103 +294,17 @@ llama-server -hf ggml-org/bge-m3-Q8_0-GGUF --alias bge-m3 --embeddings --port 80
 
 ---
 
-### Track B — P0-1 후속 N2 + N3 (에이전트 루프)
-
-**목표:** 재스모크에서 나온 두 결함을 고친다. **N2:** 스텝 한도가 모델 라운드만 세어 한 턴에 `web_search` 27회(81초)가 나왔다. **N3:** 도구 라운드 앞 본문이 SSE `delta`로 나가고 웹 UI만 `tool_call`에서 지운다(저장된 메시지는 최종 라운드만 남음).
-
-**소유 파일:** `backend/app/services/agent_loop.py`, `backend/test_agent_loop.py`, `backend/app/routers/chat.py`의 `stream_chat`·`send_chat`(이벤트 처리 구역), `config.py` agent 블록, `frontend/app/page.tsx`의 SSE·출처 구역, `frontend/lib/api.ts`의 `ToolEvent`/`Source` 타입. **건드리지 말 것:** `tools/builtin.py`(A의 문서 도구 구역 외에는 후속 웨이브), `rag.py`, 인증 관련 파일.
-
-현재 코드 기준: `run_agent_loop`는 `tool_steps`(라운드 수)와 `AGENT_MAX_STEPS`만 센다. 배치당 `MAX_TOOL_CALLS_PER_BATCH = 8`로 `calls[:8]`을 자른다(`agent_loop.py` 318행 부근). 같은 이름+인자 호출은 `seen_calls`로 중복 제거한다.
-
-- **N2 (필수) 턴당 총 도구 호출 상한.**
-  - `config.agent_max_tool_calls()` 추가: env `AGENT_MAX_TOOL_CALLS`, 기본 **12**, 허용 1–40, 잘못된 값은 기본값. `.env.example`/README에 자기 블록으로 문서화. `AGENT_MAX_STEPS`와 `MAX_TOOL_CALLS_PER_BATCH`는 유지.
-  - `run_agent_loop`에 턴 전체 실행 카운터를 둔다. 배치를 자를 때 `남은 호출 수 = 상한 − 지금까지 실행한 수`만큼만 실행한다. **실행하지 않은 호출도 `tool_call_id`마다 `role:"tool"` 응답 메시지를 모델 대화에 추가**한다(내용: 한도로 실행하지 않았다는 한국어 JSON). 그렇지 않으면 다음 요청이 OpenAI 호환 규격 오류가 된다.
-  - 상한에 도달하면 **다음 모델 요청은 도구 없이**(요청에서 `tools` 제거 또는 `tool_choice:"none"`) 보내 지금까지의 결과로 최종 답을 쓰게 한다. 그래도 도구 호출이 오면 기존 최대 반복 안내 문구 경로로 끝낸다. 감사 `agent.tool_cap_reached`(상한 값, 실행 수)를 남기고 SSE `tool_result`에는 건너뛴 호출을 `ok:false`+요약으로 알린다(스키마에 필드 추가만).
-  - 요청 함수(`_request_completion`/`_request_stream_completion`)에 `allow_tools: bool = True` 같은 인자를 추가하되 기존 호출부 동작은 바꾸지 말 것.
-  - **테스트(fake 모델):** 라운드마다 서로 다른 검색 3개를 계속 요청 → 실행된 도구 수 ≤ 상한, 최종 답 생성(도구 없는 마지막 요청), 건너뛴 호출에 tool 메시지가 붙어 메시지 목록이 유효, `AGENT_MAX_TOOL_CALLS=1`·`=40` 경계, 상한 미만 턴의 동작은 불변, 감사 행 존재. 스모크 S10 재현(8개 주제 → 27회)이 상한 이하로 줄어든다는 점은 **사용자 재스모크 항목**.
-- **N3 (필수) 도구 라운드 앞 본문 처리.**
-  - 라운드가 `delta`를 이미 내보낸 뒤 `tool_calls`가 있다고 판명되면, `tool_call` 이벤트들 **앞에** 새 SSE 이벤트 `clear`(데이터 `{"step": n, "reason": "tool_round"}`)를 보낸다. `stream_chat`은 `clear`를 그대로 전달하고, 이미 있는 `parts.clear()`(저장 본문 정리)는 유지한다. 기존 이벤트 이름·필드는 바꾸지 않는다(추가만).
-  - 웹 UI(`page.tsx` SSE 분기)는 `clear`에서 임시 본문을 비운다. 기존 `tool_call`에서의 정리는 **그대로 두어(멱등)** 이전 서버와도 동작한다. `fallback`의 기존 처리도 그대로.
-  - README의 SSE 이벤트 목록에 `clear`를 B 블록으로 추가한다.
-  - **테스트:** 스트리밍 fake가 본문 조각 뒤에 `tool_calls`를 주면 이벤트 순서가 `delta…, clear, tool_call, tool_result, delta…, done`; 도구 없는 턴에는 `clear` 없음; 저장된 assistant 메시지에 도구 전 본문이 없음; `AGENT_MODE=off` 경로 불변. 프런트는 `npm run typecheck`/`build`와 해당 분기 수동 확인.
-- **B6 (권장, 확인 후) 에이전트 모드의 문서 출처 카드.** 스모크에서 `meta.sources`가 비고 `tool_result.sources`로만 출처가 전달됐다. **먼저 확인:** 에이전트 모드에서 `done.message.sources`(서버가 `_merged_sources`로 합침)에 문서 출처(문서명·쪽·발췌)가 들어가고 웹 UI 출처 카드로 보이는지. 안 보이면 `page.tsx`가 `tool_result.sources`를 현재 메시지의 출처로 합쳐 보여주도록 고친다. 문제가 없으면 코드 변경 없이 PR 본문에 확인 결과만 적는다(확인 못 했으면 ❓로 둔다).
-
-**수용 기준(B):** N2·N3 테스트 통과, 기존 21개 에이전트 테스트와 전체 테스트 통과, `AGENT_MODE` 기본값(off)·운영 설정 불변, 승인 게이트 동작 불변(쓰기 도구는 승인 전 부작용 0).
-
-**진행 현황 규칙(B):** "P0-1 후속 (N1–N4)" 행에서 N2·N3를 **"코드 완료, 사용자 재스모크(N2: S10 호출 수 ≤ 상한, N3: 비웹 구독자에서 `clear` 수신) 대기"** 로 적고, 행 전체 상태는 **부분 완료**(N1·N4 남음)로 둔다. 완료로 올리지 말 것.
-
-**범위 밖(B):** N4(캘린더 미연결 정책 — 사용자 결정 필요), N1(인프라), 승인 게이트 일반화(P0-3), 도구 추가·`builtin.py` 변경, 관측 테이블(P1-5), `AGENT_MODE` 운영값.
-
----
-
-### Track C — P0-5 인증·운영 보안 하드닝 (C1 → C2)
-
-**목표:** 맥미니 Tailscale Serve(`:8443`)로 휴대폰에 열려 있는 현재 구조의 약한 곳을 줄인다. 지금은 세션 토큰이 `localStorage`에 있고(XSS 시 탈취), 로그인 속도 제한과 가입 제한이 없다. 배경·참고는 §4 P0-5.
-
-**소유 파일:** `backend/app/routers/auth.py`, `backend/app/shared.py`(`AuthInput`, `new_session`, `current_user`만), `backend/app/__init__.py`(CORS·미들웨어), `config.py` auth 블록, `frontend/next.config.ts`, `frontend/lib/api.ts`(`API_BASE`·`api()`·`postJson()` 헤더 구역), `frontend/app/page.tsx`(인증·토큰 구역), 신규 `backend/test_auth_hardening.py`. **건드리지 말 것:** `agent_loop.py`, `rag.py` 계열, `tools/`, `chat.py`(`Depends(current_user)`는 시그니처를 유지하면 수정 불필요).
-
-**호환 원칙 (하위 호환 규칙 §6):** `Authorization: Bearer`는 기본으로 계속 동작(`AUTH_ALLOW_BEARER=1`), 새 기능은 기본값을 **운영을 깨지 않는 쪽**으로 둔다. §4 P0-5 본문은 `SIGNUP_MODE` 기본을 `invite`로 적었으나, 1차 PR 기본은 **`open`(기존 동작)** 으로 하고 권장값(`invite`/`closed`)은 문서화해 운영자가 env로 바꾸게 한다. 기존 세션·스모크 스크립트가 PR 병합만으로 로그아웃되거나 깨지면 안 된다.
-
-#### C1 — 백엔드 보호장치 (A 병합 뒤 병합)
-
-- **로그인/가입 속도 제한:** `IP + 정규화한 이메일` 키의 슬라이딩 윈도(기본 10분 내 5회 실패 → 15분 잠금, 429 + `Retry-After`). 인메모리, 스레드 안전, **시계 주입 가능**(테스트에서 시간 이동). env `AUTH_RATE_LIMIT_FAILURES`, `AUTH_RATE_LIMIT_WINDOW_SECONDS`, `AUTH_LOCKOUT_SECONDS`. 응답 문구는 계정 존재 여부를 드러내지 않는다. 클라이언트 IP는 직접 연결 주소를 기본으로 하고, 신뢰할 프록시 헤더(`X-Forwarded-For`)는 `AUTH_TRUST_PROXY=1`일 때만 사용(Tailscale Serve/Next 프록시 뒤에서는 운영자가 켠다 ❓ 실제 헤더 확인).
-- **가입 제어:** `SIGNUP_MODE=open|invite|closed`(기본 `open`). `closed`면 `POST /api/auth/signup` 403. `invite`는 초대 코드(해시 저장, 만료·1회용)가 있어야 가입. 마이그레이션 `0005_auth_hardening.sql`(예약): `users.role TEXT NOT NULL DEFAULT 'user'`, `signup_invites(code_hash PRIMARY KEY, created_by, expires_at, used_by, used_at, created_at)`. 초대 코드 발급은 `role='admin'` 계정만(`POST /api/admin/invites`). **첫 계정/기존 계정의 admin 지정 방법**(예: 운영자가 DB에서 한 번 `UPDATE`, 또는 가장 오래된 계정을 마이그레이션이 admin으로)은 PR에서 한 가지로 정하고 문서화한다(운영 데이터를 잠그지 말 것).
-- **비밀번호 변경·세션 관리:** `POST /api/auth/password`(현재 비밀번호 확인, 성공 시 다른 세션 폐기), `POST /api/auth/logout-all`. 감사 로그 기록.
-- **보안 헤더:** FastAPI 미들웨어와 `next.config.ts`에 `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `X-Frame-Options`/`frame-ancestors`, 보수적 `Content-Security-Policy`(Next 인라인 스크립트 때문에 깨지지 않는 범위, 깨지면 보고서 모드로 시작). **SSE 응답 헤더(`SSE_HEADERS`)·스트리밍을 깨지 말 것.**
-- **테스트(`test_auth_hardening.py`):** 6번째 실패 로그인 429 + 잠금 경과 후 성공(주입 시계), 성공 로그인은 카운터 영향 없음, `SIGNUP_MODE=closed` 403, `invite`에서 코드 없음/만료/재사용 거부·유효 코드 성공, 비밀번호 변경 후 다른 세션 무효, 보안 헤더 존재, 기존 Bearer 클라이언트·기존 테스트 전부 통과.
-- **진행 현황 규칙(C1):** P0-5 행을 **진행 중(C1 코드 완료)** 으로. 쿠키/CSRF/`localStorage` 제거는 C2이므로 완료로 올리지 말 것.
-
-#### C2 — 쿠키 세션 + CSRF + 프런트 토큰 제거 (C1 병합 뒤)
-
-- **쿠키 세션:** 로그인/가입 시 `morrow_session` 쿠키(HttpOnly, SameSite=Lax, `Path=/`, 만료 = 세션 만료)를 설정. `current_user`는 **쿠키 → (허용 시) Bearer** 순으로 인증하고 반환 형태·시그니처는 그대로. `AUTH_COOKIE_SECURE=auto|1|0`(기본 `auto` = 요청이 HTTPS이거나 `X-Forwarded-Proto: https`일 때 Secure; 로컬 http 개발은 비-Secure). Tailscale Serve/Next 리라이트 뒤에서 `Secure` 쿠키와 `X-Forwarded-Proto`가 실제로 동작하는지는 **수동 확인 필요 ❓**(브라우저·iOS/Android 별).
-- **CSRF(더블 서브밋):** 쿠키로 인증된 `POST/PUT/PATCH/DELETE`는 `X-CSRF-Token` 헤더 = `morrow_csrf` 쿠키(HttpOnly 아님) 값이어야 한다. Bearer로 인증된 요청과 `GET`(OAuth 콜백 포함)은 제외. `Origin` 헤더가 있으면 `CORS_ORIGINS`/`AUTH_TRUSTED_ORIGINS`와 대조하는 검사는 **추가 방어층**으로만 두고(운영 도메인을 env에 못 넣어 잠기는 일이 없게 기본은 경고 로그), 필수 방어는 더블 서브밋이다.
-- **프런트:** 토큰을 `localStorage("personal-agent-token")`에 저장·읽는 코드를 **제거**하고, `api()`·`postJson()`·이미지/파일 `fetch`·SSE `fetch`가 `credentials:"same-origin"`과 `X-CSRF-Token`을 쓰게 한다(`API_BASE`가 비어 있어 Next 리라이트로 같은 오리진이므로 쿠키가 따라감). 로그인 응답 본문의 `token`은 `AUTH_ALLOW_BEARER=1` 호환 기간에만 유지(프런트는 저장하지 않음). 앱 시작 시 `/api/me`를 쿠키로 호출해 로그인 상태를 복원. 로그아웃은 쿠키 삭제. `page.tsx`의 인증 구역을 `lib/auth.ts` 등으로 옮기는 작은 선행 PR(C2a)을 허용한다(규칙 5).
-- **테스트:** 쿠키 속성(HttpOnly·SameSite·Secure auto) 검증, 쿠키 인증 + CSRF 헤더 없음/불일치 POST 거부, 올바른 헤더는 통과, Bearer 인증 POST는 CSRF 없이 통과, 로그아웃 시 쿠키 삭제, 만료 세션 거부, `grep` 기반 테스트로 프런트에 `localStorage`의 토큰 키가 남지 않았는지 확인. 프런트 typecheck/build.
-- **진행 현황 규칙(C2):** C2 PR이 병합되고 **사용자가 Tailscale `:8443`에서 로그인·채팅 스트림·이미지·로그아웃을 수동 확인**하면 P0-5를 완료로 올릴 수 있다. 그 전에는 **부분 완료**. 운영의 `AUTH_ALLOW_BEARER`를 끄는 것은 별도 운영 결정이며 Cue 과제가 아니다.
-
-**수용 기준(C, 합산):** 위 테스트 통과, 기존 Bearer 클라이언트·스모크 스크립트 불변, SSE 스트림 정상, 운영 `.env`·서버 재시작 없음, 새 env는 `.env.example`에 빈 값/예시만.
-
-**범위 밖(C):** TOTP/MFA(P1로 이월), OAuth 로그인, 이메일 검증·비밀번호 재설정 메일(메일 연동 없음), 레이트 리밋의 외부 저장소, `agent_loop`·`tools` 변경.
-
----
-
-### 대기하는 항목과 이유 (이번 웨이브에서 시작하지 말 것)
-
-동시 트랙을 셋으로 제한한 이유: 사용자가 각 PR을 재배포·스모크해야 하므로 한 번에 검증할 수 있는 양이 한정되고, 아래 항목들은 실제 파일이 겹친다.
-
-| 항목 | 기다리는 이유 (코드 기준) | 시작 조건 | 예약 번호 |
-|---|---|---|---|
-| **P0-3** 승인 게이트 일반화 + 인젝션 래퍼 | `agent_loop.py`(승인·도구 결과 처리)와 `tools/builtin.py`(결과 래핑)를 크게 바꾼다 → **B와 충돌**, 문서 도구 결과는 **A와 충돌**. 도구 확장(P1-1·P1-7) 전에 해야 한다는 기존 근거도 유지 | **A·B 병합 뒤** | `0007` |
-| **P0-4** 기억 2.0 + 대화 검색 | 기억 임베딩이 A의 `embeddings.embed_texts(purpose="query")`·`rag.vector_store_available()`·서킷브레이커에 **의존**하고, `chat.py::prepare_chat` 기억 블록·`tools/builtin.py` 기억 도구·`routers/memories.py`를 바꾼다 | **A 병합 뒤**(FTS 부분만 먼저는 가능하나 builtin.py 직렬화 필요) | `0008–0009` |
-| **P1-7** 코드 실행 샌드박스 | `tools/base.py`의 `ToolRisk`에 `"execute"` 추가와 `agent_loop.py` 승인 훅이 필요 → **B·P0-3과 충돌**. 기존 "P0-2 다음 후보" 지정은 P0-3 뒤로 조정 | **P0-3 병합 뒤** 권장(판단 근거: 승인 훅 변경이 겹침) | `0011`(필요 시) |
-| **P1-5** 관측 + 평가 | `agent_loop.py`, `shared.stream_model`, `embeddings.py`에 계측을 넣는다 → **A·B와 충돌** | A·B 병합 뒤 | `0010` |
-| **P1-3** PWA + 웹 푸시 | 파일은 거의 새 것(`public/`, `layout.tsx`, 새 라우터)이라 충돌은 작지만, 서비스 워커·푸시는 **C2의 쿠키 인증과 상호작용**하고 의미 있는 푸시는 P1-2(예약 작업)가 있어야 한다. HTTPS(`*.ts.net`) 푸시 동작은 수동 검증 필요 ❓ | C2 병합 뒤, P1-2와 함께 | 필요 시 별도 |
-| **P1-2** 예약 작업·리마인더 | 스케줄러가 도구·승인 훅(P0-3)과 푸시(P1-3)에 의존 | P0-3, P1-3 뒤 | 별도 |
-| **P1-1** MCP 클라이언트 | 도구 레지스트리·승인(P0-3)·`agent_loop` 변경 | P0-3 뒤 | 별도 |
-| **P1-4 / P1-6** 일정·메일 / 컨텍스트 Compact | P1-4는 `builtin.py` 일정 도구, P1-6은 `prepare_chat` 기억·문서 문맥 구성(P0-4와 겹침) | P0-3 / P0-4 뒤 | 별도 |
-| **N4** 캘린더 미연결 시 제안 정책 | `tools/builtin.py` 일정 도구 변경이며 **정책 결정(미연결 시 데모 허용 여부)이 사용자 몫** | 사용자 결정 + P0-3 뒤 | — |
-| **N1** SearXNG 업스트림 0건 | 코드가 아니라 인프라(엔진 추가·인스턴스·선택적 Brave/Tavily 키) | 운영자 작업 | — |
-| **P0-0 잔여**(ruff·OpenAPI 스냅샷·`shared.py` 분해) | `shared.py`/`config.py` 대규모 이동은 모든 트랙과 충돌 | 병렬 트랙이 모두 끝난 조용한 시점 | — |
-
-### 완료 기록 (다시 구현하지 말 것)
-
-- **P0-1** [PR #5](https://github.com/people2management-create/morrow/pull/5) + [PR #8](https://github.com/people2management-create/morrow/pull/8) `5d7c126` 완료(재스모크 B1–B4 통과, `~/Projects/morrow-local/smoke/P0-1-qwen4-rerun-20261207.md`).
-- **P0-2 1차 구현** [PR #10](https://github.com/people2management-create/morrow/pull/10) `4ae3f1d`: 청킹(`chunking.py`)·FTS5·선택적 sqlite-vec 하이브리드(`rag.py`)·`embeddings.py`·`0003_document_chunks.sql`·`search_documents` 도구·재색인/청크/검색 API·페이지 인용. 스모크 결과와 남은 결함은 진행 현황과 Track A를 본다.
-
----
-
-
 ## 0. Cue를 위한 읽는 법
 
-1. 상단 **진행 현황**과 **다음 작업 (Cue 지시서) — 병렬 작업 계획**이 구현 순서의 소스이다. Cue는 트랙(A·B·C)별로 따로 브랜치·PR을 만들고, 각 PR은 진행 현황 표에서 **자기 트랙 행만** 갱신한다. 부분 작업을 완료로 표기하지 말 것.
-2. **§1–§2**: 현재 morrow가 무엇을 하고 무엇이 비어 있는지(경로는 `4ae3f1d` 기준).
+1. 상단 **진행 현황**과 **다음 작업 (Cue 지시서) — 병렬 작업 계획 (웨이브 2)** 가 구현 순서의 소스이다. Cue는 트랙(D1·E·F·G1)별로 따로 브랜치·PR을 만들고, 각 PR은 진행 현황 표에서 **자기 트랙 행만** 갱신한다. 부분 작업을 완료로 표기하지 말 것. 재스모크·실기기 확인·운영 설정은 사용자 몫이다.
+2. **§1–§2**: 현재 morrow가 무엇을 하고 무엇이 비어 있는지(경로는 `0f2d745` 기준).
 3. **§3**: 벤치마크 대상(실존 확인한 저장소)과 기능 비교표.
 4. **§4**: 우선순위별 작업 명세(P0 → P1 → P2). 배경·참고 구현·수용 기준. 파일 경로·시그니처는 상단 지시서가 현재 트리 기준으로 우선한다.
 5. **§5**: 마일스톤 순서, **§6**: 반드시 지킬 제약, **§7**: 확인이 필요한 불확실 항목.
 
 작업 규칙(모든 Task 공통):
 
-- 한 PR = 한 Task. 기존 테스트(`backend/test_main.py` 33개, `backend/test_migrations.py` 2개, `backend/test_agent_loop.py` 21개)와 CI의 frontend typecheck/build가 계속 통과해야 한다.
+- 한 PR = 한 Task. 기존 테스트(백엔드 pytest 전체 — `main` @ `0f2d745`에서 `REQUIRE_SQLITE_VEC=1`로 97개 통과)와 CI의 frontend typecheck/build/`test:auth-cookie`가 계속 통과해야 한다.
 - 새 기능은 **환경 변수로 끌 수 있게**(기본값은 안전한 쪽) 만들고, `backend/.env.example`과 `README.md`에 문서화한다.
 - 외부 변경(일정 생성, 메일 발송, 파일 쓰기 등)은 **항상 승인 게이트**를 거친다(§4 P0-3).
 - 테스트에서 실제 외부 API·유료 API를 호출하지 않는다(mock/respx/fake LLM 사용).
@@ -296,34 +312,34 @@ llama-server -hf ggml-org/bge-m3-Q8_0-GGUF --alias bge-m3 --embeddings --port 80
 
 ---
 
-## 1. 현재 상태 요약 (morrow @ `4ae3f1d`)
+## 1. 현재 상태 요약 (morrow @ `0f2d745`)
 
 코드 위치는 2026-12-07 모듈 분리·P0-1 병합 이후 경로다. 기능 격차와 스모크 결과는 진행 현황 표를 따른다.
 
 | 영역 | 구현된 것 | 코드 위치 |
 |---|---|---|
 | 스택 | FastAPI + SQLite, Next.js 16 / React 19. 백엔드는 `backend/app/` 패키지 + `uvicorn main:app` 호환 진입점. 스키마는 `app/migrations/` + `schema_migrations` 테이블 | `backend/app/__init__.py`, `database.py`, `backend/main.py`, `frontend/app/page.tsx` |
-| 인증 | 이메일 + PBKDF2-SHA256, opaque bearer 세션(SHA-256 해시 저장), 계정별 데이터 분리. **쿠키/CSRF/가입 제한 없음** | `app/routers/auth.py`, `app/shared.py` `current_user`; 프런트는 `localStorage("personal-agent-token")` |
+| 인증 | 이메일 + PBKDF2-SHA256, 세션 토큰은 SHA-256 해시로 저장, 계정별 데이터 분리. **HttpOnly 쿠키 세션 + CSRF 더블 서브밋**(Bearer 호환 `AUTH_ALLOW_BEARER=1`), 로그인 속도 제한, `SIGNUP_MODE`(운영 `closed`)·초대·`role`, 비밀번호 변경·logout-all, 보안 헤더. 프런트에 토큰 저장 없음(예전 키는 아직 안 지움 — 트랙 F). **앱 안 비밀번호 재설정 경로 없음** | `app/routers/auth.py`, `app/shared.py` `current_user`, `app/__init__.py`, `frontend/lib/api.ts` |
 | 채팅 | 대화 기록(최근 12개 메시지만 프롬프트에 포함), SSE 스트리밍 `/api/chat/stream` (`meta`/`delta`/`done`) | `app/routers/chat.py` `prepare_chat`, `stream_chat`; `app/shared.py` `stream_model` |
 | LLM | OpenAI 호환 API 1개. 현재 EVO-X2 Lemonade `Qwen4-35B-A3B-Q4_K_M`. `AGENT_MODE=auto`이면 도구 루프. 운영은 아직 `off` | `app/shared.py` `_model_request`; `app/services/agent_loop.py` |
 | 웹 검색 | SearXNG + DuckDuckGo(ddgs) **병렬** 조회·URL 중복 제거, Brave/Tavily 선택, 출처 카드 + `[1]` 인용. 단, **정규식 키워드(`검색|찾아|최신|출처…`)로만 검색을 트리거** | `backend/search_providers.py`, `is_search_request` |
-| 문서 | PDF/DOCX/TXT/MD/CSV/JSON/HTML 텍스트 추출 → **문서당 앞 14,000자를 그대로 프롬프트에 삽입**(청크·임베딩 없음). ← **다음(P0-2)** | `extract_document`, `prepare_chat`, `read_document` |
-| 기억 | 사용자가 직접 추가/수정/삭제하는 `memories` 테이블, **최근 수정 20개를 항상 삽입**(관련도 검색 없음), on/off 토글 | `app/routers/memories.py`, `prepare_chat` |
+| 문서 | 텍스트 추출 → 청킹 → SQLite FTS5 + sqlite-vec(bge-m3 임베딩) **하이브리드 검색**(RRF), 청크 전문 전달·페이지 인용, 적응형 k, 서킷브레이커. **운영에서 벡터 경로 실가동**(P0-2 완료) | `app/services/rag.py`, `embeddings.py`, `chunking.py`, `app/routers/documents.py`, `search_documents` 도구 |
+| 기억 | 사용자가 직접 추가/수정/삭제하는 `memories` 테이블, **최근 수정 20개를 항상 삽입**(관련도 검색 없음), on/off 토글. ← **다음(P0-4, 트랙 G1)** | `app/routers/memories.py`, `prepare_chat` |
 | 일정 | Google Calendar OAuth(`calendar.events.owned`), Fernet으로 토큰 암호화, **승인 후에만** 이벤트 생성·재시도 중복 방지, 데모 캘린더 병존. `approve_action`은 `calendar.create`만 처리 | `app/routers/integrations.py`, `app/routers/calendar.py` |
-| 에이전트 | P0-1 도구 루프 **완료**(PR #5+#8, Qwen4 재스모크 통과). 쓰기 도구는 승인 후. 운영 `AGENT_MODE`는 아직 `off`(사용자 별도 결정). 모의 오케스트레이터는 유지 | `app/tools/`, `app/services/agent_loop.py`; `backend/agent_orchestrator.py`는 시연용 |
+| 에이전트 | P0-1 도구 루프 **완료**(PR #5+#8, Qwen4 재스모크 통과), 턴당 도구 호출 상한(`AGENT_MAX_TOOL_CALLS`)·SSE `clear`(트랙 B). 쓰기 도구는 승인 후. 상한 도달 최종 턴의 원문 도구 호출 마크업 누출(B11)은 트랙 D1. 운영 `AGENT_MODE`는 아직 `off`(사용자 별도 결정). 모의 오케스트레이터는 유지 | `app/tools/`, `app/services/agent_loop.py`; `backend/agent_orchestrator.py`는 시연용 |
 | 코드 | 코드 초안 생성(스트리밍), 서버에서 실행하지 않음 | `/api/code/generate[/stream]` (`app/routers/system.py`) |
 | 이미지 | OpenAI 호환 이미지 API(맥미니 로컬 shim). 요청마다 모델 선택(`z-image-turbo` 기본, `flux2-klein`, `sdxl-turbo` …). 본인 이미지 확인 후 삭제 | `/api/images/*`, `KNOWN_IMAGE_MODELS`, `DELETE /api/images/{image_id}` |
 | 감사/데이터 | `audit_log`, JSON 내보내기, 계정·대화 삭제 | `/api/audit`, `/api/export` |
-| 테스트/CI | backend pytest 66개(`4ae3f1d` CI 로그: 본 테스트 33 + 마이그레이션 3 + 에이전트 루프 21 + RAG 9), GitHub Actions(ubuntu-latest, sqlite-vec 설치됨), PR #10 CI 통과 | `backend/test_main.py`, `backend/test_migrations.py`, `backend/test_agent_loop.py`, `.github/workflows/ci.yml` |
+| 테스트/CI | backend pytest 97개(`REQUIRE_SQLITE_VEC=1`, `0f2d745` 운영 배포 전 실행), 프런트 typecheck/build/`test:auth-cookie`, GitHub Actions(ubuntu-latest, sqlite-vec 설치됨·엄격 모드) | `backend/test_main.py`, `backend/test_migrations.py`, `backend/test_agent_loop.py`, `.github/workflows/ci.yml` |
 | 운영 | 맥미니에서 `start.sh`로 구동, Tailscale Serve로 `:8443` 공개(tailnet 한정) | 저장소 밖(`~/Projects/morrow-local`) |
 
 ### 1.1 핵심 격차(한 줄 요약)
 
-1. 문서는 P0-2 1차 구현으로 청킹·FTS5 검색이 들어왔으나 **벡터 경로가 동작하지 않고**(B1) 청크가 잘린다(B2) → **트랙 A로 수정**. 기억은 여전히 **검색이 아니라 최근순 삽입**이다(P0-4, 트랙 A 뒤).
-2. P0-1은 완료. 후속 N2(턴당 도구 호출 상한)·N3(도구 전 SSE 본문)는 **트랙 B**로 진행, N4(미연결 캘린더)는 정책 결정 대기이며, 운영 `AGENT_MODE=auto`는 사용자 결정이다.
+1. 문서 RAG(P0-2)는 **완료**(벡터 경로 운영 실가동). 기억은 여전히 **검색이 아니라 최근순 삽입**이다 → **P0-4(트랙 G1 → G2)**.
+2. P0-1은 완료. N3(도구 전 SSE 본문)는 완료, N2(턴당 도구 호출 상한)는 B11 때문에 부분 완료 → **트랙 D1**. N5(읽기 도구 병렬 실행)·N4(미연결 캘린더 정책)는 대기이며, 운영 `AGENT_MODE=auto`는 사용자 결정이다.
 3. 실제 외부 연동이 **Google Calendar 쓰기 1개**뿐이다(조회 API는 있으나 도구화·메일·알림 없음).
 4. **예약 작업/알림/PWA**가 없어 "비서"처럼 먼저 말을 걸지 못한다.
-5. 음성·관측(observability)·평가(eval)가 없고, 인증 하드닝(쿠키/CSRF/속도 제한)은 **트랙 C**로 진행 예정이다.
+5. 음성·관측(observability)·평가(eval)가 없다. 인증 하드닝(쿠키/CSRF/속도 제한)은 들어왔고(P0-5 부분 완료) 마무리는 **트랙 F**와 사용자의 폰 확인이다.
 6. 백엔드 모듈 분리와 버전 마이그레이션·CI는 들어왔으나(`부분 완료`), `shared.py` 집중·ruff/OpenAPI 스냅샷 등 정리 항목이 남아 있다.
 
 ---
@@ -401,7 +417,7 @@ llama-server -hf ggml-org/bge-m3-Q8_0-GGUF --alias bge-m3 --embeddings --port 80
 ## 4. 우선순위별 작업 명세
 
 규모 기준: **S** ≤ 0.5일 · **M** 1–2일 · **L** 3–5일 · **XL** > 1주 (Cue 기준 대략치).
-순서 규칙: P0-1은 **완료**, P0-2는 1차 구현 병합·**부분 완료**. 지금은 **병렬 트랙 A(P0-2 수정, 필수·먼저)·B(N2·N3)·C(P0-5 C1→C2)** 를 별도 PR로 진행한다(상단 지시서의 파일 소유·병합 순서·마이그레이션 번호 예약 규칙). P0-3은 A·B 뒤, P0-4는 A 뒤, P1-7은 P0-3 뒤다. P0-3은 승인 훅을 일반화한다. P0-4·P0-5는 한 PR에 넣지 않는다.
+순서 규칙: P0-1·P0-2는 **완료**(N2·P0-5는 부분 완료). 지금은 **병렬 트랙 D1(B11, 필수·먼저)·E(RAG 운영성)·F(인증 마무리)·G1(P0-4 1단계)** 를 별도 PR로 진행한다(상단 지시서의 파일 소유·병합 순서·마이그레이션 번호 예약 규칙). 그다음 P0-3(D1·G1 뒤), N5(P0-3 뒤), G2(G1 뒤), P1-7(P0-3 뒤). P0-3은 승인 훅을 일반화한다. P0-4·P0-5는 한 PR에 넣지 않는다.
 구현 시 파일 경로·시그니처는 문서 상단 **다음 작업 (Cue 지시서)** 가 현재 트리 기준이므로 그걸 우선하고, 아래 각 Task의 배경·참고 구현·수용 기준은 그대로 따른다.
 
 ### P0 — 이것부터 (기반 + 비서다움의 핵심)
@@ -450,7 +466,7 @@ llama-server -hf ggml-org/bge-m3-Q8_0-GGUF --alias bge-m3 --embeddings --port 80
 
 #### P0-2. 문서 RAG: 청킹 + 임베딩 + 하이브리드 검색  (규모 L)
 
-- **상태 (2026-12-07):** **부분 완료** — 1차 구현 PR #10 `4ae3f1d` 병합, 맥미니 스모크에서 벡터 경로 미활성(B1) 등 결함 확인. 수정 세부는 상단 **Track A**가 `4ae3f1d` 기준으로 우선한다. 사용자 재배포·재스모크 후 완료.
+- **상태 (2026-12-07):** **완료** — PR #10 `4ae3f1d`(1차) + Track A PR #13 `2ef0f8b`(수정). 운영에서 벡터 경로 실가동, 재스모크 통과(상단 진행 현황). 후속 운영성 항목은 **트랙 E**.
 - **왜**: 지금은 문서 앞 14,000자만 프롬프트에 넣어(`prepare_chat`) 긴 PDF는 뒤쪽이 사라지고, 여러 문서를 동시에 물으면 컨텍스트가 터진다. 인용도 "파일 단위"뿐이다(README의 제한 사항).
 - **참고 구현**
   - Open WebUI 하이브리드 검색(BM25 + vector + cross-encoder rerank), "Always Use Full Text" 옵션 — [문서](https://docs.openwebui.com/features/), 코드 [`retrieval/`](https://github.com/open-webui/open-webui/tree/HEAD/backend/open_webui/retrieval)
@@ -475,7 +491,7 @@ llama-server -hf ggml-org/bge-m3-Q8_0-GGUF --alias bge-m3 --embeddings --port 80
 
 #### P0-3. 승인 게이트 일반화 + 프롬프트 인젝션 방어  (규모 M)
 
-- **상태 (2026-12-07):** **대기**
+- **상태 (2026-12-07):** **대기** — 웨이브 2, D1·G1 병합 뒤(`agent_loop.py`·`builtin.py`·`calendar.py`·`prepare_chat` 충돌)
 - **왜**: 도구 호출(P0-1)이 생기면 "승인 기반"이 캘린더 한 곳이 아니라 **모든 쓰기·외부 행동의 공통 규칙**이어야 한다. 또한 웹/문서/메일 본문은 비신뢰 입력이다(현재 시스템 프롬프트 문구로만 방어).
 - **참고 구현**: Hermes [`approval/`](https://github.com/NousResearch/hermes-agent/tree/HEAD/approval) (`gate.py`, `threat_patterns.py`, `write_approval.py`), LibreChat의 도구 승인 UX(v0.8.9 "clearer approvals"), OpenClaw의 "inbound 메시지는 비신뢰, 미승인 발신자 페어링" 원칙 ([Security](https://github.com/openclaw/openclaw#security)), n8n human approvals.
 - **구현 명세**
@@ -492,7 +508,7 @@ llama-server -hf ggml-org/bge-m3-Q8_0-GGUF --alias bge-m3 --embeddings --port 80
 
 #### P0-4. 기억(Memory) 2.0: 검색형 기억 + 자동 "제안" + 대화 검색  (규모 M–L)
 
-- **상태 (2026-12-07):** **대기**
+- **상태 (2026-12-07):** **다음(진행 예정)** — **G1**(검색형 기억·`0008`)은 지금, **G2**(자동 제안·대화 검색·UI·`0009`)는 G1 뒤. 구현 세부는 상단 지시서가 우선한다.
 - **왜**: 기억이 20개를 넘으면 관련 없는 기억이 프롬프트를 채우고, 사용자는 모든 기억을 손으로 입력해야 한다. 대화 기록도 검색이 제목뿐이다(`/api/conversations?q=`).
 - **참고 구현**: mem0 — 단일 패스 추출, 엔티티 링킹, semantic+BM25+entity 병렬 검색 ([README](https://github.com/mem0ai/mem0#readme), [`mem0/memory/`](https://github.com/mem0ai/mem0/tree/HEAD/mem0/memory)); Hermes — FTS5 세션 검색 + 에이전트 관리형 메모리 ([README](https://github.com/NousResearch/hermes-agent#readme)); AnythingLLM — 자동/수동 Memories ([문서](https://docs.anythingllm.com/features/memories)); Leon — 임시/영구/일일 요약 다층 구조.
 - **구현 명세**
@@ -510,7 +526,7 @@ llama-server -hf ggml-org/bge-m3-Q8_0-GGUF --alias bge-m3 --embeddings --port 80
 
 #### P0-5. 인증·운영 보안 하드닝  (규모 M)
 
-- **상태 (2026-12-07):** **대기**
+- **상태 (2026-12-07):** **부분 완료** — C1 PR #14 + C2 PR #15 병합·운영 배포, 운영 스모크 통과. 사용자의 폰 재로그인 확인 대기, 마무리는 **트랙 F**. 아래 명세는 1차 설계이며 구현·결정 사항은 상단 진행 현황이 우선한다(`SIGNUP_MODE` 기본은 호환을 위해 `open`, 운영은 `closed`).
 - **왜**: 맥미니에서 Tailscale Serve로 휴대폰에 열려 있고(`:8443`), README도 "운영 서비스에는 HttpOnly 쿠키, CSRF, 속도 제한, 토큰 회전이 필요"라고 명시한다. 현재 토큰은 `localStorage`(XSS 시 탈취)이고 로그인 시도 제한이 없다.
 - **참고 구현**: Open WebUI(MFA, API keys, RBAC — [문서](https://docs.openwebui.com/features/)), LibreChat(passkey/계정 보호, v0.8.9 changelog), AnythingLLM 멀티유저.
 - **구현 명세**
@@ -698,13 +714,13 @@ llama-server -hf ggml-org/bge-m3-Q8_0-GGUF --alias bge-m3 --embeddings --port 80
 
 | 마일스톤 | 포함 Task | 완료 정의(Definition of Done) |
 |---|---|---|
-| **M0 기반** (≈1주) | P0-0, P0-5 | P0-0 핵심(모듈 분리·마이그레이션·CI)은 부분 완료. 잔여 정리와 P0-5(쿠키 세션+속도 제한)는 **트랙 C**로 진행(C1→C2). P0-1은 완료, P0-2는 부분 완료(트랙 A). |
-| **M1 똑똑한 비서** (≈2주) | P0-1, P0-3, P0-2 | P0-1은 완료(재스모크 통과). **지금 = 트랙 A(P0-2 수정)·B(N2·N3)·C(P0-5) 병렬**, 이어서 P0-3(A·B 뒤). 운영 `AGENT_MODE=auto`는 사용자가 따로 켠다. 긴 PDF는 페이지 인용과 함께 정답(벡터 경로 활성 재스모크 후). |
+| **M0 기반** (≈1주) | P0-0, P0-5 | P0-0 핵심(모듈 분리·마이그레이션·CI)은 부분 완료, 잔여 정리 남음. P0-5(쿠키 세션·CSRF·속도 제한)는 구현·운영 스모크 통과, **사용자 폰 재로그인 확인 대기**(마무리 트랙 F). P0-1·P0-2는 완료. |
+| **M1 똑똑한 비서** (≈2주) | P0-1, P0-3, P0-2 | P0-1·P0-2 완료(재스모크 통과, 장문 후반 의역 QA·페이지 인용·격리 확인). **지금 = 트랙 D1(B11)·E·F·G1 병렬**, 이어서 P0-3(D1·G1 뒤)과 N5. 운영 `AGENT_MODE=auto`는 사용자가 따로 켠다(D1·N5 재스모크 후 권장). |
 | **M2 기억·알림** (≈2주) | P0-4, P1-2, P1-3 | 검색형 기억 + 제안, 예약 작업 → 폰 푸시 알림 |
 | **M3 연동·운영** (≈2주) | P1-4, P1-1, P1-5, P1-6 | 일정 조회/충돌 확인, 메일 읽기, MCP 1개 이상 연결, 지표·평가 하네스, 대화 Compact |
 | **M4 확장** (선택) | P2-1~P2-7 | 필요 시 개별 도입 |
 
-P1-7(코드 실행 샌드박스)은 **P0-3 뒤 후보**다(승인 훅·`ToolRisk` 변경이 트랙 B·P0-3과 겹침). 트랙 A·B·C PR에 샌드박스를 넣지 말 것. M3의 다른 P1 항목보다 먼저 할지는 그때 판단한다.
+P1-7(코드 실행 샌드박스)은 **P0-3 뒤 후보**다(승인 훅·`ToolRisk` 변경이 P0-3과 겹침). 웨이브 2 트랙 PR에 샌드박스를 넣지 말 것. M3의 다른 P1 항목보다 먼저 할지는 그때 판단한다.
 
 각 마일스톤 종료 시: (1) 맥미니 실제 환경(Tailscale `:8443`)에서 수동 스모크, (2) `README.md`·`.env.example` 갱신, (3) `evals/` 점수 기록(M3부터).
 
@@ -729,10 +745,10 @@ P1-7(코드 실행 샌드박스)은 **P0-3 뒤 후보**다(승인 훅·`ToolRisk
 
 1. **Qwen4-35B-A3B native tool calling:** 2026-12-07 재스모크에서 네이티브 `tool_calls`와 B1–B4가 통과함(텍스트 폴백 디코더는 불필요). 후속 N1–N4는 상단 「P0-1 후속」.
 2. **Lemonade `/v1/embeddings`:** 엔드포인트는 있으나 현재 Qwen4 서버는 `--embeddings` 없이 **501**. 카탈로그의 Qwen3-Embedding·nomic 등은 **미다운로드**. 기본은 맥미니 `llama-server --embeddings` + bge-m3 Q8_0 (P0-2). STT/TTS는 미확인 ❓.
-3. **sqlite-vec의 맥미니(macOS, Python `sqlite3` 확장 로드 허용 빌드) 호환성** — 확장 로드 불가 시 BM25 폴백만으로도 P0-2가 통과해야 한다. (저장소 마지막 푸시 2026-05 → 유지보수 속도 확인)
+3. **sqlite-vec 호환성:** 맥미니(macOS)에서 `enable_load_extension(True)` 후 로드되어 운영 벡터 경로가 실가동 중임을 확인했다(P0-2 재스모크). 확장 로드가 불가능한 환경에서는 BM25 폴백만으로 동작한다. (저장소 마지막 푸시 2026-05 → 유지보수 속도는 계속 확인)
 4. **한국어 FTS5 토크나이저**(`unicode61` vs `trigram`) 품질 — 골든셋으로 비교.
 5. **MCP tool annotations(`readOnlyHint` 등)** 의 신뢰 수준과 스펙 현재 버전 동작 — 구현 전 스펙 문서 확인.
-6. **Tailscale Serve(`*.ts.net` HTTPS)에서 `Secure` 쿠키·서비스 워커·웹 푸시** 동작(iOS/Android별) — 수동 검증.
+6. **Tailscale Serve(`*.ts.net` HTTPS)에서 `Secure` 쿠키는 데스크톱 Chrome(headless, `:8443`)에서 로그인·스트리밍까지 통과**(P0-5 스모크). **iOS Safari/Android 실기기의 쿠키·서비스 워커·웹 푸시**는 아직 미확인 — 사용자 수동 확인(P1-3 전 필수).
 7. **Langfuse 셀프호스트 최소 사양** — README/compose만으로 판단하지 말고 문서 확인(본 문서는 "무거울 수 있음"으로만 기재).
 8. **P1-7 Colima/Docker**: 2026-12-07에 구동·사양(4 CPU / 4GiB / 60GiB, 소켓 경로, 기존 컨테이너 메모리)을 확인했다. 구현 직전에 `colima status`와 `docker stats`(읽기 전용)를 다시 보고, 이미지 pull 전에 60GiB 디스크 여유만 확인하면 된다.
 9. **LibreChat `Schedules` 서비스의 실제 사용자 기능 범위** — 디렉터리 존재만 확인, 문서 미확인.
