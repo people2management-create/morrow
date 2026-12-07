@@ -744,6 +744,8 @@ def test_agent_tool_call_cap_skips_overflow_and_forces_tool_free_final_request(t
                 for value, call_id in enumerate(call_ids, 1)
             ])
         assert "tools" not in body and "tool_choice" not in body
+        assert body["messages"][-1] == {"role": "user", "content": agent_loop.NO_TOOL_INSTRUCTION}
+        assert sum(message.get("content") == agent_loop.NO_TOOL_INSTRUCTION for message in body["messages"]) == 1
         tool_messages = {message["tool_call_id"]: json.loads(message["content"]) for message in body["messages"] if message["role"] == "tool"}
         assert set(tool_messages) == set(call_ids)
         assert tool_messages["cap-skipped"]["ok"] is False

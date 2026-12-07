@@ -15,7 +15,7 @@ export type ToolEvent = {
   index?: number;
   approval?: { approval_id: string; kind?: string; status?: string; preview?: ToolApprovalPreview };
 };
-export type ClearEvent = { step: number; reason: "tool_round" };
+export type ClearEvent = { step: number; reason: "tool_round" | "sanitize" };
 export type Message = { id: string; role: "user" | "assistant"; content: string; sources: Source[]; status?: string; created_at: string; tool_events?: ToolEvent[]; tool_records?: Record<string, unknown>[] };
 export type DocumentItem = { id: string; file_name: string; mime_type: string; size_bytes: number; extracted_chars?: number; index_status?: "pending" | "ready" | "failed"; indexed_at?: string | null; created_at: string };
 export type Memory = { id: string; content: string; source: string; created_at: string; updated_at: string };

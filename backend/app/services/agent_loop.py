@@ -20,8 +20,80 @@ from app.tools.builtin import build_registry, sanitize_tool_args, summarize_tool
 
 logger = logging.getLogger("morrow.agent")
 MAX_TOOL_CALLS_PER_BATCH = 8
+NO_TOOL_INSTRUCTION = (
+    "도구 호출 한도에 도달했습니다. 더 이상 도구를 호출하지 말고, 지금까지의 도구 결과만으로 "
+    "최종 답변을 한국어로 작성하세요. 실행하지 못한 항목이 있으면 답변에서 밝혀 주세요."
+)
+EMPTY_TOOL_ANSWER_FALLBACK = "도구 결과를 정리하지 못했습니다. 한 번 더 구체적으로 물어봐 주세요."
+_TOOL_MARKUP_TAG = re.compile(
+    r"<(?P<closing>/)?(?P<tag>tool_call|function_calls|tools|function|parameter)(?:=(?P<value>[^<>]*))?\s*>"
+)
 # Injectable transport seam for deterministic tests. Production leaves this as None.
 MODEL_TRANSPORT: httpx.BaseTransport | None = None
+
+
+def strip_tool_call_markup(text: str) -> str:
+    """Remove XML-like tool-call blocks without interpreting them as tool requests."""
+    spans: list[tuple[int, int]] = []
+    stack: list[str] = []
+    region_start: int | None = None
+
+    for match in _TOOL_MARKUP_TAG.finditer(text):
+        tag = match.group("tag")
+        value = match.group("value")
+        closing = bool(match.group("closing"))
+        if closing:
+            if value is not None:
+                continue
+            if stack:
+                if stack[-1] == tag:
+                    stack.pop()
+                    if not stack and region_start is not None:
+                        spans.append((region_start, match.end()))
+                        region_start = None
+            else:
+                spans.append((match.start(), match.end()))
+            continue
+
+        if tag in {"function", "parameter"} and not value:
+            continue
+        if not stack:
+            region_start = match.start()
+        stack.append(tag)
+
+    if stack and region_start is not None:
+        spans.append((region_start, len(text)))
+    if not spans:
+        return text
+
+    chunks: list[str] = []
+    cursor = 0
+    for start, end in spans:
+        chunks.append(text[cursor:start])
+        cursor = end
+    chunks.append(text[cursor:])
+
+    cleaned = chunks[0]
+    for chunk in chunks[1:]:
+        if cleaned and chunk:
+            left_trimmed = cleaned.rstrip(" \t")
+            right_trimmed = chunk.lstrip(" \t")
+            if left_trimmed != cleaned or right_trimmed != chunk:
+                needs_space = bool(
+                    left_trimmed
+                    and right_trimmed
+                    and not left_trimmed[-1].isspace()
+                    and not right_trimmed[0].isspace()
+                )
+                cleaned = left_trimmed + (" " if needs_space else "") + right_trimmed
+                continue
+            left, right = cleaned[-1], chunk[0]
+            if left == "\n" and right == "\n":
+                chunk = chunk[1:]
+            elif not left.isspace() and not right.isspace():
+                cleaned += " "
+        cleaned += chunk
+    return cleaned.strip()
 
 
 def _agent_max_steps() -> int:
@@ -257,6 +329,13 @@ def run_agent_loop(
     tool_call_count = 0
     tool_call_limit = _agent_max_tool_calls()
     tool_cap_audited = False
+    no_tool_instruction_added = False
+
+    def add_no_tool_instruction() -> None:
+        nonlocal no_tool_instruction_added
+        if not no_tool_instruction_added:
+            working.append({"role": "user", "content": NO_TOOL_INSTRUCTION})
+            no_tool_instruction_added = True
 
     def audit_tool_cap() -> None:
         nonlocal tool_cap_audited
@@ -281,6 +360,8 @@ def run_agent_loop(
         with client:
             while True:
                 allow_tools = tool_call_count < tool_call_limit
+                if not allow_tools:
+                    add_no_tool_instruction()
                 round_emitted_delta = False
                 try:
                     if stream:
@@ -324,8 +405,10 @@ def run_agent_loop(
                     calls = _decode_text_tool_call(response["content"], selected_registry)
 
                 if not calls:
+                    raw_answer_value = response.get("content")
+                    raw_answer = raw_answer_value if isinstance(raw_answer_value, str) else ""
+                    answer = strip_tool_call_markup(raw_answer)
                     if tool_steps == 0:
-                        answer = str(response.get("content") or "")
                         if answer.strip():
                             if not stream:
                                 yield from _completion_events(answer, stream=False)
@@ -335,11 +418,34 @@ def run_agent_loop(
                         _audit(ctx.user_id, "agent.fallback", {"conversation_id": ctx.conversation_id, "reason": "no_tool_calls"})
                         yield {"event": "fallback", "reason": "no_tool_calls"}
                         return
-                    answer = str(response.get("content") or "").strip()
-                    if not answer:
-                        answer = "도구 결과를 정리하지 못했습니다. 한 번 더 구체적으로 물어봐 주세요."
-                    if not stream or not str(response.get("content") or "").strip():
-                        yield from _completion_events(answer, stream=stream, content_chunks=response.get("content_chunks"))
+
+                    if not answer.strip():
+                        add_no_tool_instruction()
+                        try:
+                            retry_response = _request_completion(
+                                client,
+                                working,
+                                selected_registry,
+                                stream=False,
+                                allow_tools=False,
+                            )
+                            retry_content = retry_response.get("content")
+                            answer = strip_tool_call_markup(retry_content if isinstance(retry_content, str) else "")
+                        except Exception as exc:
+                            logger.warning("sanitized final-answer retry failed: %s", type(exc).__name__)
+                            answer = ""
+                        if not answer.strip():
+                            answer = EMPTY_TOOL_ANSWER_FALLBACK
+
+                    if stream:
+                        if answer != raw_answer:
+                            if round_emitted_delta:
+                                yield {"event": "clear", "data": {"step": tool_steps, "reason": "sanitize"}}
+                            yield from _completion_events(answer, stream=True)
+                        elif not round_emitted_delta:
+                            yield from _completion_events(answer, stream=True)
+                    else:
+                        yield from _completion_events(answer, stream=False)
                     yield {"event": "complete", "data": {"answer": answer, "sources": collected_sources, "tool_events": tool_events, "tool_records": tool_records}}
                     return
 

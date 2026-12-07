@@ -293,7 +293,7 @@ export default function Home() {
           setMessages(prev => prev.map(item => item.id === streamId ? { ...item, content: item.content + data.text } : item));
         } else if (name === "clear") {
           const clearEvent = data as ClearEvent;
-          if (clearEvent.reason === "tool_round") setMessages(prev => prev.map(item => item.id === streamId ? { ...item, content: "" } : item));
+          if (clearEvent.reason === "tool_round" || clearEvent.reason === "sanitize") setMessages(prev => prev.map(item => item.id === streamId ? { ...item, content: "" } : item));
         } else if (name === "tool_call") {
           const event = { id: data.id || `tool-${Date.now()}`, name: data.name || "unknown_tool", args_summary: data.args_summary, status: "running" };
           streamToolEvents = [...streamToolEvents.filter(item => item.id !== event.id), event];
