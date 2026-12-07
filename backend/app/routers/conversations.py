@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Query
 from app import config
+from app.services.conversation_summary import compact_conversation
 from app.services.conversation_search import search_conversations
 from app.shared import *
 
@@ -70,6 +71,11 @@ def delete_conversation(conversation_id: str, user: dict[str, Any] = Depends(cur
         conn.execute("DELETE FROM conversations WHERE id=? AND user_id=?", (conversation_id, user["id"]))
         audit(conn, user["id"], "conversation.deleted", {"conversation_id": conversation_id})
     return {"status": "deleted"}
+
+
+@router.post("/api/conversations/{conversation_id}/compact")
+def compact_owned_conversation(conversation_id: str, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    return compact_conversation(conversation_id, str(user["id"]))
 
 
 @router.get("/api/search/conversations")

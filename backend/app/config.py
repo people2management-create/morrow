@@ -250,6 +250,15 @@ def conversation_search_snippet_chars() -> int:
     return 160
 
 
+# --- context ---
+def context_max_tokens() -> int:
+    return _bounded_int("CONTEXT_MAX_TOKENS", 0, 0, 1_000_000)
+
+
+def context_chars_per_token() -> int:
+    return _bounded_int("CONTEXT_CHARS_PER_TOKEN", 4, 1, 16)
+
+
 def signup_mode() -> str:
     """Compatibility-first signup policy; invalid values fall back to open."""
     value = os.getenv("SIGNUP_MODE", "open").strip().lower()
