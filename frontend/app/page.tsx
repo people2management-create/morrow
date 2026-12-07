@@ -4,7 +4,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "re
 import { ArrowRight, ArrowUp, Brain, CalendarDays, Check, Code2, Image, LockKeyhole, MessageSquareText, Paperclip, Plus, Search, Settings2, Sparkles, X, type LucideIcon } from "lucide-react";
 import AgentWorkspace from "./AgentWorkspace";
 import {
-  api, fetchImage, streamApi, Approval, AuditItem, CalendarEvent, ClearEvent, Conversation, DocumentItem, formatBytes,
+  api, fetchImage, streamApi, Approval, AuditItem, CalendarEvent, ClearEvent, Conversation, ConversationSearchResult, DocumentItem, formatBytes,
   formatDate, GeneratedImage, ImageModelInfo, ImageModelList, imageModelLabel, IMAGE_MODEL_STORAGE_KEY, Integration, Memory, Message, OrchestratorAgentId, OrchestratorRun, User,
 } from "@/lib/api";
 import { clearLegacySessionToken } from "@/lib/legacy-session";
@@ -89,7 +89,7 @@ function ImageProgress({ model, elapsed }: { model?: ImageModelInfo; elapsed: nu
 }
 
 function toolLabel(name: string) {
-  return ({ "memory.propose": "기억 저장", "calendar.create": "일정 생성", "image.generate": "이미지 생성", "web.search": "웹 검색", "document.read": "문서 읽기", web_search: "웹 검색", read_document: "문서 읽기", search_documents: "문서 검색", list_memories: "기억 조회", save_memory_proposal: "기억 저장 제안", calendar_list_events: "일정 조회", calendar_propose_event: "일정 생성 제안", generate_image: "이미지 생성", current_time: "현재 시각 확인" } as Record<string, string>)[name] || name;
+  return ({ "memory.propose": "기억 저장", "calendar.create": "일정 생성", "image.generate": "이미지 생성", "web.search": "웹 검색", "document.read": "문서 읽기", web_search: "웹 검색", read_document: "문서 읽기", search_documents: "문서 검색", list_memories: "기억 조회", save_memory_proposal: "기억 저장 제안", calendar_list_events: "일정 조회", calendar_propose_event: "일정 생성 제안", generate_image: "이미지 생성", current_time: "현재 시각 확인", search_conversations: "대화 검색" } as Record<string, string>)[name] || name;
 }
 
 function ToolActivity({ events }: { events?: Message["tool_events"] }) {
@@ -133,6 +133,9 @@ export default function Home() {
   const [ready, setReady] = useState(false);
   const [view, setView] = useState<View>("chat");
   const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [conversationSearchResults, setConversationSearchResults] = useState<ConversationSearchResult[] | null>(null);
+  const [conversationSearchLoading, setConversationSearchLoading] = useState(false);
+  const [conversationSearchError, setConversationSearchError] = useState("");
   const [activeId, setActiveId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [query, setQuery] = useState("");
@@ -180,11 +183,32 @@ export default function Home() {
     api<typeof health>("/api/health").then(setHealth).catch(() => setHealth(null));
   }, []);
 
-  const refreshConversations = useCallback(async (search = "") => {
+  const refreshConversations = useCallback(async () => {
     if (!user) return;
-    try { setConversations(await api<Conversation[]>(`/api/conversations${search ? `?q=${encodeURIComponent(search)}` : ""}`)); }
+    try { setConversations(await api<Conversation[]>("/api/conversations")); }
     catch (err) { setError(err instanceof Error ? err.message : "대화를 불러오지 못했습니다."); }
   }, [user]);
+
+  useEffect(() => {
+    const searchQuery = query.trim();
+    if (!user || searchQuery.length < 2) {
+      setConversationSearchResults(null);
+      setConversationSearchLoading(false);
+      setConversationSearchError("");
+      return;
+    }
+    let active = true;
+    setConversationSearchResults([]);
+    setConversationSearchLoading(true);
+    setConversationSearchError("");
+    const timer = window.setTimeout(() => {
+      api<ConversationSearchResult[]>(`/api/search/conversations?q=${encodeURIComponent(searchQuery)}`)
+        .then(results => { if (active) setConversationSearchResults(results); })
+        .catch(() => { if (active) setConversationSearchError("대화를 검색하지 못했습니다."); })
+        .finally(() => { if (active) setConversationSearchLoading(false); });
+    }, 250);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [query, user]);
 
   const refreshCalendar = useCallback(async () => {
     if (!user) return;
@@ -270,7 +294,12 @@ export default function Home() {
 
   useEffect(() => { bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }); }, [messages, sending]);
 
-  const activeConversation = useMemo(() => conversations.find(item => item.id === activeId), [conversations, activeId]);
+  const activeConversation = useMemo(() => {
+    const listed = conversations.find(item => item.id === activeId);
+    if (listed) return listed;
+    const result = conversationSearchResults?.find(item => item.conversation_id === activeId);
+    return result ? { id: result.conversation_id, title: result.title, created_at: result.created_at, updated_at: result.created_at } : undefined;
+  }, [conversations, conversationSearchResults, activeId]);
 
   function authenticated(nextUser: User) {
     setUser(nextUser); setReady(true);
@@ -340,10 +369,6 @@ export default function Home() {
       setMessages(prev => prev.filter(item => item.id !== optimistic.id && item.id !== streamId)); setDraft(content);
       setError(err instanceof Error ? err.message : "메시지를 보내지 못했습니다.");
     } finally { setSending(false); }
-  }
-
-  async function searchConversations(event: FormEvent) {
-    event.preventDefault(); await refreshConversations(query.trim());
   }
 
   async function deleteConversation(id: string) {
@@ -562,8 +587,12 @@ export default function Home() {
       <div className="nav-caption">WORKSPACE</div>
       <nav className="primary-nav" aria-label="주요 메뉴">{nav.map(item => <button key={item.id} className={`nav-item ${view === item.id ? "active" : ""}`} onClick={() => { setView(item.id); setMobileMenu(false); }}><Icon name={item.icon} /><span>{item.label}</span>{item.id === "calendar" && approvals.some(a => a.status === "pending") && <span className="nav-dot" />}</button>)}</nav>
       <div className="conversation-head"><span className="nav-caption">최근 대화</span><button className="icon-button mini" onClick={startNewChat} aria-label="새 대화"><Icon name="plus" /></button></div>
-      <form className="conversation-search" onSubmit={searchConversations}><Icon name="search" /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="대화 검색" aria-label="대화 검색" /></form>
-      <div className="conversation-list">{conversations.map(item => <div key={item.id} className={`conversation-row ${activeId === item.id && view === "chat" ? "selected" : ""}`}><button className="conversation-link" onClick={() => { setActiveId(item.id); setView("chat"); setMobileMenu(false); }}>{item.title || "새 대화"}</button><button className="delete-conversation" onClick={() => deleteConversation(item.id)} aria-label={`${item.title} 삭제`}><Icon name="close" /></button></div>)}{!conversations.length && <div className="empty-sidebar">대화가 아직 없습니다.</div>}</div>
+      <form className="conversation-search" onSubmit={event => event.preventDefault()}><Icon name="search" /><input value={query} maxLength={200} onChange={e => setQuery(e.target.value)} placeholder="대화 검색" aria-label="대화 검색" /></form>
+      {query.trim().length === 1 && <div className="empty-sidebar">두 글자 이상 입력해 검색하세요.</div>}
+      <div className="conversation-list" aria-live="polite">
+        {query.trim().length >= 2 ? conversationSearchLoading ? <div className="empty-sidebar">검색 중…</div> : conversationSearchError ? <div className="empty-sidebar" role="status">{conversationSearchError}</div> : conversationSearchResults?.length ? conversationSearchResults.map(result => <button key={`${result.conversation_id}-${result.message_id}`} className={`conversation-search-result ${activeId === result.conversation_id && view === "chat" ? "selected" : ""}`} onClick={() => { setActiveId(result.conversation_id); setView("chat"); setMobileMenu(false); }}><strong>{result.title || "새 대화"}</strong><span>{result.snippet}</span></button>) : <div className="empty-sidebar">검색 결과가 없습니다.</div> : conversations.map(item => <div key={item.id} className={`conversation-row ${activeId === item.id && view === "chat" ? "selected" : ""}`}><button className="conversation-link" onClick={() => { setActiveId(item.id); setView("chat"); setMobileMenu(false); }}>{item.title || "새 대화"}</button><button className="delete-conversation" onClick={() => deleteConversation(item.id)} aria-label={`${item.title} 삭제`}><Icon name="close" /></button></div>)}
+        {query.trim().length < 2 && !conversations.length && <div className="empty-sidebar">대화가 아직 없습니다.</div>}
+      </div>
       <div className="sidebar-spacer" />
       <div className="sidebar-connector"><div className="connector-icon"><Icon name="calendar" /></div><div><strong>Google Calendar</strong><span>{integration?.connected ? "연결됨" : integration?.configured ? "연결 필요" : "설정 필요"}</span></div><span className={`status-dot ${integration?.connected ? "online" : ""}`} /></div>
       <button className="profile-row" onClick={() => setView("settings")}><div className="avatar">{user.email.slice(0, 1).toUpperCase()}</div><div className="profile-text"><strong>{user.email}</strong><span>개인 작업 공간</span></div><span className="profile-more">···</span></button>

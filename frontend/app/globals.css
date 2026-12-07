@@ -103,6 +103,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
 .delete-conversation .icon { width: 13px; height: 13px; }
 .conversation-row:hover .delete-conversation, .conversation-row:focus-within .delete-conversation { visibility: visible; }
 .delete-conversation:hover { background: #fff; color: var(--red); }
+.conversation-search-result { display: flex; flex-direction: column; gap: 4px; width: 100%; min-width: 0; padding: 9px 8px; border: 0; border-radius: 6px; background: none; color: #676b77; text-align: left; cursor: pointer; }
+.conversation-search-result:hover, .conversation-search-result.selected { background: #ececf1; }
+.conversation-search-result strong { overflow: hidden; color: #454854; font-size: 11px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.conversation-search-result span { display: -webkit-box; overflow: hidden; color: #8a8d98; font-size: 10px; line-height: 1.5; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .empty-sidebar { color: #a8aab2; padding: 10px; font-size: 11px; }
 .sidebar-spacer { flex: 1; min-height: 18px; }
 .sidebar-connector { min-height: 54px; border: 1px solid #e8e8ec; border-radius: 8px; background: rgba(255,255,255,.75); display: flex; align-items: center; padding: 8px; gap: 9px; margin: 12px 0; }
