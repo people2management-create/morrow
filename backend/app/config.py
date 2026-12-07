@@ -76,6 +76,10 @@ def agent_tool_timeout() -> float:
         return 30.0
 
 
+def agent_tool_concurrency() -> int:
+    return _bounded_int("AGENT_TOOL_CONCURRENCY", 1, 1, 8)
+
+
 def _bounded_int(name: str, default: int, minimum: int, maximum: int) -> int:
     try:
         return min(maximum, max(minimum, int(os.getenv(name, str(default)))))
