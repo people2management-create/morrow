@@ -6,7 +6,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from threading import Lock
+from threading import Barrier, Lock
 
 import httpx
 import pytest
@@ -622,7 +622,70 @@ def test_r1_11_switching_agent_mode_off_uses_legacy_path_on_next_turn(monkeypatc
     assert all("tools" not in message for message in legacy_requests[0])
 
 
-def test_r1_12_three_agent_streams_finish_without_sqlite_deadlock(monkeypatch, tmp_path):
+def test_r1_12_same_turn_three_reads_run_in_parallel_with_ordered_events(monkeypatch):
+    monkeypatch.setenv("AGENT_TOOL_CONCURRENCY", "3")
+    monkeypatch.setenv("OPENAI_API_BASE", "http://fake-model.test/v1")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-readiness-key")
+    lock = Lock()
+    barrier = Barrier(3)
+    active = 0
+    peak_active = 0
+    finished: list[int] = []
+    requests: list[dict] = []
+
+    def read_fixture(_ctx, args):
+        nonlocal active, peak_active
+        with lock:
+            active += 1
+            peak_active = max(peak_active, active)
+        try:
+            barrier.wait(timeout=3)
+            time.sleep({1: 0.05, 2: 0.02, 3: 0.0}[args["value"]])
+            with lock:
+                finished.append(args["value"])
+            return ToolResult(True, {"value": args["value"]}, f"읽기 결과 {args['value']}")
+        finally:
+            with lock:
+                active -= 1
+
+    registry = ToolRegistry()
+    registry.register(Tool("read_fixture", "isolated read fixture", CountArgs.model_json_schema(), "read", read_fixture, CountArgs))
+
+    def model(body):
+        requests.append(body)
+        if len(requests) == 1:
+            calls = [tool_call("read_fixture", {"value": value}, f"read-{value}") for value in (1, 2, 3)]
+            return completion(tool_calls=calls)
+        return completion("동일 턴의 세 읽기 도구가 완료됐습니다.")
+
+    monkeypatch.setattr(agent_loop, "_audit", lambda *_args, **_kwargs: None)
+    events = list(
+        agent_loop.run_agent_loop(
+            [{"role": "user", "content": "읽기 도구 세 개를 확인해줘"}],
+            ToolContext("readiness-owner", "readiness-concurrency"),
+            registry=registry,
+            transport=fake_json_transport(model),
+        )
+    )
+
+    tool_events = [(event["event"], event["data"].get("id")) for event in events if event["event"] in {"tool_call", "tool_result"}]
+    assert tool_events == [
+        ("tool_call", "read-1"), ("tool_call", "read-2"), ("tool_call", "read-3"),
+        ("tool_result", "read-1"), ("tool_result", "read-2"), ("tool_result", "read-3"),
+    ]
+    assert peak_active == 3
+    assert set(finished) == {1, 2, 3}
+    result_events = [event["data"] for event in events if event["event"] == "tool_result"]
+    assert [(item["id"], item["status"]) for item in result_events] == [(f"read-{value}", "ok") for value in (1, 2, 3)]
+    complete = next(event["data"] for event in events if event["event"] == "complete")
+    assert complete["answer"] == "동일 턴의 세 읽기 도구가 완료됐습니다."
+    assert [record["call_id"] for record in complete["tool_records"]] == ["read-1", "read-2", "read-3"]
+    tool_messages = [message for message in requests[1]["messages"] if message.get("role") == "tool"]
+    assert [message["tool_call_id"] for message in tool_messages] == ["read-1", "read-2", "read-3"]
+    assert len(requests) == 2
+
+
+def test_r1_13_three_agent_streams_finish_without_sqlite_deadlock(monkeypatch, tmp_path):
     client = make_client(tmp_path, monkeypatch)
     headers = signup(client)
     monkeypatch.setenv("AGENT_MODE", "auto")
