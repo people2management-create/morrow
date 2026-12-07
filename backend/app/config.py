@@ -200,6 +200,19 @@ def memory_backfill_limit() -> int:
     return _bounded_int("MEMORY_BACKFILL_LIMIT", 200, 1, 1000)
 
 
+# --- conversation search ---
+def conversation_search_default_limit() -> int:
+    return 8
+
+
+def conversation_search_max_limit() -> int:
+    return 20
+
+
+def conversation_search_snippet_chars() -> int:
+    return 160
+
+
 def signup_mode() -> str:
     """Compatibility-first signup policy; invalid values fall back to open."""
     value = os.getenv("SIGNUP_MODE", "open").strip().lower()

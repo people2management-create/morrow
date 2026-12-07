@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, Query
+from app import config
+from app.services.conversation_search import search_conversations
 from app.shared import *
 
 router = APIRouter()
@@ -60,3 +62,15 @@ def delete_conversation(conversation_id: str, user: dict[str, Any] = Depends(cur
         conn.execute("DELETE FROM conversations WHERE id=? AND user_id=?", (conversation_id, user["id"]))
         audit(conn, user["id"], "conversation.deleted", {"conversation_id": conversation_id})
     return {"status": "deleted"}
+
+
+@router.get("/api/search/conversations")
+def search_conversation_messages(
+    q: str = Query(..., min_length=2, max_length=200),
+    limit: int = Query(default=config.conversation_search_default_limit(), ge=1, le=20),
+    user: dict[str, Any] = Depends(current_user),
+) -> list[dict[str, Any]]:
+    query = q.strip()
+    if len(query) < 2:
+        raise HTTPException(status_code=422, detail="검색어는 공백을 제외하고 2자 이상 입력해 주세요.")
+    return search_conversations(user["id"], query, limit)

@@ -195,7 +195,21 @@ def test_proposed_and_archived_memories_never_enter_prompt_or_tools(tmp_path, mo
     assert context["memory_ids"] == []
 
     registry = build_registry()
-    assert registry.names()[-1] == "search_memories"
+    names = registry.names()
+    assert "search_memories" in names
+    existing_tools = [
+        "web_search",
+        "read_document",
+        "search_documents",
+        "list_memories",
+        "save_memory_proposal",
+        "calendar_list_events",
+        "calendar_propose_event",
+        "generate_image",
+        "current_time",
+        "search_memories",
+    ]
+    assert [name for name in names if name in existing_tools] == existing_tools
     search_tool = registry.get("search_memories")
     assert search_tool.risk == "read"
     assert set(search_tool.parameters["properties"]) == {"query", "limit"}

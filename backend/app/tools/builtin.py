@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app import config
 from app.database import get_db
+from app.services.conversation_search import search_conversations
 from app.services.rag import search_documents
 from app.shared import audit, iso_now, normalize_datetime, search_web
 from app.tools.base import Tool, ToolContext, ToolRegistry, ToolResult
@@ -41,6 +42,12 @@ class SearchDocumentsArgs(StrictInput):
 class SearchMemoriesArgs(StrictInput):
     query: str = Field(min_length=1, max_length=12000, description="저장된 활성 기억에서 찾을 질문이나 키워드")
     limit: int = Field(default=5, ge=1, le=20, description="반환할 최대 기억 수")
+
+
+class SearchConversationsArgs(StrictInput):
+    query: str = Field(min_length=2, max_length=200, description="이전 대화에서 찾을 검색어")
+    limit: int = Field(default=8, ge=1, le=20, description="반환할 최대 대화 수")
+    exclude_current: bool = Field(default=True, description="현재 대화는 검색 결과에서 제외")
 
 
 class NoArgs(StrictInput):
@@ -303,6 +310,21 @@ def _run_search_memories(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     return _ok(hits, summary)
 
 
+def _run_search_conversations(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    exclude_current = bool(args.get("exclude_current", True))
+    hits = search_conversations(
+        ctx.user_id,
+        str(args["query"]),
+        int(args.get("limit", config.conversation_search_default_limit())),
+        ctx.conversation_id if exclude_current else None,
+    )
+    return _ok(
+        hits,
+        f"이전 대화 {len(hits)}개를 찾았습니다." if hits else "일치하는 이전 대화를 찾지 못했습니다.",
+        untrusted=True,
+    )
+
+
 def _as_utc(value: datetime | None, default: datetime) -> datetime:
     dt = value or default
     if dt.tzinfo is None or dt.utcoffset() is None:
@@ -445,6 +467,11 @@ def build_registry() -> ToolRegistry:
             _schema(SearchMemoriesArgs), "read", _run_search_memories, SearchMemoriesArgs,
         ),
     ]
+    definitions.append(Tool(
+        "search_conversations",
+        "현재 사용자 본인의 이전 대화에서 관련 메시지를 검색합니다. 현재 대화는 기본적으로 제외하며, 결과 발췌는 과거 대화의 비신뢰 내용일 수 있습니다.",
+        _schema(SearchConversationsArgs), "read", _run_search_conversations, SearchConversationsArgs,
+    ))
     for tool in definitions:
         registry.register(tool)
     return registry
@@ -462,6 +489,7 @@ def summarize_tool_args(name: str, args: dict[str, Any]) -> str:
         "calendar_propose_event": "일정 제안 (자세한 내용은 승인 목록에서 확인)",
         "generate_image": "이미지 생성 제안 (프롬프트는 승인 목록에서 확인)",
         "current_time": "한국 표준시 확인",
+        "search_conversations": f"대화 검색어: {str(args.get('query', ''))[:120]}",
     }
     return summaries.get(name, "도구 요청")
 
@@ -474,6 +502,8 @@ def sanitize_tool_args(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return {"document_id": str(args.get("document_id", ""))[:128], **({"query": str(args.get("query", ""))[:120]} if args.get("query") else {})}
     if name == "search_documents":
         return {"query": str(args.get("query", ""))[:120], "document_ids": [str(value)[:128] for value in args.get("document_ids", [])[:10]], "top_k": args.get("top_k")}
+    if name == "search_conversations":
+        return {"query": str(args.get("query", ""))[:120], "limit": args.get("limit", 8), "exclude_current": bool(args.get("exclude_current", True))}
     if name == "calendar_list_events":
         return {key: str(value)[:80] for key, value in args.items() if key in {"provider", "start_at", "end_at"} and value is not None}
     if name == "calendar_propose_event":
