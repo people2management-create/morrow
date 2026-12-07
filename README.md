@@ -181,6 +181,11 @@ export GOOGLE_TOKEN_ENCRYPTION_KEY="$(.venv/bin/python -c 'from cryptography.fer
 
 `POST /api/documents/{id}/reindex`로 색인을 재시도하고, `GET /api/documents/{id}/chunks`로 본인 문서의 색인 청크를 확인할 수 있습니다. `POST /api/search/documents`는 관련 발췌와 문서명·페이지 인용을 반환합니다. 업로드 성공은 임베딩 서비스의 가용성에 좌우되지 않습니다. 예시 환경 설정은 [`backend/.env.example`](backend/.env.example)을 참고하고, 임베딩 모델을 저장소에 커밋하지 마세요.
 
+#### Track A — RAG reliability
+검색 결과는 모델 문맥에 청크 전문(`RAG_CHUNK_MAX_CHARS`, 기본 2000자)을 전달하고, 출처 카드에는 질의어 중심의 약 300자 `snippet`만 표시합니다. 벡터 검색은 사용자·문서 접근 검사를 유지하면서 결과가 부족하면 KNN 후보 수를 두 배씩 늘려 `RAG_VECTOR_MAX_K`(기본 2000)까지 확인합니다. `RAG_VECTOR_MAX_DISTANCE`는 설정한 경우에만 먼 후보를 제외하며 기본은 비활성입니다. 이 작업환경에는 운영 스모크 코퍼스가 없어 권장 거리값을 측정하지 않았으므로, 해당 값을 정하기 전까지 비워 두세요.
+
+질의 임베딩은 `EMBEDDINGS_QUERY_TIMEOUT`(기본 3초), 색인은 `EMBEDDINGS_INDEX_TIMEOUT`(기본 `EMBEDDINGS_TIMEOUT` 값, 기본 20초)을 사용합니다. 연속 실패 2회 후 기본 60초 동안 회로를 열어 질의에서 네트워크 호출 없이 FTS5로 대체하고, 이후 한 번의 복구 요청으로 회로를 닫습니다. 시작 로그에 sqlite-vec 사용 가능 여부가 남습니다. 임베딩 endpoint와 sqlite-vec이 모두 준비된 경우 시작 후 최대 `RAG_VECTOR_BACKFILL_LIMIT`(기본 50)개 문서의 누락 벡터를 백그라운드로 채웁니다. 로그에서 백필 결과를 확인하고, 한도 밖 문서는 계정별 `POST /api/documents/{id}/reindex`로 재색인하세요. 이 저장소의 CI는 `REQUIRE_SQLITE_VEC=1`로 설정해 sqlite-vec 테스트 누락을 실패로 처리합니다.
+
 ## 테스트 및 빌드
 
 ```bash

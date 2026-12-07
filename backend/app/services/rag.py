@@ -5,6 +5,7 @@ import logging
 import re
 import secrets
 import sqlite3
+import threading
 from typing import Any
 
 from app import config
@@ -16,6 +17,16 @@ from app.shared import iso_now
 logger = logging.getLogger("morrow.rag")
 _FTS_TOKEN = re.compile(r"[\w]+", re.UNICODE)
 _VECTOR_TABLE = "document_chunk_vectors"
+_warning_lock = threading.Lock()
+_warned: set[str] = set()
+
+
+def _warn_once(key: str, message: str, *args: Any) -> None:
+    with _warning_lock:
+        if key in _warned:
+            return
+        _warned.add(key)
+    logger.warning(message, *args)
 
 
 def _load_vector_store(conn: sqlite3.Connection, *, create: bool = False) -> bool:
@@ -23,7 +34,18 @@ def _load_vector_store(conn: sqlite3.Connection, *, create: bool = False) -> boo
     try:
         import sqlite_vec
 
-        sqlite_vec.load(conn)
+        enable_extension = getattr(conn, "enable_load_extension", None)
+        if not callable(enable_extension):
+            _warn_once(
+                "sqlite_vec_extension_api",
+                "sqlite-vec unavailable; using FTS5 only (connection has no enable_load_extension)",
+            )
+            return False
+        enable_extension(True)
+        try:
+            sqlite_vec.load(conn)
+        finally:
+            enable_extension(False)
         if create:
             dim = config.embeddings_dim()
             conn.execute(
@@ -32,12 +54,27 @@ def _load_vector_store(conn: sqlite3.Connection, *, create: bool = False) -> boo
             )
         return True
     except Exception as exc:
-        logger.debug("sqlite-vec unavailable; using FTS5 only (%s)", type(exc).__name__)
+        _warn_once(
+            "sqlite_vec_load",
+            "sqlite-vec unavailable; using FTS5 only (%s: %s)",
+            type(exc).__name__,
+            str(exc),
+        )
         return False
 
 
-def _delete_vectors(conn: sqlite3.Connection, chunk_ids: list[str]) -> None:
-    if not chunk_ids or not _load_vector_store(conn):
+def vector_store_available(conn: sqlite3.Connection | None = None) -> bool:
+    """Report whether sqlite-vec can be loaded on this connection."""
+    if conn is not None:
+        return _load_vector_store(conn)
+    with get_db() as owned_conn:
+        return _load_vector_store(owned_conn)
+
+
+def _delete_vectors(
+    conn: sqlite3.Connection, chunk_ids: list[str], *, vector_store_loaded: bool = False
+) -> None:
+    if not chunk_ids or (not vector_store_loaded and not _load_vector_store(conn)):
         return
     marks = ",".join("?" for _ in chunk_ids)
     try:
@@ -57,7 +94,7 @@ def delete_document_vectors(conn: sqlite3.Connection, document_id: str) -> None:
     chunk_ids = [row[0] for row in conn.execute(
         "SELECT id FROM document_chunks WHERE document_id=?", (document_id,)
     ).fetchall()]
-    _delete_vectors(conn, chunk_ids)
+    _delete_vectors(conn, chunk_ids, vector_store_loaded=True)
 
 
 def delete_user_vectors(conn: sqlite3.Connection, user_id: str) -> None:
@@ -67,7 +104,7 @@ def delete_user_vectors(conn: sqlite3.Connection, user_id: str) -> None:
     chunk_ids = [row[0] for row in conn.execute(
         "SELECT id FROM document_chunks WHERE user_id=?", (user_id,)
     ).fetchall()]
-    _delete_vectors(conn, chunk_ids)
+    _delete_vectors(conn, chunk_ids, vector_store_loaded=True)
 
 
 def _mark_failed(document_id: str, user_id: str) -> None:
@@ -104,7 +141,7 @@ def index_document(document_id: str, user_id: str) -> dict[str, Any]:
             chunk_tokens=config.rag_chunk_tokens(),
             overlap=config.rag_chunk_overlap(),
         )
-        vectors = embed_texts([item["text"] for item in chunks]) if chunks else None
+        vectors = embed_texts([item["text"] for item in chunks], purpose="index") if chunks else None
 
         with get_db() as conn:
             current = conn.execute(
@@ -115,7 +152,14 @@ def index_document(document_id: str, user_id: str) -> dict[str, Any]:
             old_ids = [row[0] for row in conn.execute(
                 "SELECT id FROM document_chunks WHERE document_id=?", (document_id,)
             ).fetchall()]
-            _delete_vectors(conn, old_ids)
+            has_vectors_to_write = bool(vectors and len(vectors) == len(chunks))
+            vector_store_loaded = False
+            if has_vectors_to_write:
+                vector_store_loaded = _load_vector_store(conn, create=True)
+            elif old_ids:
+                vector_store_loaded = _load_vector_store(conn)
+            if old_ids and vector_store_loaded:
+                _delete_vectors(conn, old_ids, vector_store_loaded=True)
             conn.execute("DELETE FROM document_chunks WHERE document_id=?", (document_id,))
 
             now = iso_now()
@@ -130,7 +174,7 @@ def index_document(document_id: str, user_id: str) -> dict[str, Any]:
                 )
 
             vector_indexed = False
-            if vectors and len(vectors) == len(saved_ids) and _load_vector_store(conn, create=True):
+            if has_vectors_to_write and vector_store_loaded:
                 try:
                     for chunk_id, vector in zip(saved_ids, vectors):
                         conn.execute(
@@ -141,7 +185,7 @@ def index_document(document_id: str, user_id: str) -> dict[str, Any]:
                 except sqlite3.Error:
                     # Roll back only the optional vector writes; FTS chunks are
                     # already useful and must not make upload/indexing fail.
-                    _delete_vectors(conn, saved_ids)
+                    _delete_vectors(conn, saved_ids, vector_store_loaded=True)
                     logger.warning("sqlite-vec insert failed; document remains FTS-searchable", exc_info=True)
             conn.execute(
                 "UPDATE documents SET index_status='ready', indexed_at=? WHERE id=? AND user_id=?",
@@ -154,15 +198,56 @@ def index_document(document_id: str, user_id: str) -> dict[str, Any]:
         return {"index_status": "failed", "chunks": 0, "vector_indexed": False}
 
 
-def reindex_pending_documents() -> None:
-    """Best-effort startup backfill for documents created before/while indexing."""
+def backfill_missing_vectors(limit: int | None = None) -> int:
+    """Reindex a bounded number of documents whose chunks lack vector rows."""
+    requested_limit = config.rag_vector_backfill_limit() if limit is None else int(limit)
+    max_documents = min(1000, max(1, requested_limit))
     try:
         with get_db() as conn:
+            if not _load_vector_store(conn, create=True):
+                return 0
+            pending = [tuple(row) for row in conn.execute(
+                "SELECT d.id,d.user_id FROM documents d "
+                "WHERE EXISTS (SELECT 1 FROM document_chunks c WHERE c.document_id=d.id AND c.user_id=d.user_id "
+                f"AND NOT EXISTS (SELECT 1 FROM {_VECTOR_TABLE} v WHERE v.chunk_id=c.id)) "
+                "ORDER BY d.created_at LIMIT ?",
+                (max_documents,),
+            ).fetchall()]
+    except Exception:
+        logger.warning("vector backfill could not enumerate documents", exc_info=True)
+        return 0
+
+    vectorized = 0
+    for document_id, user_id in pending:
+        result = index_document(str(document_id), str(user_id))
+        vectorized += int(bool(result.get("vector_indexed")))
+    logger.info(
+        "document vector backfill finished: attempted=%s vectorized=%s",
+        len(pending),
+        vectorized,
+    )
+    return vectorized
+
+
+def reindex_pending_documents() -> None:
+    """Best-effort startup reindex and asynchronous vector backfill."""
+    try:
+        with get_db() as conn:
+            vectors_available = vector_store_available(conn)
             pending = [tuple(row) for row in conn.execute(
                 "SELECT id,user_id FROM documents WHERE index_status IN ('pending','failed') ORDER BY created_at"
             ).fetchall()]
+        logger.info("document vector store available: %s", vectors_available)
         for document_id, user_id in pending:
             index_document(str(document_id), str(user_id))
+
+        if config.embeddings_api_base() and vectors_available:
+            threading.Thread(
+                target=backfill_missing_vectors,
+                kwargs={"limit": config.rag_vector_backfill_limit()},
+                name="rag-vector-backfill",
+                daemon=True,
+            ).start()
     except Exception:
         logger.warning("startup document reindex did not complete", exc_info=True)
 
@@ -183,7 +268,7 @@ def _document_filter(document_ids: list[str] | None, alias: str = "c") -> tuple[
     return f" AND {alias}.document_id IN ({marks})", document_ids
 
 
-def _snippet(text: str, query: str, max_chars: int = 700) -> str:
+def _snippet(text: str, query: str, max_chars: int = 300) -> str:
     """Keep the matching query in the returned excerpt when it is near a chunk edge."""
     if len(text) <= max_chars:
         return text
@@ -235,17 +320,33 @@ def search_documents(
             ).fetchall()
 
         vector_rows: list[tuple[str, float]] = []
-        query_vectors = embed_texts([cleaned])
+        query_vectors = embed_texts([cleaned], purpose="query")
         if query_vectors and _load_vector_store(conn):
             try:
-                candidates = conn.execute(
-                    f"SELECT chunk_id,distance FROM {_VECTOR_TABLE} "
-                    "WHERE embedding MATCH ? AND k = ? ORDER BY distance",
-                    (json.dumps(query_vectors[0], separators=(",", ":")), max(100, limit * 20)),
-                ).fetchall()
-                candidate_ids = [str(row["chunk_id"]) for row in candidates]
-                allowed = _select_chunk_rows(conn, candidate_ids, user_id, document_ids)
-                vector_rows = [(str(row["chunk_id"]), float(row["distance"])) for row in candidates if str(row["chunk_id"]) in allowed]
+                vector_count = int(conn.execute(f"SELECT COUNT(*) FROM {_VECTOR_TABLE}").fetchone()[0])
+                max_k = min(config.rag_vector_max_k(), vector_count)
+                k = min(max(100, limit * 20), max_k)
+                max_distance = config.rag_vector_max_distance()
+                while k:
+                    candidates = conn.execute(
+                        f"SELECT chunk_id,distance FROM {_VECTOR_TABLE} "
+                        "WHERE embedding MATCH ? AND k = ? ORDER BY distance",
+                        (json.dumps(query_vectors[0], separators=(",", ":")), k),
+                    ).fetchall()
+                    if max_distance is not None:
+                        candidates = [row for row in candidates if float(row["distance"]) <= max_distance]
+                    candidate_ids = [str(row["chunk_id"]) for row in candidates]
+                    allowed = _select_chunk_rows(conn, candidate_ids, user_id, document_ids)
+                    vector_rows = [
+                        (str(row["chunk_id"]), float(row["distance"]))
+                        for row in candidates if str(row["chunk_id"]) in allowed
+                    ]
+                    if len(vector_rows) >= limit or k >= max_k:
+                        break
+                    next_k = min(k * 2, max_k)
+                    if next_k <= k:
+                        break
+                    k = next_k
             except sqlite3.Error:
                 logger.warning("sqlite-vec search failed; using BM25 only", exc_info=True)
 
@@ -268,15 +369,18 @@ def search_documents(
             item["vector_distance"] = distance
 
     ordered = sorted(fused.values(), key=lambda item: (-item["rrf_score"], item["ord"], item["id"]))[:limit]
-    return [
-        {
+    chunk_max_chars = config.rag_chunk_max_chars()
+    results = []
+    for item in ordered:
+        text = str(item["text"])[:chunk_max_chars]
+        results.append({
             "chunk_id": item["id"],
             "document_id": item["document_id"],
             "title": item["file_name"],
             "page": item["page"],
             "chunk_number": int(item["ord"]) + 1,
-            "snippet": _snippet(str(item["text"]), cleaned),
+            "text": text,
+            "snippet": _snippet(text, cleaned),
             "score": round(float(item["rrf_score"]), 8),
-        }
-        for item in ordered
-    ]
+        })
+    return results

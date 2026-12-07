@@ -1,5 +1,6 @@
 """Runtime configuration for the backend package."""
 
+import math
 import os
 from pathlib import Path
 
@@ -56,6 +57,16 @@ def _bounded_int(name: str, default: int, minimum: int, maximum: int) -> int:
         return default
 
 
+def _bounded_float(name: str, default: float, minimum: float, maximum: float) -> float:
+    try:
+        value = float(os.getenv(name, str(default)))
+        if not math.isfinite(value):
+            return default
+        return min(maximum, max(minimum, value))
+    except ValueError:
+        return default
+
+
 def rag_chunk_tokens() -> int:
     return _bounded_int("RAG_CHUNK_TOKENS", 400, 1, 4000)
 
@@ -72,6 +83,29 @@ def rag_fulltext_max_chars() -> int:
     return _bounded_int("RAG_FULLTEXT_MAX_CHARS", 8000, 0, 100000)
 
 
+def rag_chunk_max_chars() -> int:
+    return _bounded_int("RAG_CHUNK_MAX_CHARS", 2000, 1, 100000)
+
+
+def rag_vector_max_k() -> int:
+    return _bounded_int("RAG_VECTOR_MAX_K", 2000, 100, 100000)
+
+
+def rag_vector_max_distance() -> float | None:
+    raw = os.getenv("RAG_VECTOR_MAX_DISTANCE", "").strip()
+    if not raw:
+        return None
+    try:
+        value = float(raw)
+        return value if math.isfinite(value) and value >= 0 else None
+    except ValueError:
+        return None
+
+
+def rag_vector_backfill_limit() -> int:
+    return _bounded_int("RAG_VECTOR_BACKFILL_LIMIT", 50, 1, 1000)
+
+
 def embeddings_api_base() -> str | None:
     value = os.getenv("EMBEDDINGS_API_BASE", "").strip()
     return value.rstrip("/") or None
@@ -85,8 +119,29 @@ def embeddings_dim() -> int:
     return _bounded_int("EMBEDDINGS_DIM", 1024, 1, 8192)
 
 
-def embeddings_timeout() -> float:
+def embeddings_index_timeout() -> float:
+    """Indexing keeps the legacy EMBEDDINGS_TIMEOUT default and override."""
+    value = os.getenv("EMBEDDINGS_INDEX_TIMEOUT")
+    if value is None or not value.strip():
+        value = os.getenv("EMBEDDINGS_TIMEOUT", "20")
     try:
-        return min(120.0, max(1.0, float(os.getenv("EMBEDDINGS_TIMEOUT", "20"))))
+        return min(120.0, max(1.0, float(value)))
     except ValueError:
         return 20.0
+
+
+def embeddings_query_timeout() -> float:
+    return _bounded_float("EMBEDDINGS_QUERY_TIMEOUT", 3.0, 0.1, 120.0)
+
+
+def embeddings_timeout() -> float:
+    """Backward-compatible alias for the indexing timeout."""
+    return embeddings_index_timeout()
+
+
+def embeddings_breaker_failures() -> int:
+    return _bounded_int("EMBEDDINGS_BREAKER_FAILURES", 2, 1, 20)
+
+
+def embeddings_breaker_seconds() -> float:
+    return _bounded_float("EMBEDDINGS_BREAKER_SECONDS", 60.0, 1.0, 3600.0)

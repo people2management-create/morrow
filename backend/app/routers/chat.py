@@ -54,7 +54,7 @@ def _document_prompt_items(query: str, docs: list[sqlite3.Row], user_id: str, *,
         for hit in doc_hits:
             items.append({
                 "source": {"kind": "document", "document_id": hit["document_id"], "title": hit["title"], "page": hit["page"], "chunk_number": hit["chunk_number"], "snippet": hit["snippet"]},
-                "content": hit["snippet"],
+                "content": hit["text"],
             })
         if not doc_hits:
             items.append({"source": None, "content": f"[{doc['file_name']}] 긴 문서에서 일치하는 색인 청크를 찾지 못했습니다. 문서를 재색인하거나 다른 검색어를 시도하세요."})
