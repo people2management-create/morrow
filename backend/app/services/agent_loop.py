@@ -278,7 +278,9 @@ def _parse_arguments(raw: Any) -> tuple[dict[str, Any], str | None]:
     return parsed, None
 
 
-def _run_with_timeout(handler, ctx: ToolContext, args: dict[str, Any]) -> tuple[ToolResult | None, str | None, int]:
+def _run_with_timeout(
+    handler, ctx: ToolContext, args: dict[str, Any],
+) -> tuple[ToolResult | None, str | None, int, bool]:
     started = time.monotonic()
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="agent-tool")
     future = executor.submit(handler, ctx, args)
@@ -286,13 +288,40 @@ def _run_with_timeout(handler, ctx: ToolContext, args: dict[str, Any]) -> tuple[
         result = future.result(timeout=_agent_tool_timeout())
         if not isinstance(result, ToolResult):
             raise TypeError("도구가 ToolResult를 반환하지 않았습니다.")
-        return result, None, int((time.monotonic() - started) * 1000)
+        return result, None, int((time.monotonic() - started) * 1000), False
     except FutureTimeout:
         future.cancel()
-        return None, "도구 실행 시간이 제한을 넘었습니다.", int((time.monotonic() - started) * 1000)
+        return None, "도구 실행 시간이 제한을 넘었습니다.", int((time.monotonic() - started) * 1000), True
     except Exception as exc:
         logger.warning("agent tool failed: %s", type(exc).__name__)
-        return None, "도구 실행 중 오류가 발생했습니다.", int((time.monotonic() - started) * 1000)
+        return None, "도구 실행 중 오류가 발생했습니다.", int((time.monotonic() - started) * 1000), False
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
+
+
+def _run_read_batch(
+    plans: list[dict[str, Any]], max_workers: int,
+) -> list[tuple[ToolResult | None, str | None, int, bool]]:
+    """Run already validated read handlers concurrently and collect them in input order."""
+    if not plans:
+        return []
+    executor = ThreadPoolExecutor(
+        max_workers=min(max(1, max_workers), len(plans)),
+        thread_name_prefix="agent-read",
+    )
+    futures = [
+        executor.submit(_run_with_timeout, plan["tool"].run, plan["tool_ctx"], plan["validated_args"])
+        for plan in plans
+    ]
+    outcomes: list[tuple[ToolResult | None, str | None, int, bool]] = []
+    try:
+        for future in futures:
+            try:
+                outcomes.append(future.result())
+            except Exception as exc:  # isolate a worker failure from its peers
+                logger.warning("parallel agent tool failed: %s", type(exc).__name__)
+                outcomes.append((None, "도구 실행 중 오류가 발생했습니다.", 0, False))
+        return outcomes
     finally:
         executor.shutdown(wait=False, cancel_futures=True)
 
@@ -330,6 +359,7 @@ def run_agent_loop(
     tool_steps = 0
     tool_call_count = 0
     tool_call_limit = _agent_max_tool_calls()
+    tool_concurrency = config.agent_tool_concurrency()
     tool_cap_audited = False
     no_tool_instruction_added = False
 
@@ -485,61 +515,24 @@ def run_agent_loop(
                         },
                     })
 
+                # Decide the whole round's executable prefix before dispatching any handler.
                 remaining_tool_calls = max(0, tool_call_limit - tool_call_count)
                 executable_call_count = min(len(normalized_calls), remaining_tool_calls)
                 assistant_content = response.get("content") or None
                 working.append({"role": "assistant", "content": assistant_content, "tool_calls": normalized_calls})
-                repeated = False
+
+                # Validation and repetition detection are pure planning work. Handlers and
+                # observable side effects still happen only when their plan is dispatched.
+                plans: list[dict[str, Any]] = []
+                planned_seen = set(seen_calls)
                 for index, call in enumerate(normalized_calls):
                     function = call["function"]
                     call_id = call["id"]
                     name = function["name"]
-
                     if index >= executable_call_count:
-                        audit_tool_cap()
-                        summary = "턴당 도구 호출 한도에 도달해 이 도구는 실행하지 않았습니다."
-                        event_patch = {
-                            "id": call_id,
-                            "name": name or "unknown_tool",
-                            "step": tool_steps,
-                            "index": index,
-                            "ok": False,
-                            "summary": summary,
-                            "status": "skipped",
-                            "sources": [],
-                        }
-                        tool_events.append(dict(event_patch))
-                        record = {
-                            "id": secrets.token_hex(16),
-                            "call_id": call_id,
-                            "tool": name or "unknown_tool",
-                            "args_summary": "",
-                            "args_json": "{}",
-                            "result_summary": summary,
-                            "status": "skipped",
-                            "ok": False,
-                            "duration_ms": 0,
-                            "approval_id": None,
-                            "created_at": None,
-                            "event_json": json.dumps(event_patch, ensure_ascii=False, separators=(",", ":")),
-                        }
-                        tool_records.append(record)
-                        working.append({
-                            "role": "tool",
-                            "tool_call_id": call_id,
-                            "name": name or "unknown_tool",
-                            "content": json.dumps({"ok": False, "error": summary}, ensure_ascii=False),
-                        })
-                        yield {
-                            "event": "tool_result",
-                            "data": event_patch,
-                            "record": record,
-                            "tool_event": dict(event_patch),
-                        }
+                        plans.append({"index": index, "id": call_id, "name": name, "skipped": True})
                         continue
 
-                    tool_call_count += 1
-                    audit_tool_cap()
                     args, argument_error = _parse_arguments(function.get("arguments"))
                     try:
                         tool = selected_registry.get(name)
@@ -557,68 +550,76 @@ def run_agent_loop(
 
                     args_summary = summarize_tool_args(name, validated_args or args)
                     call_key = json.dumps([name, validated_args or args], sort_keys=True, ensure_ascii=False, default=str, separators=(",", ":"))
-                    trace_id = secrets.token_hex(16)
-                    started = time.monotonic()
-                    base_event = {"id": call_id, "name": name or "unknown_tool", "args_summary": args_summary, "status": "running", "step": tool_steps, "index": index}
-                    tool_events.append(dict(base_event))
-                    _audit(ctx.user_id, "tool.invoked", {"tool": name or "unknown_tool", "call_id": call_id, "conversation_id": ctx.conversation_id, "step": tool_steps, "index": index})
-                    yield {"event": "tool_call", "data": {"id": call_id, "name": name or "unknown_tool", "args_summary": args_summary, "step": tool_steps, "index": index}}
+                    repeated = call_key in planned_seen
+                    if not repeated:
+                        planned_seen.add(call_key)
+                    plans.append({
+                        "index": index,
+                        "id": call_id,
+                        "name": name,
+                        "args": args,
+                        "argument_error": argument_error,
+                        "tool": tool,
+                        "validated_args": validated_args,
+                        "risk": risk,
+                        "args_summary": args_summary,
+                        "repeated": repeated,
+                        "trace_id": secrets.token_hex(16),
+                        "step": tool_steps,
+                    })
+                seen_calls = planned_seen
 
+                def start_tool_call(plan: dict[str, Any]) -> dict[str, Any]:
+                    nonlocal tool_call_count
+                    tool_call_count += 1
+                    audit_tool_cap()
                     tool_ctx = copy.copy(ctx)
-                    tool_ctx.tool_call_id = call_id
-                    approval_id: str | None = None
-                    if call_key in seen_calls:
-                        result = ToolResult(ok=False, content={"error": "같은 도구와 인자가 반복되어 안전을 위해 중단했습니다."}, summary="같은 도구 요청이 반복되어 중단했습니다.")
-                        status = "denied"
-                        duration_ms = int((time.monotonic() - started) * 1000)
-                        repeated = True
-                    else:
-                        seen_calls.add(call_key)
-                        if argument_error:
-                            result = ToolResult(ok=False, content={"error": argument_error}, summary="도구 인자가 올바르지 않습니다.")
-                            status = "error"
-                            duration_ms = int((time.monotonic() - started) * 1000)
-                        elif tool is None:
-                            result = ToolResult(ok=False, content={"error": "허용되지 않은 도구입니다."}, summary="허용되지 않은 도구 요청입니다.")
-                            status = "error"
-                            duration_ms = int((time.monotonic() - started) * 1000)
-                        elif risk != "read":
-                            if tool.request_approval is None:
-                                result = ToolResult(ok=False, content={"error": "승인 절차가 설정되지 않아 실행하지 않았습니다."}, summary="안전한 승인 절차가 없어 실행하지 않았습니다.")
-                                status = "denied"
-                                duration_ms = int((time.monotonic() - started) * 1000)
-                            else:
-                                result, timeout_error, duration_ms = _run_with_timeout(tool.request_approval, tool_ctx, validated_args)
-                                if timeout_error:
-                                    result = ToolResult(ok=False, content={"error": timeout_error}, summary=timeout_error)
-                                    status = "timeout"
-                                elif result and result.approval_id:
-                                    approval_id = result.approval_id
-                                    status = "approval_pending"
-                                elif result and result.ok:
-                                    status = "ok"
-                                else:
-                                    status = "error"
-                        else:
-                            result, timeout_error, duration_ms = _run_with_timeout(tool.run, tool_ctx, validated_args)
-                            if timeout_error:
-                                result = ToolResult(ok=False, content={"error": timeout_error}, summary=timeout_error)
-                                status = "timeout"
-                            else:
-                                status = "ok" if result and result.ok else "error"
+                    tool_ctx.tool_call_id = plan["id"]
+                    plan["tool_ctx"] = tool_ctx
+                    plan["started"] = time.monotonic()
+                    display_name = plan["name"] or "unknown_tool"
+                    base_event = {
+                        "id": plan["id"],
+                        "name": display_name,
+                        "args_summary": plan["args_summary"],
+                        "status": "running",
+                        "step": plan["step"],
+                        "index": plan["index"],
+                    }
+                    tool_events.append(dict(base_event))
+                    _audit(ctx.user_id, "tool.invoked", {
+                        "tool": display_name,
+                        "call_id": plan["id"],
+                        "conversation_id": ctx.conversation_id,
+                        "step": plan["step"],
+                        "index": plan["index"],
+                    })
+                    return {
+                        "event": "tool_call",
+                        "data": {
+                            "id": plan["id"],
+                            "name": display_name,
+                            "args_summary": plan["args_summary"],
+                            "step": plan["step"],
+                            "index": plan["index"],
+                        },
+                    }
 
-                    assert result is not None
+                def finish_tool_call(
+                    plan: dict[str, Any], result: ToolResult, status: str, duration_ms: int,
+                ) -> Iterator[dict[str, Any]]:
+                    display_name = plan["name"] or "unknown_tool"
                     model_result_content = result.content
                     suspected_patterns: list[str] = []
                     if result.untrusted:
                         ctx.untrusted_seen = True
-                        source_kind = source_kind_for_tool(name)
-                        source = source_for_tool(name, result.content)
+                        source_kind = source_kind_for_tool(plan["name"])
+                        source = source_for_tool(plan["name"], result.content)
                         suspected_patterns = detect_injection("\n".join(text_leaves(result.content)))
                         if suspected_patterns:
                             _audit(ctx.user_id, "injection_suspected", {
-                                "tool": name or "unknown_tool",
-                                "call_id": call_id,
+                                "tool": display_name,
+                                "call_id": plan["id"],
                                 "patterns": suspected_patterns,
                                 "source_kind": source_kind,
                             })
@@ -629,30 +630,30 @@ def run_agent_loop(
                             if enriched.get("kind") == "web":
                                 enriched["index"] = sum(1 for item in collected_sources if item.get("kind") == "web") + 1
                             collected_sources.append(enriched)
-                    sanitized_args = validated_args or args
-                    if name == "search_documents" and isinstance(sanitized_args, dict) and sanitized_args.get("document_ids") is None:
+                    sanitized_args = plan["validated_args"] or plan["args"]
+                    if plan["name"] == "search_documents" and isinstance(sanitized_args, dict) and sanitized_args.get("document_ids") is None:
                         sanitized_args = {**sanitized_args, "document_ids": []}
-                    safe_args = sanitize_tool_args(name, sanitized_args)
+                    safe_args = sanitize_tool_args(plan["name"], sanitized_args)
                     record = {
-                        "id": trace_id,
-                        "call_id": call_id,
-                        "tool": name or "unknown_tool",
-                        "args_summary": args_summary[:300],
+                        "id": plan["trace_id"],
+                        "call_id": plan["id"],
+                        "tool": display_name,
+                        "args_summary": plan["args_summary"][:300],
                         "args_json": json.dumps(safe_args, ensure_ascii=False, separators=(",", ":")),
                         "result_summary": result.summary[:500],
                         "status": status,
                         "ok": result.ok,
                         "duration_ms": duration_ms,
-                        "approval_id": approval_id,
+                        "approval_id": result.approval_id,
                         "created_at": None,
                     }
                     tool_records.append(record)
 
                     event_patch: dict[str, Any] = {
-                        "id": call_id,
-                        "name": name or "unknown_tool",
-                        "step": tool_steps,
-                        "index": index,
+                        "id": plan["id"],
+                        "name": display_name,
+                        "step": plan["step"],
+                        "index": plan["index"],
                         "ok": result.ok,
                         "summary": result.summary[:500],
                         "status": status,
@@ -670,16 +671,16 @@ def run_agent_loop(
                         yield {
                             "event": "approval_required",
                             "data": {
-                                "tool_call_id": call_id,
+                                "tool_call_id": plan["id"],
                                 "approval_id": result.approval_id,
                                 "kind": result.approval_kind,
                                 "preview": result.approval_preview or {"label": "승인 요청", "requires_review": True},
-                                "step": tool_steps,
-                                "index": index,
+                                "step": plan["step"],
+                                "index": plan["index"],
                             },
                         }
                     for existing in tool_events:
-                        if existing["id"] == call_id:
+                        if existing["id"] == plan["id"]:
                             existing.update(event_patch)
                             break
                     record["event_json"] = json.dumps(
@@ -694,25 +695,165 @@ def run_agent_loop(
                         action = "tool.completed"
                     else:
                         action = "tool.failed"
-                    _audit(ctx.user_id, action, {"tool": name or "unknown_tool", "call_id": call_id, "status": status, "duration_ms": duration_ms, "step": tool_steps, "index": index})
+                    _audit(ctx.user_id, action, {
+                        "tool": display_name,
+                        "call_id": plan["id"],
+                        "status": status,
+                        "duration_ms": duration_ms,
+                        "step": plan["step"],
+                        "index": plan["index"],
+                    })
                     tool_payload = {"ok": result.ok, "result": model_result_content}
                     working.append({
                         "role": "tool",
-                        "tool_call_id": call_id,
-                        "name": name or "unknown_tool",
+                        "tool_call_id": plan["id"],
+                        "name": display_name,
                         "content": json.dumps(tool_payload, ensure_ascii=False, default=str),
                     })
                     yield {
                         "event": "tool_result",
                         "data": event_patch,
                         "record": record,
-                        "tool_event": next((item for item in tool_events if item["id"] == call_id), dict(event_patch)),
+                        "tool_event": next((item for item in tool_events if item["id"] == plan["id"]), dict(event_patch)),
                     }
-                    if repeated:
+                    if plan.get("repeated"):
                         answer = "같은 도구 요청이 반복되어 안전을 위해 작업을 중단했습니다. 질문을 더 구체적으로 나누어 주세요."
                         yield from _completion_events(answer, stream=stream)
                         yield {"event": "complete", "data": {"answer": answer, "sources": collected_sources, "tool_events": tool_events, "tool_records": tool_records}}
+                        return True
+                    return False
+
+                def execute_one(plan: dict[str, Any]) -> Iterator[dict[str, Any]]:
+                    if plan["repeated"]:
+                        result = ToolResult(ok=False, content={"error": "같은 도구와 인자가 반복되어 안전을 위해 중단했습니다."}, summary="같은 도구 요청이 반복되어 중단했습니다.")
+                        status = "denied"
+                        duration_ms = int((time.monotonic() - plan["started"]) * 1000)
+                    elif plan["argument_error"]:
+                        result = ToolResult(ok=False, content={"error": plan["argument_error"]}, summary="도구 인자가 올바르지 않습니다.")
+                        status = "error"
+                        duration_ms = int((time.monotonic() - plan["started"]) * 1000)
+                    elif plan["tool"] is None:
+                        result = ToolResult(ok=False, content={"error": "허용되지 않은 도구입니다."}, summary="허용되지 않은 도구 요청입니다.")
+                        status = "error"
+                        duration_ms = int((time.monotonic() - plan["started"]) * 1000)
+                    elif plan["risk"] != "read":
+                        if plan["tool"].request_approval is None:
+                            result = ToolResult(ok=False, content={"error": "승인 절차가 설정되지 않아 실행하지 않았습니다."}, summary="안전한 승인 절차가 없어 실행하지 않았습니다.")
+                            status = "denied"
+                            duration_ms = int((time.monotonic() - plan["started"]) * 1000)
+                        else:
+                            result, timeout_error, duration_ms, timed_out = _run_with_timeout(
+                                plan["tool"].request_approval, plan["tool_ctx"], plan["validated_args"]
+                            )
+                            if timeout_error or result is None:
+                                message = timeout_error or "도구 실행 중 오류가 발생했습니다."
+                                result = ToolResult(ok=False, content={"error": message}, summary=message)
+                                status = "timeout" if timed_out else "error"
+                            elif result.approval_id:
+                                status = "approval_pending"
+                            elif result.ok:
+                                status = "ok"
+                            else:
+                                status = "error"
+                    else:
+                        result, timeout_error, duration_ms, timed_out = _run_with_timeout(
+                            plan["tool"].run, plan["tool_ctx"], plan["validated_args"]
+                        )
+                        if timeout_error or result is None:
+                            message = timeout_error or "도구 실행 중 오류가 발생했습니다."
+                            result = ToolResult(ok=False, content={"error": message}, summary=message)
+                            status = "timeout" if timed_out else "error"
+                        else:
+                            status = "ok" if result.ok else "error"
+                    return (yield from finish_tool_call(plan, result, status, duration_ms))
+
+                def is_parallel_read(plan: dict[str, Any]) -> bool:
+                    return (
+                        not plan.get("skipped")
+                        and not plan.get("argument_error")
+                        and not plan.get("repeated")
+                        and plan.get("tool") is not None
+                        and plan.get("risk") == "read"
+                        # Google token refresh performs a DB write; keep it as a read barrier.
+                        and plan.get("name") != "calendar_list_events"
+                    )
+
+                position = 0
+                while position < len(plans):
+                    plan = plans[position]
+                    if plan.get("skipped"):
+                        audit_tool_cap()
+                        summary = "턴당 도구 호출 한도에 도달해 이 도구는 실행하지 않았습니다."
+                        display_name = plan["name"] or "unknown_tool"
+                        event_patch = {
+                            "id": plan["id"],
+                            "name": display_name,
+                            "step": tool_steps,
+                            "index": plan["index"],
+                            "ok": False,
+                            "summary": summary,
+                            "status": "skipped",
+                            "sources": [],
+                        }
+                        tool_events.append(dict(event_patch))
+                        record = {
+                            "id": secrets.token_hex(16),
+                            "call_id": plan["id"],
+                            "tool": display_name,
+                            "args_summary": "",
+                            "args_json": "{}",
+                            "result_summary": summary,
+                            "status": "skipped",
+                            "ok": False,
+                            "duration_ms": 0,
+                            "approval_id": None,
+                            "created_at": None,
+                            "event_json": json.dumps(event_patch, ensure_ascii=False, separators=(",", ":")),
+                        }
+                        tool_records.append(record)
+                        working.append({
+                            "role": "tool",
+                            "tool_call_id": plan["id"],
+                            "name": display_name,
+                            "content": json.dumps({"ok": False, "error": summary}, ensure_ascii=False),
+                        })
+                        yield {"event": "tool_result", "data": event_patch, "record": record, "tool_event": dict(event_patch)}
+                        position += 1
+                        continue
+
+                    if tool_concurrency > 1 and is_parallel_read(plan):
+                        end = position
+                        while end < len(plans) and is_parallel_read(plans[end]):
+                            end += 1
+                        batch = plans[position:end]
+                        # Publish invocation events in model order before any batch results.
+                        for batch_plan in batch:
+                            yield start_tool_call(batch_plan)
+                        outcomes = _run_read_batch(batch, tool_concurrency)
+                        # Each worker has a private context snapshot; merge untrusted provenance
+                        # only after the complete read batch and before the next barrier.
+                        ctx.untrusted_seen = ctx.untrusted_seen or any(
+                            result is not None and result.untrusted
+                            for result, _error, _duration, _timed_out in outcomes
+                        )
+                        for batch_plan, (result, timeout_error, duration_ms, timed_out) in zip(batch, outcomes):
+                            if timeout_error or result is None:
+                                message = timeout_error or "도구 실행 중 오류가 발생했습니다."
+                                result = ToolResult(ok=False, content={"error": message}, summary=message)
+                                status = "timeout" if timed_out else "error"
+                            else:
+                                status = "ok" if result.ok else "error"
+                            should_stop = yield from finish_tool_call(batch_plan, result, status, duration_ms)
+                            if should_stop:
+                                return
+                        position = end
+                        continue
+
+                    yield start_tool_call(plan)
+                    should_stop = yield from execute_one(plan)
+                    if should_stop:
                         return
+                    position += 1
 
                 tool_steps += 1
     except GeneratorExit:
