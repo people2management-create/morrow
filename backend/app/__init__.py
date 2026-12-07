@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -54,19 +55,49 @@ class SecurityHeadersMiddleware:
         await self.app(scope, receive, send_with_security_headers)
 
 
+def _configure_morrow_logging() -> None:
+    logger = logging.getLogger("morrow")
+    if logger.handlers:
+        return
+    configured_level = logging.getLevelName(os.getenv("LOG_LEVEL", "INFO").strip().upper())
+    level = configured_level if isinstance(configured_level, int) else logging.INFO
+    handler = logging.StreamHandler()
+    handler.setLevel(level)
+    logger.addHandler(handler)
+    logger.setLevel(level)
+    logger.propagate = False
+
+
 @asynccontextmanager
 async def lifespan(application: FastAPI):
+    _configure_morrow_logging()
     database.init_db()
     config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     config.GENERATED_DIR.mkdir(parents=True, exist_ok=True)
-    from app.services.rag import reindex_pending_documents
+    from app.services.rag import (
+        reindex_pending_documents,
+        start_backfill_scheduler,
+        stop_backfill_scheduler,
+        vector_store_available,
+    )
 
+    scheduler_started = start_backfill_scheduler()
+    vector_available = vector_store_available()
+    max_distance = config.rag_vector_max_distance()
+    logging.getLogger("morrow.rag").info(
+        "RAG startup: vector_store_available=%s embeddings_configured=%s max_distance=%s",
+        vector_available,
+        bool(config.embeddings_api_base()),
+        "off" if max_distance is None else max_distance,
+    )
     # Existing documents are backfilled without delaying API startup.
     task = asyncio.create_task(asyncio.to_thread(reindex_pending_documents))
     application.state.document_reindex_task = task
+    application.state.rag_backfill_scheduler_started = scheduler_started
     try:
         yield
     finally:
+        stop_backfill_scheduler()
         if not task.done():
             await task
 

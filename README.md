@@ -229,13 +229,24 @@ export GOOGLE_TOKEN_ENCRYPTION_KEY="$(.venv/bin/python -c 'from cryptography.fer
 | `RAG_CHUNK_OVERLAP` | `60` | 인접 청크의 겹침 크기. |
 | `RAG_TOP_K` | `6` | 기본 검색 결과 수. |
 | `RAG_FULLTEXT_MAX_CHARS` | `8000` | 이 길이 이하 문서는 전문을 문맥에 넣을 수 있습니다. |
+| `RAG_VECTOR_MAX_DISTANCE` | `1.0` | 정규화 L2 거리 상한. `off`, `none`, `disabled`는 필터를 끄며, 잘못된 값은 경고 후 `1.0`으로 처리합니다. |
+| `RAG_VECTOR_BACKFILL_LIMIT` | `50` | 한 번의 백필에서 처리할 최대 문서 수(1–1000). |
+| `RAG_BACKFILL_INTERVAL_SECONDS` | `600` | 누락 벡터 자동 백필 주기(초, 0–86400); `0`이면 주기 실행을 끕니다. |
+| `LOG_LEVEL` | `INFO` | `morrow` 로거에 핸들러가 없을 때만 적용하는 로그 레벨. 루트 로거 설정은 바꾸지 않습니다. |
 
 `POST /api/documents/{id}/reindex`로 색인을 재시도하고, `GET /api/documents/{id}/chunks`로 본인 문서의 색인 청크를 확인할 수 있습니다. `POST /api/search/documents`는 관련 발췌와 문서명·페이지 인용을 반환합니다. 업로드 성공은 임베딩 서비스의 가용성에 좌우되지 않습니다. 예시 환경 설정은 [`backend/.env.example`](backend/.env.example)을 참고하고, 임베딩 모델을 저장소에 커밋하지 마세요.
 
 #### Track A — RAG reliability
-검색 결과는 모델 문맥에 청크 전문(`RAG_CHUNK_MAX_CHARS`, 기본 2000자)을 전달하고, 출처 카드에는 질의어 중심의 약 300자 `snippet`만 표시합니다. 벡터 검색은 사용자·문서 접근 검사를 유지하면서 결과가 부족하면 KNN 후보 수를 두 배씩 늘려 `RAG_VECTOR_MAX_K`(기본 2000)까지 확인합니다. `RAG_VECTOR_MAX_DISTANCE`는 설정한 경우에만 먼 후보를 제외하며 기본은 비활성입니다. 이 작업환경에는 운영 스모크 코퍼스가 없어 권장 거리값을 측정하지 않았으므로, 해당 값을 정하기 전까지 비워 두세요.
+검색 결과는 모델 문맥에 청크 전문(`RAG_CHUNK_MAX_CHARS`, 기본 2000자)을 전달하고, 출처 카드에는 질의어 중심의 약 300자 `snippet`만 표시합니다. 벡터 검색은 사용자·문서 접근 검사를 유지하면서 결과가 부족하면 KNN 후보 수를 두 배씩 늘려 `RAG_VECTOR_MAX_K`(기본 2000)까지 확인합니다. `RAG_VECTOR_MAX_DISTANCE` 기본 `1.0`에서 후보 거리가 상한을 넘으면 더 먼 KNN을 재조회하지 않습니다. 거리가 상한 이내인데 다른 사용자·문서 필터로 후보가 줄어든 경우에는 기존처럼 후보를 확장합니다.
 
-질의 임베딩은 `EMBEDDINGS_QUERY_TIMEOUT`(기본 3초), 색인은 `EMBEDDINGS_INDEX_TIMEOUT`(기본 `EMBEDDINGS_TIMEOUT` 값, 기본 20초)을 사용합니다. 연속 실패 2회 후 기본 60초 동안 회로를 열어 질의에서 네트워크 호출 없이 FTS5로 대체하고, 이후 한 번의 복구 요청으로 회로를 닫습니다. 시작 로그에 sqlite-vec 사용 가능 여부가 남습니다. 임베딩 endpoint와 sqlite-vec이 모두 준비된 경우 시작 후 최대 `RAG_VECTOR_BACKFILL_LIMIT`(기본 50)개 문서의 누락 벡터를 백그라운드로 채웁니다. 로그에서 백필 결과를 확인하고, 한도 밖 문서는 계정별 `POST /api/documents/{id}/reindex`로 재색인하세요. 이 저장소의 CI는 `REQUIRE_SQLITE_VEC=1`로 설정해 sqlite-vec 테스트 누락을 실패로 처리합니다.
+질의 임베딩은 `EMBEDDINGS_QUERY_TIMEOUT`(기본 3초), 색인은 `EMBEDDINGS_INDEX_TIMEOUT`(기본 `EMBEDDINGS_TIMEOUT` 값, 기본 20초)을 사용합니다. 연속 실패 2회 후 기본 60초 동안 회로를 열어 질의에서 네트워크 호출 없이 FTS5로 대체하고, 이후 한 번의 복구 요청으로 회로를 닫습니다. 시작 시 `morrow` 로그에 벡터 저장소 사용 가능 여부, 임베딩 설정 여부, 거리 상한을 한 줄로 남깁니다. 임베딩 endpoint와 sqlite-vec이 준비되면 시작 백필에 더해 임베딩 회로 복구 때 비동기 백필을 예약하고, 기본 600초마다 누락 벡터를 다시 확인합니다. 문서 백필은 한 번에 하나만 실행되며 `RAG_VECTOR_BACKFILL_LIMIT`(기본 50)개까지만 시도합니다. 훅 예외는 다른 백필을 막지 않습니다. 한도 밖 문서는 계정별 `POST /api/documents/{id}/reindex`로 재색인할 수 있습니다. 이 저장소의 CI는 `REQUIRE_SQLITE_VEC=1`로 설정해 sqlite-vec 테스트 누락을 실패로 처리합니다.
+
+#### Track E — RAG 상태와 복구
+`GET /api/health`는 `vector_store.available`과 `embeddings.configured`/`embeddings.circuit`만 추가로 보여 줍니다. 주소, 모델 경로, 문서·청크 수는 노출하지 않습니다. `RAG_BACKFILL_INTERVAL_SECONDS=0`이면 주기 실행을 끄지만, 임베딩 회로 복구 때 예약되는 백필은 유지됩니다. `RAG_VECTOR_MAX_DISTANCE`는 `off`/`none`/`disabled`로 끌 수 있습니다.
+
+기본 거리 `1.0`의 근거는 로컬 bge-m3 Q8_0 임베딩의 **정규화 벡터 L2 거리** 실측입니다. 답이 있는 13개 질의의 정답 청크 거리는 최솟값 `0.778`, 중앙값 `0.914`, 최댓값 `0.969`였고, 답이 없는 8개 질의의 1위 거리는 최솟값 `0.933`, 중앙값 `1.106`, 최댓값 `1.227`이었습니다. `1.00`에서 정답은 `13/13` 유지되고 무관한 벡터 히트는 `1/8`이었습니다. 의역 8개는 top-6에서 `8/8`이었고, 제한을 끄면 `7/8`이었습니다. 다만 정답 최댓값과 임계값의 여유가 `0.03`뿐이며 표본도 작습니다. 실제 정답 최대 거리가 `1.0`에 가까워지면 `1.05`로 완화해 다시 측정하고, 임베딩 모델이나 양자화를 바꾼 뒤에도 재측정하세요.
+
+회로가 열린 동안 하이브리드 검색 대신 FTS5만 쓰는 것은 의도된 B9 동작입니다. 운영자는 `EMBEDDINGS_BREAKER_SECONDS`(기본 60초)와 `EMBEDDINGS_BREAKER_FAILURES`(기본 2회)로 회로 설정을 조정할 수 있습니다.
 
 ## 테스트 및 빌드
 

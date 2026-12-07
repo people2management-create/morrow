@@ -1,7 +1,9 @@
 """Runtime configuration for the backend package."""
 
+import logging
 import math
 import os
+import threading
 from pathlib import Path
 
 APP_DIR = Path(__file__).resolve().parents[1]
@@ -10,6 +12,10 @@ UPLOAD_DIR = Path(os.getenv("UPLOAD_DIR", str(APP_DIR / "data" / "uploads")))
 GENERATED_DIR = Path(os.getenv("GENERATED_IMAGE_DIR", str(APP_DIR / "data" / "generated")))
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 SESSION_DAYS = 14
+
+_logger = logging.getLogger("morrow.rag.config")
+_rag_distance_warning_lock = threading.Lock()
+_rag_distance_warning_emitted = False
 
 
 # --- Track C2: cookie sessions + CSRF ---
@@ -109,14 +115,27 @@ def rag_vector_max_k() -> int:
 
 
 def rag_vector_max_distance() -> float | None:
-    raw = os.getenv("RAG_VECTOR_MAX_DISTANCE", "").strip()
+    global _rag_distance_warning_emitted
+    raw = os.getenv("RAG_VECTOR_MAX_DISTANCE", "1.0").strip()
     if not raw:
+        return 1.0
+    if raw.lower() in {"off", "none", "disabled"}:
         return None
     try:
         value = float(raw)
-        return value if math.isfinite(value) and value >= 0 else None
+        if math.isfinite(value) and value >= 0:
+            return value
     except ValueError:
-        return None
+        pass
+    with _rag_distance_warning_lock:
+        if not _rag_distance_warning_emitted:
+            _rag_distance_warning_emitted = True
+            _logger.warning("invalid RAG_VECTOR_MAX_DISTANCE; using default 1.0")
+    return 1.0
+
+
+def rag_backfill_interval_seconds() -> int:
+    return _bounded_int("RAG_BACKFILL_INTERVAL_SECONDS", 600, 0, 86400)
 
 
 def rag_vector_backfill_limit() -> int:

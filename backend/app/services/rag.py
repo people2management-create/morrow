@@ -6,17 +6,33 @@ import re
 import secrets
 import sqlite3
 import threading
-from typing import Any
+import time
+from pathlib import Path
+from typing import Any, Callable
 
 from app import config
 from app.database import get_db
 from app.services.chunking import chunk_document
-from app.services.embeddings import embed_texts
+from app.services.embeddings import add_recovery_listener, circuit_state, embed_texts
 from app.shared import iso_now
 
 logger = logging.getLogger("morrow.rag")
 _FTS_TOKEN = re.compile(r"[\w]+", re.UNICODE)
 _VECTOR_TABLE = "document_chunk_vectors"
+_VECTOR_STORE_CACHE_TTL_SECONDS = 60.0
+_vector_store_cache_lock = threading.Lock()
+_vector_store_cache: tuple[str, float, bool] | None = None
+_document_backfill_lock = threading.Lock()
+_backfill_runner_lock = threading.Lock()
+_backfill_hooks_lock = threading.Lock()
+_backfill_hooks: list[Callable[[], int]] = []
+_warned_backfill_hooks: set[int] = set()
+_scheduled_backfill_lock = threading.Lock()
+_scheduled_backfill_thread: threading.Thread | None = None
+_scheduler_lock = threading.Lock()
+_periodic_stop_event: threading.Event | None = None
+_periodic_thread: threading.Thread | None = None
+_runtime_stopping = threading.Event()
 _warning_lock = threading.Lock()
 _warned: set[str] = set()
 
@@ -64,11 +80,35 @@ def _load_vector_store(conn: sqlite3.Connection, *, create: bool = False) -> boo
 
 
 def vector_store_available(conn: sqlite3.Connection | None = None) -> bool:
-    """Report whether sqlite-vec can be loaded on this connection."""
+    """Report sqlite-vec availability, caching standalone checks for 60 seconds."""
+    global _vector_store_cache
     if conn is not None:
         return _load_vector_store(conn)
-    with get_db() as owned_conn:
-        return _load_vector_store(owned_conn)
+    with _vector_store_cache_lock:
+        now = time.monotonic()
+        cache_key = str(Path(config.DB_PATH).resolve())
+        if (
+            _vector_store_cache is not None
+            and _vector_store_cache[0] == cache_key
+            and now < _vector_store_cache[1]
+        ):
+            return _vector_store_cache[2]
+        try:
+            with get_db() as owned_conn:
+                available = _load_vector_store(owned_conn)
+        except Exception as exc:
+            _warn_once(
+                "vector_store_check",
+                "sqlite-vec availability check failed; using FTS5 only (%s)",
+                type(exc).__name__,
+            )
+            available = False
+        _vector_store_cache = (
+            cache_key,
+            time.monotonic() + _VECTOR_STORE_CACHE_TTL_SECONDS,
+            available,
+        )
+        return available
 
 
 def _delete_vectors(
@@ -199,6 +239,16 @@ def index_document(document_id: str, user_id: str) -> dict[str, Any]:
 
 
 def backfill_missing_vectors(limit: int | None = None) -> int:
+    """Run one bounded document-vector backfill; concurrent calls return immediately."""
+    if not _document_backfill_lock.acquire(blocking=False):
+        return 0
+    try:
+        return _backfill_missing_vectors(limit)
+    finally:
+        _document_backfill_lock.release()
+
+
+def _backfill_missing_vectors(limit: int | None = None) -> int:
     """Reindex a bounded number of documents whose chunks lack vector rows."""
     requested_limit = config.rag_vector_backfill_limit() if limit is None else int(limit)
     max_documents = min(1000, max(1, requested_limit))
@@ -229,6 +279,122 @@ def backfill_missing_vectors(limit: int | None = None) -> int:
     return vectorized
 
 
+def register_backfill_hook(fn: Callable[[], int]) -> None:
+    """Register an additional best-effort backfill hook, such as G1 memory vectors."""
+    with _backfill_hooks_lock:
+        if not any(existing == fn for existing in _backfill_hooks):
+            _backfill_hooks.append(fn)
+
+
+def _run_backfill_hooks() -> None:
+    with _backfill_hooks_lock:
+        hooks = tuple(_backfill_hooks)
+    for hook in hooks:
+        try:
+            hook()
+        except Exception as exc:
+            hook_id = id(hook)
+            with _backfill_hooks_lock:
+                first_failure = hook_id not in _warned_backfill_hooks
+                _warned_backfill_hooks.add(hook_id)
+            if first_failure:
+                logger.warning("RAG backfill hook failed (%s)", type(exc).__name__)
+
+
+def _run_backfill_if_ready() -> bool:
+    if _runtime_stopping.is_set() or not config.embeddings_api_base():
+        return False
+    if circuit_state() in {"disabled", "open"} or not vector_store_available():
+        return False
+    if not _backfill_runner_lock.acquire(blocking=False):
+        return False
+    try:
+        if _runtime_stopping.is_set() or circuit_state() in {"disabled", "open"}:
+            return False
+        backfill_missing_vectors()
+        _run_backfill_hooks()
+        return True
+    finally:
+        _backfill_runner_lock.release()
+
+
+def _schedule_backfill() -> None:
+    global _scheduled_backfill_thread
+    if _runtime_stopping.is_set():
+        return
+    with _scheduled_backfill_lock:
+        if _scheduled_backfill_thread is not None and _scheduled_backfill_thread.is_alive():
+            return
+        worker = threading.Thread(
+            target=_run_backfill_if_ready,
+            name="rag-vector-backfill",
+            daemon=True,
+        )
+        _scheduled_backfill_thread = worker
+        worker.start()
+
+
+def _on_embedding_recovered() -> None:
+    """Recovery listeners must return quickly; the backfill runs on its own thread."""
+    _schedule_backfill()
+
+
+def _periodic_backfill_loop(stop_event: threading.Event, interval_seconds: int) -> None:
+    while not stop_event.wait(interval_seconds):
+        _run_backfill_if_ready()
+
+
+def start_backfill_scheduler() -> bool:
+    """Start the optional periodic daemon; a zero interval leaves it disabled."""
+    global _periodic_stop_event, _periodic_thread
+    interval_seconds = config.rag_backfill_interval_seconds()
+    with _scheduler_lock:
+        _runtime_stopping.clear()
+        if interval_seconds == 0:
+            return False
+        if _periodic_thread is not None and _periodic_thread.is_alive():
+            return True
+        stop_event = threading.Event()
+        thread = threading.Thread(
+            target=_periodic_backfill_loop,
+            args=(stop_event, interval_seconds),
+            name="rag-periodic-backfill",
+            daemon=True,
+        )
+        _periodic_stop_event = stop_event
+        _periodic_thread = thread
+        thread.start()
+        return True
+
+
+def stop_backfill_scheduler() -> None:
+    """Signal the periodic worker and let it exit promptly during app shutdown."""
+    global _periodic_stop_event, _periodic_thread
+    _runtime_stopping.set()
+    with _scheduler_lock:
+        stop_event = _periodic_stop_event
+        thread = _periodic_thread
+        if stop_event is not None:
+            stop_event.set()
+    if thread is not None and thread is not threading.current_thread():
+        thread.join(timeout=5.0)
+        if thread.is_alive():
+            logger.warning("periodic RAG backfill worker did not stop within 5 seconds")
+    with _scheduled_backfill_lock:
+        scheduled_worker = _scheduled_backfill_thread
+    if scheduled_worker is not None and scheduled_worker is not threading.current_thread():
+        scheduled_worker.join(timeout=5.0)
+        if scheduled_worker.is_alive():
+            logger.warning("recovery RAG backfill worker did not stop within 5 seconds")
+    with _scheduler_lock:
+        if _periodic_thread is thread and (thread is None or not thread.is_alive()):
+            _periodic_thread = None
+            _periodic_stop_event = None
+
+
+add_recovery_listener(_on_embedding_recovered)
+
+
 def reindex_pending_documents() -> None:
     """Best-effort startup reindex and asynchronous vector backfill."""
     try:
@@ -241,13 +407,8 @@ def reindex_pending_documents() -> None:
         for document_id, user_id in pending:
             index_document(str(document_id), str(user_id))
 
-        if config.embeddings_api_base() and vectors_available:
-            threading.Thread(
-                target=backfill_missing_vectors,
-                kwargs={"limit": config.rag_vector_backfill_limit()},
-                name="rag-vector-backfill",
-                daemon=True,
-            ).start()
+        if config.embeddings_api_base() and vectors_available and circuit_state() != "open":
+            _schedule_backfill()
     except Exception:
         logger.warning("startup document reindex did not complete", exc_info=True)
 
@@ -333,6 +494,12 @@ def search_documents(
                         "WHERE embedding MATCH ? AND k = ? ORDER BY distance",
                         (json.dumps(query_vectors[0], separators=(",", ":")), k),
                     ).fetchall()
+                    if not candidates:
+                        break
+                    farthest_distance = float(candidates[-1]["distance"])
+                    distance_cutoff_reached = (
+                        max_distance is not None and farthest_distance > max_distance
+                    )
                     if max_distance is not None:
                         candidates = [row for row in candidates if float(row["distance"]) <= max_distance]
                     candidate_ids = [str(row["chunk_id"]) for row in candidates]
@@ -341,7 +508,7 @@ def search_documents(
                         (str(row["chunk_id"]), float(row["distance"]))
                         for row in candidates if str(row["chunk_id"]) in allowed
                     ]
-                    if len(vector_rows) >= limit or k >= max_k:
+                    if len(vector_rows) >= limit or k >= max_k or distance_cutoff_reached:
                         break
                     next_k = min(k * 2, max_k)
                     if next_k <= k:
