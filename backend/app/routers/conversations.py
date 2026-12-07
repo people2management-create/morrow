@@ -3,6 +3,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Query
 from app import config
 from app.services.conversation_search import search_conversations
+from app.services.conversation_summary import compact_conversation
 from app.shared import *
 
 router = APIRouter()
@@ -70,6 +71,14 @@ def delete_conversation(conversation_id: str, user: dict[str, Any] = Depends(cur
         conn.execute("DELETE FROM conversations WHERE id=? AND user_id=?", (conversation_id, user["id"]))
         audit(conn, user["id"], "conversation.deleted", {"conversation_id": conversation_id})
     return {"status": "deleted"}
+
+
+@router.post("/api/conversations/{conversation_id}/compact")
+def compact_conversation_route(conversation_id: str, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    result = compact_conversation(conversation_id, str(user["id"]))
+    if result.get("status") == "not_found":
+        raise HTTPException(status_code=404, detail="대화를 찾을 수 없습니다.")
+    return result
 
 
 @router.get("/api/search/conversations")

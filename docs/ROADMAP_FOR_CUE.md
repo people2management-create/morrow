@@ -27,7 +27,7 @@
 | P1-3 PWA · 웹 푸시 | **대기** | — | 웨이브 5: 폰 확인 + P1-2 병합 뒤(`0018`). |
 | P1-4 일정 조회 도구화 · 메일 읽기 | **대기** | `/api/calendar/google-events`는 있으나 에이전트 도구가 아님. 메일 연동 없음. | P0-1의 `calendar_list_events`가 조회를 도구로 노출하는 첫 단계. 메일·충돌 검사 UI는 이 항목에서. 메일은 웨이브 5: 사용자 결정(OAuth 범위) + P1-7·P1-1 뒤(`0017`). |
 | P1-5 관측 · 평가 | **다음(진행 예정)** (웨이브 4, N5 뒤 병합) | `audit_log`만 있음. `llm_calls` 테이블·evals 하네스 없음. | **트랙 P1-5**: `0010` `llm_calls`·`/api/admin/metrics`·골든셋 40개+. |
-| P1-6 컨텍스트 Compact | **다음(진행 예정)** (웨이브 4, I3 뒤 병합) | 최근 메시지 12개 고정. | **트랙 P1-6**: `0013`, `CONTEXT_MAX_TOKENS` 기본 0(꺼짐). |
+| P1-6 컨텍스트 Compact | **코드 완료, 사용자 확인 대기** | 이번 PR (전용 브랜치 커밋) — `0013` 요약 저장, 예산 기반 압축, 수동 API/UI, 데이터 내보내기·삭제 연계. | 사용자 확인 대기. I3 merge 뒤 `main` rebase/merge 후 CI 재확인. |
 | P1-7 코드 실행 샌드박스 | **다음(진행 예정)** (웨이브 4, 도구 추가 트랙 중 첫째로 병합) | **H2 병합 완료로 시작 가능**(`ToolRisk`에 `execute` 추가; 루프는 `risk != "read"`를 이미 승인 경로로 보내므로 `agent_loop.py` 변경 없음; 예약 `0011`은 필요할 때만). 생성 코드를 서버에서 실행하지 않는 것이 현재 의도된 정책. Colima/Docker는 맥미니에 이미 있음(아래 실측). | **트랙 P1-7**(웨이브 4): 기본 `SANDBOX_ENABLED=false`. 이미지 준비·활성화는 사용자 결정. |
 | 판단 모델 벤치마크 (J1) | **다음(진행 예정)** (웨이브 4) | `docs/research/judge-model-proposal.md`(연구 제안서). 거리 1.0 vs Clef-flash vs bge-reranker-v2-m3 vs Qwen4 yes/no를 되풀이 실행하는 **오프라인 하네스**(운영 연결 없음). | **J1** 하네스 → 사용자가 Clef-flash를 맥미니에 노출한 뒤 실측 → 채택 결정 → J3(운영 연결, Cue 시작 금지). |
 | 답변 자체 점검 (J2) | **다음(진행 예정)** (웨이브 4, 설계·스텁만) | 배선 없는 `services/verifier.py` 스텁 + `docs/research/answer-verifier-design.md`, `AGENT_VERIFY=off` 기본. | 루프 배선(J2b)은 J1 결과 + N5·P1-5 병합 뒤(웨이브 5). |
