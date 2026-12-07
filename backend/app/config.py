@@ -47,3 +47,46 @@ def agent_tool_timeout() -> float:
         return min(180.0, max(1.0, float(os.getenv("AGENT_TOOL_TIMEOUT", "30"))))
     except ValueError:
         return 30.0
+
+
+def _bounded_int(name: str, default: int, minimum: int, maximum: int) -> int:
+    try:
+        return min(maximum, max(minimum, int(os.getenv(name, str(default)))))
+    except ValueError:
+        return default
+
+
+def rag_chunk_tokens() -> int:
+    return _bounded_int("RAG_CHUNK_TOKENS", 400, 1, 4000)
+
+
+def rag_chunk_overlap() -> int:
+    return min(_bounded_int("RAG_CHUNK_OVERLAP", 60, 0, 399), rag_chunk_tokens() - 1)
+
+
+def rag_top_k() -> int:
+    return _bounded_int("RAG_TOP_K", 6, 1, 20)
+
+
+def rag_fulltext_max_chars() -> int:
+    return _bounded_int("RAG_FULLTEXT_MAX_CHARS", 8000, 0, 100000)
+
+
+def embeddings_api_base() -> str | None:
+    value = os.getenv("EMBEDDINGS_API_BASE", "").strip()
+    return value.rstrip("/") or None
+
+
+def embeddings_model() -> str:
+    return os.getenv("EMBEDDINGS_MODEL", "bge-m3").strip() or "bge-m3"
+
+
+def embeddings_dim() -> int:
+    return _bounded_int("EMBEDDINGS_DIM", 1024, 1, 8192)
+
+
+def embeddings_timeout() -> float:
+    try:
+        return min(120.0, max(1.0, float(os.getenv("EMBEDDINGS_TIMEOUT", "20"))))
+    except ValueError:
+        return 20.0

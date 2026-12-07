@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app import config
 from app.database import get_db
+from app.services.rag import search_documents
 from app.shared import audit, iso_now, normalize_datetime, search_web
 from app.tools.base import Tool, ToolContext, ToolRegistry, ToolResult
 
@@ -28,6 +29,13 @@ class WebSearchArgs(StrictInput):
 
 class ReadDocumentArgs(StrictInput):
     document_id: str = Field(min_length=1, max_length=128, description="내 문서 목록에서 확인한 ID")
+    query: str | None = Field(default=None, min_length=1, max_length=12000, description="지정 문서 안에서 찾을 질문이나 키워드")
+
+
+class SearchDocumentsArgs(StrictInput):
+    query: str = Field(min_length=1, max_length=12000, description="업로드한 문서에서 찾을 질문이나 키워드")
+    document_ids: list[str] | None = Field(default=None, max_length=10, description="검색을 제한할 본인 문서 ID 목록")
+    top_k: int | None = Field(default=None, ge=1, le=20, description="반환할 상위 청크 수")
 
 
 class NoArgs(StrictInput):
@@ -185,19 +193,79 @@ def _run_web_search(_: ToolContext, args: dict[str, Any]) -> ToolResult:
 def _run_read_document(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     with get_db() as conn:
         row = conn.execute(
-            "SELECT id,file_name,mime_type,extracted_text,pages_json FROM documents WHERE id=? AND user_id=?",
+            "SELECT id,file_name,mime_type,extracted_text,pages_json,index_status FROM documents WHERE id=? AND user_id=?",
             (args["document_id"], ctx.user_id),
         ).fetchone()
     if not row:
         return _error("문서를 찾을 수 없거나 접근할 수 없습니다.")
-    text = str(row["extracted_text"] or "")[:14000]
+    text = str(row["extracted_text"] or "")
     if not text and str(row["mime_type"]).startswith("image/"):
         return _error("이미지 문서는 이 도구에서 텍스트로 읽을 수 없습니다. 이미지 탭의 기존 분석 기능을 사용해 주세요.")
+    query = str(args.get("query") or "").strip()
+    try:
+        pages = json.loads(row["pages_json"] or "[]")
+        if not isinstance(pages, list):
+            pages = []
+    except (TypeError, json.JSONDecodeError):
+        pages = []
+    if query:
+        hits = search_documents(query, ctx.user_id, [row["id"]], config.rag_top_k())
+        sources = []
+        for index, hit in enumerate(hits, 1):
+            hit["index"] = index
+            sources.append({
+                "kind": "document", "index": index, "document_id": hit["document_id"], "title": hit["title"],
+                "page": hit["page"], "chunk_number": hit["chunk_number"], "snippet": hit["snippet"],
+            })
+        if hits:
+            return _ok(
+                {"document_id": row["id"], "file_name": row["file_name"], "mode": "matches", "matches": hits},
+                f"{row['file_name']}에서 관련 문단 {len(hits)}개를 찾았습니다.", sources,
+            )
+        state = str(row["index_status"] or "pending")
+        note = "문서 색인이 아직 준비되지 않았습니다." if state in {"pending", "failed"} else "질문과 일치하는 문서 청크를 찾지 못했습니다."
+        return _ok(
+            {"document_id": row["id"], "file_name": row["file_name"], "mode": "matches", "matches": [], "index_status": state, "message": note},
+            note,
+        )
+
+    if len(text) <= config.rag_fulltext_max_chars():
+        page_sources = [
+            {"kind": "document", "index": index, "document_id": row["id"], "title": row["file_name"],
+             "page": page.get("page"), "snippet": str(page.get("text") or "")[:700]}
+            for index, page in enumerate((page for page in pages if str(page.get("text") or "").strip()), 1)
+        ]
+        if not page_sources and text:
+            page_sources = [{"kind": "document", "index": 1, "document_id": row["id"], "title": row["file_name"], "page": None, "snippet": text[:700]}]
+        return _ok(
+            {"document_id": row["id"], "file_name": row["file_name"], "mode": "full_text", "text": text},
+            f"{row['file_name']} 문서 전문을 읽었습니다.", page_sources,
+        )
+
+    try:
+        page_count = len(pages)
+    except TypeError:
+        page_count = 0
+    preview = text[:1500]
     return _ok(
-        {"document_id": row["id"], "file_name": row["file_name"], "text": text},
-        f"{row['file_name']} 문서의 텍스트를 읽었습니다.",
-        [{"kind": "document", "document_id": row["id"], "title": row["file_name"]}],
+        {"document_id": row["id"], "file_name": row["file_name"], "mode": "preview", "page_count": page_count, "preview": preview, "index_status": row["index_status"], "hint": "필요한 내용은 search_documents로 검색하거나 query를 지정해 다시 읽으세요."},
+        f"{row['file_name']}은 긴 문서라 미리보기만 제공했습니다. 필요한 내용을 검색해 주세요.",
+        [{"kind": "document", "index": 1, "document_id": row["id"], "title": row["file_name"], "page": None, "snippet": preview}],
     )
+
+
+def _run_search_documents(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    hits = search_documents(
+        str(args["query"]), ctx.user_id, args.get("document_ids"), args.get("top_k")
+    )
+    sources = []
+    for index, hit in enumerate(hits, 1):
+        hit["index"] = index
+        sources.append({
+            "kind": "document", "index": index, "document_id": hit["document_id"], "title": hit["title"],
+            "page": hit["page"], "chunk_number": hit["chunk_number"], "snippet": hit["snippet"],
+        })
+    return _ok(hits, f"문서에서 관련 청크 {len(hits)}개를 찾았습니다." if hits else "관련 문서 청크를 찾지 못했습니다.", sources)
 
 
 def _run_list_memories(ctx: ToolContext, _: dict[str, Any]) -> ToolResult:
@@ -310,8 +378,13 @@ def build_registry() -> ToolRegistry:
         ),
         Tool(
             "read_document",
-            "현재 사용자 본인의 업로드 문서를 읽습니다. 문서 ID가 있어야 합니다. 다른 계정 문서는 접근할 수 없습니다.",
+            "현재 사용자 본인의 업로드 문서를 읽습니다. 작은 문서는 전문, 긴 문서는 미리보기를 제공합니다. 긴 문서는 query를 지정해 읽거나 search_documents를 사용하세요. 다른 계정 문서는 접근할 수 없습니다.",
             _schema(ReadDocumentArgs), "read", _run_read_document, ReadDocumentArgs,
+        ),
+        Tool(
+            "search_documents",
+            "현재 사용자 본인의 업로드 문서를 검색해 관련 발췌와 페이지 인용을 반환합니다. 필요하면 document_ids로 범위를 제한하세요.",
+            _schema(SearchDocumentsArgs), "read", _run_search_documents, SearchDocumentsArgs,
         ),
         Tool(
             "list_memories",
@@ -354,6 +427,7 @@ def summarize_tool_args(name: str, args: dict[str, Any]) -> str:
     summaries = {
         "web_search": f"검색어: {str(args.get('query', ''))[:120]}",
         "read_document": "내 문서 읽기 요청",
+        "search_documents": f"문서 검색어: {str(args.get('query', ''))[:120]}",
         "list_memories": "저장된 기억 확인",
         "save_memory_proposal": "기억 저장 제안 (내용은 승인 목록에서 확인)",
         "calendar_list_events": "연결된 캘린더 일정 조회",
@@ -369,7 +443,9 @@ def sanitize_tool_args(name: str, args: dict[str, Any]) -> dict[str, Any]:
     if name == "web_search":
         return {"query": str(args.get("query", ""))[:120]}
     if name == "read_document":
-        return {"document_id": str(args.get("document_id", ""))[:128]}
+        return {"document_id": str(args.get("document_id", ""))[:128], **({"query": str(args.get("query", ""))[:120]} if args.get("query") else {})}
+    if name == "search_documents":
+        return {"query": str(args.get("query", ""))[:120], "document_ids": [str(value)[:128] for value in args.get("document_ids", [])[:10]], "top_k": args.get("top_k")}
     if name == "calendar_list_events":
         return {key: str(value)[:80] for key, value in args.items() if key in {"provider", "start_at", "end_at"} and value is not None}
     if name == "calendar_propose_event":
