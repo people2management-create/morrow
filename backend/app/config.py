@@ -303,3 +303,10 @@ def approval_ttl_minutes() -> int:
     if value < 0:
         return 1440
     return min(10080, value)
+
+
+# --- agent verify ---
+def agent_verify_mode() -> str:
+    """Answer verification is opt-in; unknown settings fail closed."""
+    value = os.getenv("AGENT_VERIFY", "off").strip().lower()
+    return value if value in {"off", "shadow", "on"} else "off"
