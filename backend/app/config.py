@@ -79,6 +79,23 @@ def agent_tool_timeout() -> float:
 def agent_tool_concurrency() -> int:
     return _bounded_int("AGENT_TOOL_CONCURRENCY", 1, 1, 8)
 
+# --- mcp ---
+def mcp_enabled() -> bool:
+    return os.getenv("MCP_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def mcp_stdio_allowed() -> bool:
+    return os.getenv("MCP_STDIO_ALLOWED", "0").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def agent_max_tools_exposed() -> int:
+    return _bounded_int("AGENT_MAX_TOOLS_EXPOSED", 12, 1, 100)
+
+
+def mcp_encryption_key() -> str | None:
+    value = os.getenv("MCP_ENCRYPTION_KEY", "").strip()
+    return value or None
+
 
 def _bounded_int(name: str, default: int, minimum: int, maximum: int) -> int:
     try:
