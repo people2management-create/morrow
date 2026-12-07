@@ -144,6 +144,16 @@ SQL
 
 마이그레이션 `0005_auth_hardening.sql`은 기존 계정에 `user` 역할을 추가하고 초대 테이블을 만듭니다. 마이그레이션 러너는 적용 전 SQLite 백업을 생성합니다. FastAPI API 응답에는 CSP를 적용하고, Swagger 문서는 보고 전용 CSP로 유지합니다. Next 응답도 인라인 스크립트와 스트리밍 호환성을 우선해 CSP를 보고 전용으로 시작합니다. 이 C1에는 쿠키·CSRF·프런트의 `localStorage` 토큰 제거는 포함되지 않습니다.
 
+### 세션 쿠키와 CSRF (Track C2)
+
+브라우저는 로그인 후 `morrow_session` HttpOnly 쿠키를 사용하고, 앱 시작 때 `/api/me`로 세션을 복원합니다. 변경 요청은 읽을 수 있는 `morrow_csrf` 쿠키 값과 같은 `X-CSRF-Token` 헤더를 요구합니다. 프런트는 세션 토큰을 `localStorage`에 저장하지 않으며, API·SSE·이미지 요청은 same-origin 쿠키 자격 증명을 사용합니다. 기존 외부 클라이언트의 Bearer 토큰 응답·인증은 `AUTH_ALLOW_BEARER=1`인 동안 유지됩니다.
+
+| 변수 | 기본값 | 설명 |
+|---|---|---|
+| `AUTH_COOKIE_SECURE` | `auto` | `auto`는 HTTPS 요청 또는 `X-Forwarded-Proto: https`에서 Secure 쿠키를 설정합니다. 로컬 HTTP는 비-Secure이며, `1` 또는 `0`으로 강제할 수 있습니다. |
+
+`POST/PUT/PATCH/DELETE` 쿠키 요청은 CSRF 헤더를 검증하고, Bearer 전용 요청과 GET은 이 검증에서 제외됩니다. 로그아웃은 서버 세션과 두 쿠키를 제거합니다. 배포 뒤 Tailscale `:8443`에서 로그인, 채팅 스트림, 이미지, 로그아웃을 실제 브라우저에서 확인해야 합니다.
+
 ### 이미지 생성
 
 `IMAGE_API_KEY`가 없으면 생성 API는 503을 주고 외부 호출을 하지 않습니다. 로컬 이미지 서버(예: stable-diffusion.cpp의 OpenAI 호환 엔드포인트)도 이 변수가 필요합니다. 서버가 키를 검사하지 않으면 자리 표시 문자열이면 됩니다. 클라우드 요금은 생성 버튼을 눌렀을 때만 발생할 수 있습니다.

@@ -12,6 +12,18 @@ MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 SESSION_DAYS = 14
 
 
+# --- Track C2: cookie sessions + CSRF ---
+def auth_cookie_secure(request) -> bool:
+    """Resolve the session cookie Secure flag, honoring HTTPS proxy headers in auto mode."""
+    value = os.getenv("AUTH_COOKIE_SECURE", "auto").strip().lower()
+    if value in {"1", "true", "yes", "on"}:
+        return True
+    if value in {"0", "false", "no", "off"}:
+        return False
+    forwarded_proto = request.headers.get("x-forwarded-proto", "").split(",", 1)[0].strip().lower()
+    return request.url.scheme.lower() == "https" or forwarded_proto == "https"
+
+
 def model_configured() -> bool:
     """A cloud key or explicit OpenAI-compatible base enables model calls."""
     return bool(os.getenv("OPENAI_API_KEY") or os.getenv("OPENAI_API_BASE") or os.getenv("OPENAI_BASE_URL"))
