@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import queue
 import re
 import secrets
 import sqlite3
 import threading
+import time
 import unicodedata
 from dataclasses import dataclass
+from datetime import timedelta
 from difflib import SequenceMatcher
 from typing import Any, Callable
 
@@ -16,6 +19,8 @@ import httpx
 
 from app import config
 from app.database import get_db
+from app.services import embeddings
+from app.services.memory_index import ensure_memory_vector_store
 from app.services.memory_search import search_memories
 from app.shared import _model_request, audit, model_configured, utc_now
 
@@ -184,9 +189,117 @@ def _daily_start() -> str:
     return utc_now().replace(hour=0, minute=0, second=0, microsecond=0).isoformat(timespec="seconds")
 
 
+def _proposal_dedup_targets(conn: sqlite3.Connection, user_id: str, limit: int) -> list[dict[str, str]]:
+    archived_since = (utc_now() - timedelta(days=30)).isoformat(timespec="seconds")
+    rows = conn.execute(
+        "SELECT content,target_kind FROM ("
+        "SELECT id,content,'pending' AS target_kind,created_at AS target_at,0 AS priority "
+        "FROM memories WHERE user_id=? AND status='proposed' "
+        "UNION ALL "
+        "SELECT id,content,'archived' AS target_kind,updated_at AS target_at,1 AS priority "
+        "FROM memories WHERE user_id=? AND status='archived' AND source=? AND updated_at>=?"
+        ") ORDER BY priority,target_at DESC,id LIMIT ?",
+        (user_id, user_id, _SOURCE, archived_since, limit),
+    ).fetchall()
+    return [{"content": str(row["content"]), "kind": str(row["target_kind"])} for row in rows]
+
+
+def _cosine_distance(left: list[float], right: list[float]) -> float:
+    if not left or len(left) != len(right):
+        return math.inf
+    left_norm = math.sqrt(sum(value * value for value in left))
+    right_norm = math.sqrt(sum(value * value for value in right))
+    if not left_norm or not right_norm:
+        return math.inf
+    cosine = sum(a * b for a, b in zip(left, right)) / (left_norm * right_norm)
+    return min(2.0, max(0.0, 1.0 - cosine))
+
+
+def _semantic_duplicate_targets(
+    user_id: str,
+    candidate_texts: list[str],
+    proposal_targets: list[dict[str, str]],
+    *,
+    threshold: float,
+    deadline: float,
+) -> dict[int, set[str]]:
+    """Compare candidate vectors to active vectors and a bounded proposal sample."""
+    if threshold <= 0 or not candidate_texts or not config.embeddings_api_base():
+        return {}
+    if embeddings.circuit_state() == "open":
+        return {}
+    remaining = deadline - time.monotonic()
+    query_timeout = config.embeddings_query_timeout()
+    if remaining <= 0 or query_timeout > remaining:
+        return {}
+
+    texts = [*candidate_texts, *(target["content"] for target in proposal_targets)]
+    try:
+        vectors = embeddings.embed_texts(texts, purpose="query")
+    except Exception as exc:
+        logger.warning("memory proposal dedup embedding failed (%s)", type(exc).__name__)
+        return {}
+    if not vectors or len(vectors) != len(texts) or time.monotonic() >= deadline:
+        return {}
+
+    candidate_vectors = vectors[:len(candidate_texts)]
+    target_vectors = vectors[len(candidate_texts):]
+    matches: dict[int, set[str]] = {}
+    earlier_candidates: list[list[float]] = []
+    try:
+        with get_db() as conn:
+            vector_store_ready = ensure_memory_vector_store(conn)
+            vector_table_exists = vector_store_ready and bool(conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_vectors'"
+            ).fetchone())
+            for index, vector in enumerate(candidate_vectors):
+                target_kinds: set[str] = set()
+                if vector_table_exists:
+                    try:
+                        row = conn.execute(
+                            "SELECT MIN(vec_distance_cosine(v.embedding, ?)) AS distance "
+                            "FROM memory_vectors v WHERE v.memory_id IN ("
+                            "SELECT m.id FROM memories m WHERE m.user_id=? AND m.status='active')",
+                            (json.dumps(vector, separators=(",", ":")), user_id),
+                        ).fetchone()
+                        if row is not None and row["distance"] is not None and float(row["distance"]) <= threshold:
+                            target_kinds.add("active")
+                    except sqlite3.Error:
+                        logger.warning("active memory vector dedup failed; using other dedup checks")
+                for target, target_vector in zip(proposal_targets, target_vectors):
+                    if _cosine_distance(vector, target_vector) <= threshold:
+                        target_kinds.add(target["kind"])
+                if any(_cosine_distance(vector, earlier) <= threshold for earlier in earlier_candidates):
+                    target_kinds.add("pending")
+                if target_kinds:
+                    matches[index] = target_kinds
+                else:
+                    earlier_candidates.append(vector)
+    except Exception as exc:
+        logger.warning("memory proposal vector comparison failed (%s)", type(exc).__name__)
+        return {}
+    return matches
+
+
+def _audit_semantic_dedup(task: ProposalTask, duplicate_targets: dict[int, set[str]]) -> None:
+    if not duplicate_targets:
+        return
+    details = {
+        "count": len(duplicate_targets),
+        "target_kinds": sorted({kind for kinds in duplicate_targets.values() for kind in kinds}),
+    }
+    try:
+        with get_db() as conn:
+            audit(conn, task.user_id, "memory.propose_deduped", details)
+    except Exception:
+        logger.warning("could not audit semantic memory proposal dedup")
+
+
 def _process_task(task: ProposalTask) -> None:
     if not config.memory_auto_propose_enabled() or _is_sensitive(task.user_message):
         return
+    deadline = time.monotonic() + config.memory_propose_timeout()
+    dedup_distance = config.memory_propose_dedup_distance()
     candidates = _extract_candidates(task.user_message)
     if not candidates:
         return
@@ -203,21 +316,42 @@ def _process_task(task: ProposalTask) -> None:
             "SELECT content FROM memories WHERE user_id=? AND status IN ('active','proposed')",
             (task.user_id,),
         ).fetchall()
+        proposal_targets = _proposal_dedup_targets(
+            conn, task.user_id, config.memory_propose_dedup_compare_max()
+        ) if dedup_distance > 0 else []
     existing_texts = [str(row["content"]) for row in existing_rows]
     max_daily = config.memory_propose_daily_max()
     if max_daily <= 0:
         return
 
+    string_candidates = []
     for candidate in candidates:
         text = candidate["content"]
         if _is_sensitive(text) or any(_similar(text, old) for old in existing_texts):
             continue
-        try:
-            similar_rows = search_memories(task.user_id, text, top_k=5)
-        except Exception:
-            logger.warning("memory proposal duplicate search failed")
-            raise
-        if any(_similar(text, str(row.get("content", ""))) for row in similar_rows):
+        if dedup_distance == 0:
+            try:
+                similar_rows = search_memories(task.user_id, text, top_k=5)
+            except Exception:
+                logger.warning("memory proposal duplicate search failed")
+                raise
+            if any(_similar(text, str(row.get("content", ""))) for row in similar_rows):
+                continue
+        string_candidates.append(candidate)
+    duplicate_targets = _semantic_duplicate_targets(
+        task.user_id,
+        [candidate["content"] for candidate in string_candidates],
+        proposal_targets,
+        threshold=dedup_distance,
+        deadline=deadline,
+    )
+    _audit_semantic_dedup(task, duplicate_targets)
+
+    for candidate_index, candidate in enumerate(string_candidates):
+        if candidate_index in duplicate_targets:
+            continue
+        text = candidate["content"]
+        if any(_similar(text, old) for old in existing_texts):
             continue
 
         memory_id = secrets.token_hex(16)
