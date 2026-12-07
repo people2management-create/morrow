@@ -153,9 +153,18 @@ def signup(payload: AuthInput, request: Request) -> dict[str, Any]:
 
     user_id = secrets.token_hex(16)
     now = iso_now()
+    encoded_password = password_hash(payload.password)
     invite_hash = hashlib.sha256(invite_code.encode()).hexdigest() if mode == "invite" else None
     try:
         with get_db() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            existing_user = conn.execute(
+                "SELECT 1 FROM users WHERE email=? COLLATE NOCASE LIMIT 1",
+                (email,),
+            ).fetchone()
+            if existing_user:
+                raise sqlite3.IntegrityError("normalized email already exists")
+
             if invite_hash:
                 invitation = conn.execute(
                     "SELECT 1 FROM signup_invites WHERE code_hash=? AND used_at IS NULL AND expires_at>?",
@@ -166,7 +175,7 @@ def signup(payload: AuthInput, request: Request) -> dict[str, Any]:
 
             conn.execute(
                 "INSERT INTO users(id,email,password_hash,created_at) VALUES(?,?,?,?)",
-                (user_id, email, password_hash(payload.password), now),
+                (user_id, email, encoded_password, now),
             )
             if invite_hash:
                 used = conn.execute(
@@ -201,7 +210,7 @@ def login(payload: AuthInput, request: Request) -> dict[str, Any]:
 
     with get_db() as conn:
         user = conn.execute(
-            "SELECT id,email,password_hash,memory_enabled FROM users WHERE email=?",
+            "SELECT id,email,password_hash,memory_enabled FROM users WHERE email=? COLLATE NOCASE",
             (email,),
         ).fetchone()
         if not user or not password_matches(payload.password, user["password_hash"]):

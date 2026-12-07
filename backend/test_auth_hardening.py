@@ -60,6 +60,22 @@ def login(client, email, password):
     return client.post("/api/auth/login", json={"email": email, "password": password})
 
 
+def test_legacy_mixed_case_email_can_login_without_allowing_duplicate_signup(client):
+    with sqlite3.connect(config.DB_PATH) as conn:
+        conn.execute(
+            "INSERT INTO users(id,email,password_hash,created_at) VALUES(?,?,?,?)",
+            ("legacy-user", "Legacy@Example.com", auth_routes.password_hash("correct-horse-42"), "2025-01-01T00:00:00+00:00"),
+        )
+
+    authenticated = login(client, "legacy@example.com", "correct-horse-42")
+    assert authenticated.status_code == 200
+    duplicate = client.post(
+        "/api/auth/signup",
+        json={"email": "legacy@example.com", "password": "another-password-98"},
+    )
+    assert duplicate.status_code == 409
+
+
 def test_login_sixth_failure_is_limited_and_lock_expires(client, clock):
     signup(client, "limit@example.com")
 
