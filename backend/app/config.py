@@ -276,6 +276,13 @@ def auth_allow_bearer() -> bool:
 def auth_rate_limit_failures() -> int:
     return _bounded_int("AUTH_RATE_LIMIT_FAILURES", 5, 1, 1000)
 
+# --- observability ---
+def log_prompts_enabled() -> bool:
+    """Prompt bodies are never persisted; this flag only permits a digest/length."""
+    return os.getenv("LOG_PROMPTS", "0").strip().lower() in {"1", "true", "yes", "on"}
+
+def metrics_range_days(default: int = 7) -> int:
+    return _bounded_int("METRICS_RANGE_DAYS", default, 1, 365)
 
 def auth_rate_limit_window_seconds() -> int:
     return _bounded_int("AUTH_RATE_LIMIT_WINDOW_SECONDS", 600, 1, 86400)

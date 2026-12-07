@@ -27,6 +27,7 @@ debug-browser.png
 mock-provider-demo.png
 
 .DS_Store
+backend/evals/judge_bench/out/
 
 # Example env files are tracked
 !.env.example

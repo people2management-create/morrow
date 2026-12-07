@@ -21,7 +21,8 @@ def health() -> dict[str, Any]:
     return {"status": "ok", "service": "personal-agent-mvp", "model_configured": configured, "google_calendar_configured": google_configured,
             "image_generation_configured": bool(os.getenv("IMAGE_API_KEY")), "provider_name": os.getenv("MODEL_PROVIDER_NAME", "로컬 모의 API" if is_mock else "OpenAI 호환 API" if configured else "내장 데모 응답"), "is_mock": is_mock,
             "vector_store": {"available": vector_store_available()},
-            "embeddings": {"configured": embeddings_configured, "circuit": circuit_state()}}
+            "embeddings": {"configured": embeddings_configured, "circuit": circuit_state()},
+            "reachability": {"model_configured": configured, "search_configured": True, "embeddings_configured": embeddings_configured}}
 
 @router.post("/api/orchestrator/run")
 def orchestrate_task(payload: OrchestratorInput, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:

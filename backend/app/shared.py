@@ -10,6 +10,7 @@ import os
 import re
 import secrets
 import sqlite3
+import time
 import zipfile
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
@@ -302,12 +303,26 @@ def call_model(messages: list[dict[str, Any]], image_paths: list[Path] | None = 
     if not model_configured():
         return None
     endpoint = "(unknown)"
+    started = time.monotonic()
     try:
         endpoint, headers, body = _model_request(messages, image_paths)
         response = httpx.post(endpoint, headers=headers, json=body, timeout=model_timeout())
         response.raise_for_status()
-        return response.json()["choices"][0]["message"]["content"]
+        payload = response.json()
+        content = payload["choices"][0]["message"]["content"]
+        usage = payload.get("usage") or {}
+        from app.services.metrics import record_llm_call
+        record_llm_call(model=str(body.get("model", "unknown")), purpose="chat",
+                        prompt_tokens=usage.get("prompt_tokens"), completion_tokens=usage.get("completion_tokens"),
+                        total_ms=int((time.monotonic() - started) * 1000), status="ok", prompt=messages)
+        return content
     except Exception as exc:
+        try:
+            from app.services.metrics import record_llm_call
+            record_llm_call(model=os.getenv("OPENAI_MODEL", "unknown"), purpose="chat",
+                            total_ms=int((time.monotonic() - started) * 1000), status="error", error=type(exc).__name__, prompt=messages)
+        except Exception:
+            pass
         logger.warning("model call to %s failed: %s: %s", endpoint, type(exc).__name__, exc)
         return None
 
