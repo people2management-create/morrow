@@ -327,6 +327,14 @@ def test_migration_0012_adds_persisted_memory_ids_and_idempotent_proposal_index(
     api.init_db()
     api.init_db()
     with sqlite3.connect(database_path) as conn:
+        applied_versions = [
+            row[0]
+            for row in conn.execute(
+                "SELECT version FROM schema_migrations WHERE version IN (7,12) ORDER BY version"
+            )
+        ]
+    assert applied_versions == [7, 12]
+    with sqlite3.connect(database_path) as conn:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(messages)")}
         assert "memory_ids_json" in columns
         assert conn.execute("SELECT memory_ids_json FROM messages").fetchall() == []
