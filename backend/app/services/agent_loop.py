@@ -28,6 +28,11 @@ def _agent_max_steps() -> int:
     return config.agent_max_steps()
 
 
+# Track B: total tool calls allowed in one turn.
+def _agent_max_tool_calls() -> int:
+    return config.agent_max_tool_calls()
+
+
 def _agent_tool_timeout() -> float:
     return config.agent_tool_timeout()
 
@@ -108,11 +113,16 @@ def _request_completion(
     registry: ToolRegistry,
     *,
     stream: bool,
+    allow_tools: bool = True,
     image_paths: list[Path] | None = None,
 ) -> dict[str, Any]:
     endpoint, headers, body = _model_request(messages, image_paths)
-    body["tools"] = registry.openai_tools()
-    body["tool_choice"] = "auto"
+    if allow_tools:
+        body["tools"] = registry.openai_tools()
+        body["tool_choice"] = "auto"
+    else:
+        body.pop("tools", None)
+        body.pop("tool_choice", None)
     body["stream"] = stream
     if stream:
         with client.stream("POST", endpoint, headers=headers, json=body) as response:
@@ -135,11 +145,16 @@ def _request_stream_completion(
     messages: list[dict[str, Any]],
     registry: ToolRegistry,
     *,
+    allow_tools: bool = True,
     image_paths: list[Path] | None = None,
 ) -> Iterator[dict[str, Any]]:
     endpoint, headers, body = _model_request(messages, image_paths)
-    body["tools"] = registry.openai_tools()
-    body["tool_choice"] = "auto"
+    if allow_tools:
+        body["tools"] = registry.openai_tools()
+        body["tool_choice"] = "auto"
+    else:
+        body.pop("tools", None)
+        body.pop("tool_choice", None)
     body["stream"] = True
     with client.stream("POST", endpoint, headers=headers, json=body) as response:
         response.raise_for_status()
@@ -239,6 +254,20 @@ def run_agent_loop(
     collected_sources: list[dict[str, Any]] = []
     seen_calls: set[str] = set()
     tool_steps = 0
+    tool_call_count = 0
+    tool_call_limit = _agent_max_tool_calls()
+    tool_cap_audited = False
+
+    def audit_tool_cap() -> None:
+        nonlocal tool_cap_audited
+        if not tool_cap_audited and tool_call_count >= tool_call_limit:
+            _audit(ctx.user_id, "agent.tool_cap_reached", {
+                "conversation_id": ctx.conversation_id,
+                "max_tool_calls": tool_call_limit,
+                "executed_tool_calls": tool_call_count,
+            })
+            tool_cap_audited = True
+
     selected_transport = transport if transport is not None else MODEL_TRANSPORT
 
     try:
@@ -251,6 +280,8 @@ def run_agent_loop(
     try:
         with client:
             while True:
+                allow_tools = tool_call_count < tool_call_limit
+                round_emitted_delta = False
                 try:
                     if stream:
                         response = {}
@@ -258,9 +289,11 @@ def run_agent_loop(
                             client,
                             working,
                             selected_registry,
+                            allow_tools=allow_tools,
                             image_paths=image_paths if tool_steps == 0 else None,
                         ):
                             if stream_event.get("event") == "delta":
+                                round_emitted_delta = True
                                 yield {"event": "delta", "data": {"text": stream_event["text"]}}
                             elif stream_event.get("event") == "complete":
                                 response = stream_event["response"]
@@ -270,6 +303,7 @@ def run_agent_loop(
                             working,
                             selected_registry,
                             stream=False,
+                            allow_tools=allow_tools,
                             image_paths=image_paths if tool_steps == 0 else None,
                         )
                 except Exception as exc:
@@ -309,6 +343,16 @@ def run_agent_loop(
                     yield {"event": "complete", "data": {"answer": answer, "sources": collected_sources, "tool_events": tool_events, "tool_records": tool_records}}
                     return
 
+                if round_emitted_delta and stream:
+                    yield {"event": "clear", "data": {"step": tool_steps, "reason": "tool_round"}}
+
+                if not allow_tools:
+                    audit_tool_cap()
+                    answer = f"턴당 도구 호출 한도({tool_call_limit}회)에 도달해 추가 도구 실행을 중단했습니다. 지금까지 확인한 결과를 바탕으로 답변해 주세요."
+                    yield from _completion_events(answer, stream=stream)
+                    yield {"event": "complete", "data": {"answer": answer, "sources": collected_sources, "tool_events": tool_events, "tool_records": tool_records}}
+                    return
+
                 if tool_steps >= _agent_max_steps():
                     answer = f"도구 호출이 최대 반복 횟수({_agent_max_steps()}회)에 도달해 여기서 멈췄습니다. 필요한 내용을 더 구체적으로 나누어 요청해 주세요."
                     yield from _completion_events(answer, stream=stream)
@@ -333,6 +377,8 @@ def run_agent_loop(
                         },
                     })
 
+                remaining_tool_calls = max(0, tool_call_limit - tool_call_count)
+                executable_call_count = min(len(normalized_calls), remaining_tool_calls)
                 assistant_content = response.get("content") or None
                 working.append({"role": "assistant", "content": assistant_content, "tool_calls": normalized_calls})
                 repeated = False
@@ -340,6 +386,52 @@ def run_agent_loop(
                     function = call["function"]
                     call_id = call["id"]
                     name = function["name"]
+
+                    if index >= executable_call_count:
+                        audit_tool_cap()
+                        summary = "턴당 도구 호출 한도에 도달해 이 도구는 실행하지 않았습니다."
+                        event_patch = {
+                            "id": call_id,
+                            "name": name or "unknown_tool",
+                            "step": tool_steps,
+                            "index": index,
+                            "ok": False,
+                            "summary": summary,
+                            "status": "skipped",
+                            "sources": [],
+                        }
+                        tool_events.append(dict(event_patch))
+                        record = {
+                            "id": secrets.token_hex(16),
+                            "call_id": call_id,
+                            "tool": name or "unknown_tool",
+                            "args_summary": "",
+                            "args_json": "{}",
+                            "result_summary": summary,
+                            "status": "skipped",
+                            "ok": False,
+                            "duration_ms": 0,
+                            "approval_id": None,
+                            "created_at": None,
+                            "event_json": json.dumps(event_patch, ensure_ascii=False, separators=(",", ":")),
+                        }
+                        tool_records.append(record)
+                        working.append({
+                            "role": "tool",
+                            "tool_call_id": call_id,
+                            "name": name or "unknown_tool",
+                            "content": json.dumps({"ok": False, "error": summary}, ensure_ascii=False),
+                        })
+                        yield {
+                            "event": "tool_result",
+                            "data": event_patch,
+                            "record": record,
+                            "tool_event": dict(event_patch),
+                        }
+                        continue
+
+                    tool_call_count += 1
+                    audit_tool_cap()
                     args, argument_error = _parse_arguments(function.get("arguments"))
                     try:
                         tool = selected_registry.get(name)
@@ -412,7 +504,10 @@ def run_agent_loop(
                             if enriched.get("kind") == "web":
                                 enriched["index"] = sum(1 for item in collected_sources if item.get("kind") == "web") + 1
                             collected_sources.append(enriched)
-                    safe_args = sanitize_tool_args(name, validated_args or args)
+                    sanitized_args = validated_args or args
+                    if name == "search_documents" and isinstance(sanitized_args, dict) and sanitized_args.get("document_ids") is None:
+                        sanitized_args = {**sanitized_args, "document_ids": []}
+                    safe_args = sanitize_tool_args(name, sanitized_args)
                     record = {
                         "id": trace_id,
                         "call_id": call_id,

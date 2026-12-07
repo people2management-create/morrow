@@ -449,6 +449,7 @@ def test_agent_stream_no_tool_answer_is_not_generated_again(tmp_path, monkeypatc
     assert response.status_code == 200
     events = parse_sse(response.text)
     assert [name for name, _ in events] == ["meta", "delta", "delta", "done"]
+    assert not any(name == "clear" for name, _ in events)
     assert events[-1][1]["message"]["content"] == "2입니다"
     assert len(requests) == 1 and legacy_calls == []
     assert not any(row["action"] == "agent.fallback" for row in client.get("/api/audit", headers=headers).json())
@@ -504,6 +505,88 @@ def test_agent_stream_emits_tool_events_in_compatible_order_and_saves_them(tmp_p
     assert [data["text"] for name, data in events if name == "delta"] == ["서울 시각을 확인했습니다."]
     assert events[-1][1]["message"]["content"] == "서울 시각을 확인했습니다."
     assert events[-1][1]["message"]["tool_events"][0]["name"] == "current_time"
+
+
+def test_agent_stream_clears_provisional_text_before_tool_events_and_saved_answer(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    headers = signup(client)
+    monkeypatch.setenv("AGENT_MODE", "auto")
+    monkeypatch.setenv("OPENAI_API_BASE", "http://fake-model.test/v1")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-test-key")
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content))
+        if len(requests) == 1:
+            body = 'data: {"choices":[{"delta":{"content":"현재 시각을 확인한 뒤 답하겠습니다."}}]}\n\n'
+            body += 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_clear","type":"function","function":{"name":"current_time","arguments":"{}"}}]}}]}\n\n'
+        else:
+            body = 'data: {"choices":[{"delta":{"content":"현재 시각을 확인했습니다."}}]}\n\n'
+        return httpx.Response(200, text=body + "data: [DONE]\n\n", headers={"content-type": "text/event-stream"}, request=request)
+
+    agent_loop.MODEL_TRANSPORT = httpx.MockTransport(handler)
+    response = client.post("/api/chat/stream", headers=headers, json={"content": "지금 시각을 알려줘"})
+    assert response.status_code == 200
+    events = parse_sse(response.text)
+    names = [name for name, _ in events]
+    assert names == ["meta", "delta", "clear", "tool_call", "tool_result", "delta", "done"]
+    clear = next(data for name, data in events if name == "clear")
+    assert clear == {"step": 0, "reason": "tool_round"}
+    assert events[-1][1]["message"]["content"] == "현재 시각을 확인했습니다."
+    conversation_id = next(data["conversation_id"] for name, data in events if name == "meta")
+    saved = client.get(f"/api/conversations/{conversation_id}/messages", headers=headers).json()
+    assert saved[-1]["content"] == "현재 시각을 확인했습니다."
+    assert "현재 시각을 확인한 뒤" not in saved[-1]["content"]
+
+
+def test_agent_document_tool_sources_reach_done_message_for_source_cards(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    headers = signup(client)
+    monkeypatch.setenv("AGENT_MODE", "auto")
+    monkeypatch.setenv("OPENAI_API_BASE", "http://fake-model.test/v1")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-test-key")
+    hit = {
+        "document_id": "fixture-document",
+        "title": "현장 기록.pdf",
+        "page": 4,
+        "chunk_number": 2,
+        "snippet": "점검 결과는 기준 범위 안에 있었습니다.",
+        "score": 0.02,
+    }
+    monkeypatch.setattr("app.tools.builtin.search_documents", lambda query, user_id, document_ids=None, top_k=None: [dict(hit)])
+    monkeypatch.setattr(chat_routes, "search_web", lambda *args, **kwargs: [])
+    requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(json.loads(request.content))
+        if len(requests) == 1:
+            call = tool_call("search_documents", {"query": "점검 결과"}, "call_document_source")
+            fragment = {"choices": [{"delta": {"tool_calls": [{"index": 0, **call}]}}]}
+        else:
+            fragment = {"choices": [{"delta": {"content": "문서에는 점검 결과가 기준 범위 안이었다고 적혀 있습니다."}}]}
+        body = "data: " + json.dumps(fragment, ensure_ascii=False) + "\n\ndata: [DONE]\n\n"
+        return httpx.Response(200, text=body, headers={"content-type": "text/event-stream"}, request=request)
+
+    agent_loop.MODEL_TRANSPORT = httpx.MockTransport(handler)
+    response = client.post("/api/chat/stream", headers=headers, json={"content": "문서에서 점검 결과를 찾아줘"})
+    assert response.status_code == 200
+    events = parse_sse(response.text)
+    tool_result = next(data for name, data in events if name == "tool_result")
+    done_message = next(data["message"] for name, data in events if name == "done")
+    expected = {
+        "kind": "document",
+        "index": 1,
+        "document_id": "fixture-document",
+        "title": "현장 기록.pdf",
+        "page": 4,
+        "chunk_number": 2,
+        "snippet": "점검 결과는 기준 범위 안에 있었습니다.",
+    }
+    assert tool_result["sources"] == [expected]
+    assert done_message["sources"] == [expected]
+    conversation_id = next(data["conversation_id"] for name, data in events if name == "meta")
+    saved = client.get(f"/api/conversations/{conversation_id}/messages", headers=headers).json()
+    assert saved[-1]["sources"] == [expected]
 
 
 def test_agent_streams_text_before_upstream_response_finishes(monkeypatch):
@@ -629,6 +712,72 @@ def test_registry_repeated_call_and_max_step_limits(tmp_path, monkeypatch):
     answer = next(event["data"]["answer"] for event in events if event["event"] == "complete")
     assert "최대 반복 횟수(1회)" in answer
     assert count["calls"] == 1
+
+
+def test_agent_tool_call_cap_skips_overflow_and_forces_tool_free_final_request(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    headers = signup(client)
+    user_id = client.get("/api/me", headers=headers).json()["id"]
+    monkeypatch.setenv("AGENT_MAX_TOOL_CALLS", "3")
+    monkeypatch.setenv("OPENAI_API_BASE", "http://fake-model.test/v1")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-test-key")
+
+    class CountArgs(BaseModel):
+        value: int
+
+    executed: list[int] = []
+
+    def count_tool(ctx, args):
+        executed.append(args["value"])
+        return ToolResult(True, {"value": args["value"]}, "계산 완료")
+
+    registry = ToolRegistry()
+    registry.register(Tool("count_tool", "test", CountArgs.model_json_schema(), "read", count_tool, CountArgs))
+    requests = []
+    call_ids = ["cap-1", "cap-2", "cap-3", "cap-skipped"]
+
+    def handler(body):
+        requests.append(body)
+        if len(requests) == 1:
+            return completion(tool_calls=[
+                tool_call("count_tool", {"value": value}, call_id)
+                for value, call_id in enumerate(call_ids, 1)
+            ])
+        assert "tools" not in body and "tool_choice" not in body
+        tool_messages = {message["tool_call_id"]: json.loads(message["content"]) for message in body["messages"] if message["role"] == "tool"}
+        assert set(tool_messages) == set(call_ids)
+        assert tool_messages["cap-skipped"]["ok"] is False
+        assert "호출 한도" in tool_messages["cap-skipped"]["error"]
+        return completion("허용된 결과를 정리했습니다.")
+
+    agent_loop.MODEL_TRANSPORT = fake_transport(handler)
+    events = list(agent_loop.run_agent_loop(
+        [{"role": "user", "content": "네 번 계산해줘"}],
+        ToolContext(user_id, "cap-conversation"),
+        registry=registry,
+    ))
+
+    assert executed == [1, 2, 3]
+    assert len(requests) == 2
+    assert next(event["data"]["answer"] for event in events if event["event"] == "complete") == "허용된 결과를 정리했습니다."
+    skipped = next(event for event in events if event["event"] == "tool_result" and event["data"]["id"] == "cap-skipped")
+    assert skipped["data"]["ok"] is False and skipped["data"]["status"] == "skipped"
+    audit = next(row for row in client.get("/api/audit", headers=headers).json() if row["action"] == "agent.tool_cap_reached")
+    assert audit["details"]["max_tool_calls"] == 3
+    assert audit["details"]["executed_tool_calls"] == 3
+
+
+def test_agent_max_tool_calls_config_boundaries_and_invalid_default(monkeypatch):
+    monkeypatch.setenv("AGENT_MAX_TOOL_CALLS", "1")
+    assert config.agent_max_tool_calls() == 1
+    monkeypatch.setenv("AGENT_MAX_TOOL_CALLS", "40")
+    assert config.agent_max_tool_calls() == 40
+    monkeypatch.setenv("AGENT_MAX_TOOL_CALLS", "0")
+    assert config.agent_max_tool_calls() == 1
+    monkeypatch.setenv("AGENT_MAX_TOOL_CALLS", "41")
+    assert config.agent_max_tool_calls() == 40
+    monkeypatch.setenv("AGENT_MAX_TOOL_CALLS", "not-a-number")
+    assert config.agent_max_tool_calls() == 12
 
 
 def test_agent_environment_defaults_fail_closed(monkeypatch):

@@ -256,10 +256,10 @@ def stream_chat(payload: ChatInput, user: dict[str, Any] = Depends(current_user)
                         text = str(data.get("text", ""))
                         if text:
                             parts.append(text); yield sse("delta", {"text": text})
-                    elif name in {"tool_call", "tool_result", "approval_required"}:
-                        if name == "tool_call":
+                    elif name in {"clear", "tool_call", "tool_result", "approval_required"}:
+                        if name in {"clear", "tool_call"}:
                             # A stream may begin with text before the provider reveals this is a tool round.
-                            # Discard that provisional text from the saved answer; the UI also clears it.
+                            # Discard provisional text from the saved answer; the UI also clears it.
                             parts.clear()
                         if name == "tool_result":
                             if isinstance(event.get("tool_event"), dict):
