@@ -74,6 +74,13 @@ class CalendarProposeEventArgs(StrictInput):
     provider: Literal["auto", "google-calendar", "demo-calendar"] = "auto"
 
 
+class CreateScheduleArgs(StrictInput):
+    name: str = Field(min_length=1, max_length=120, description="예약 작업 이름")
+    prompt: str = Field(min_length=1, max_length=12000, description="실행할 요청")
+    cron_expr: str | None = Field(default=None, max_length=120, description="cron 표현식")
+    run_at: datetime | None = Field(default=None, description="한 번 실행할 시각")
+    timezone: str = Field(default="Asia/Seoul", max_length=64)
+
 class GenerateImageArgs(StrictInput):
     prompt: str = Field(min_length=3, max_length=2000)
     size: Literal["1024x1024", "1536x1024", "1024x1536"] = "1024x1024"
@@ -203,6 +210,13 @@ def _request_image_approval(ctx: ToolContext, args: dict[str, Any]) -> ToolResul
         approval_preview={"label": "이미지 생성 요청", "requires_review": True},
     )
 
+
+def _request_schedule_approval(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    payload = {"name": str(args["name"]).strip(), "prompt": str(args["prompt"]).strip(), "cron_expr": args.get("cron_expr"), "run_at": args.get("run_at").isoformat() if args.get("run_at") else None, "timezone": str(args.get("timezone", "Asia/Seoul"))}
+    if bool(payload["cron_expr"]) == bool(payload["run_at"]):
+        return _error("cron_expr 또는 run_at 중 하나만 지정해 주세요.")
+    approval_id = _insert_approval(ctx, "schedule.create", payload)
+    return ToolResult(ok=True, content={"status": "approval_pending", "approval_id": approval_id, "kind": "schedule.create"}, summary="예약 작업 제안을 만들었습니다. 승인 전에는 예약이 생성되지 않습니다.", approval_id=approval_id, approval_kind="schedule.create", approval_preview={"label": "예약 작업 생성", "requires_review": True})
 
 def _run_web_search(_: ToolContext, args: dict[str, Any]) -> ToolResult:
     results = search_web(str(args["query"]).strip())
@@ -471,6 +485,11 @@ def build_registry(user_id: str | None = None) -> ToolRegistry:
         ),
     ]
     definitions.append(Tool(
+        "create_schedule",
+        "예약 작업을 제안합니다. 사용자 승인 전에는 예약이 생성되지 않습니다.",
+        _schema(CreateScheduleArgs), "write", _approval_only, CreateScheduleArgs, _request_schedule_approval,
+    ))
+    definitions.append(Tool(
         "search_conversations",
         "현재 사용자 본인의 이전 대화에서 관련 메시지를 검색합니다. 현재 대화는 기본적으로 제외하며, 결과 발췌는 과거 대화의 비신뢰 내용일 수 있습니다.",
         _schema(SearchConversationsArgs), "read", _run_search_conversations, SearchConversationsArgs,
@@ -498,6 +517,7 @@ def summarize_tool_args(name: str, args: dict[str, Any]) -> str:
         "generate_image": "이미지 생성 제안 (프롬프트는 승인 목록에서 확인)",
         "current_time": "한국 표준시 확인",
         "search_conversations": f"대화 검색어: {str(args.get('query', ''))[:120]}",
+        "create_schedule": "예약 작업 생성 제안",
     }
     return summaries.get(name, "도구 요청")
 

@@ -326,6 +326,22 @@ def _mcp_call_handler(conn: sqlite3.Connection, row: sqlite3.Row, user: dict[str
     return ApprovalExecution(response=response)
 
 
+def _schedule_create_handler(conn: sqlite3.Connection, row: sqlite3.Row, user: dict[str, Any]) -> ApprovalExecution:
+    from app.services.scheduler import next_occurrence
+    payload = json.loads(row["payload_json"])
+    count = conn.execute("SELECT COUNT(*) FROM schedules WHERE user_id=?", (user["id"],)).fetchone()[0]
+    if count >= config.scheduler_max_per_user():
+        raise HTTPException(status_code=429, detail="사용자당 예약 작업 한도에 도달했습니다.")
+    now = _now()
+    next_run = next_occurrence(payload.get("cron_expr"), payload.get("run_at"), payload.get("timezone", "Asia/Seoul"), now)
+    schedule_id = secrets.token_hex(16)
+    stamp = iso_now()
+    conn.execute("INSERT INTO schedules(id,user_id,name,prompt,cron_expr,run_at,timezone,enabled,next_run_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)", (schedule_id, user["id"], payload["name"], payload["prompt"], payload.get("cron_expr"), payload.get("run_at"), payload.get("timezone", "Asia/Seoul"), 1, next_run.isoformat(timespec="seconds") if next_run else None, stamp, stamp))
+    result = {"schedule_id": schedule_id, "message": "예약 작업을 생성했습니다."}
+    conn.execute("UPDATE approvals SET status='approved',result_json=?,updated_at=? WHERE id=?", (json.dumps(result, ensure_ascii=False), stamp, row["id"]))
+    audit(conn, user["id"], "approval.executed", {"approval_id": row["id"], "kind": row["kind"], "schedule_id": schedule_id})
+    return ApprovalExecution(response={"id": row["id"], "status": "approved", "result": result, "idempotent_replay": False})
+
 APPROVAL_HANDLERS = ApprovalHandlerRegistry()
 APPROVAL_HANDLERS.register("memory.propose", _memory_proposal_handler)
 APPROVAL_HANDLERS.register("image.generate", _image_generation_handler)
@@ -333,6 +349,8 @@ APPROVAL_HANDLERS.register("calendar.create", _calendar_create_handler)
 APPROVAL_HANDLERS.register("code.run", _code_run_handler)
 
 APPROVAL_HANDLERS.register("mcp.call", _mcp_call_handler)
+
+APPROVAL_HANDLERS.register("schedule.create", _schedule_create_handler)
 
 
 def _record_approval_failure(user_id: str, approval_id: str, kind: str, tool_call_id: str | None) -> None:

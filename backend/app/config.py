@@ -22,6 +22,18 @@ _auto_approve_warning_emitted = False
 
 
 # --- Track C2: cookie sessions + CSRF ---
+# --- scheduler ---
+def scheduler_enabled() -> bool:
+    return os.getenv("SCHEDULER_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+def scheduler_tick_seconds() -> int:
+    return _bounded_int("SCHEDULER_TICK_SECONDS", 30, 1, 3600)
+def scheduler_max_per_user() -> int:
+    return _bounded_int("SCHEDULER_MAX_PER_USER", 20, 1, 1000)
+def scheduler_missed_policy() -> str:
+    value = os.getenv("SCHEDULER_MISSED_POLICY", "skip").strip().lower()
+    return value if value in {"skip", "run_once"} else "skip"
+def scheduler_timeout_seconds() -> float:
+    return _bounded_float("SCHEDULER_TIMEOUT_SECONDS", 120.0, 1.0, 900.0)
 def auth_cookie_secure(request) -> bool:
     """Resolve the session cookie Secure flag, honoring HTTPS proxy headers in auto mode."""
     value = os.getenv("AUTH_COOKIE_SECURE", "auto").strip().lower()
