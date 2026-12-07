@@ -135,7 +135,11 @@ def rag_vector_max_distance() -> float | None:
 
 
 def rag_backfill_interval_seconds() -> int:
-    return _bounded_int("RAG_BACKFILL_INTERVAL_SECONDS", 600, 0, 86400)
+    return _bounded_int("RAG_BACKFILL_INTERVAL_SECONDS", 180, 0, 86400)
+
+
+def rag_backfill_probe_max_seconds() -> int:
+    return _bounded_int("RAG_BACKFILL_PROBE_MAX_SECONDS", 600, 1, 86400)
 
 
 def rag_vector_backfill_limit() -> int:
