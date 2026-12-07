@@ -223,6 +223,16 @@ def memory_propose_daily_max() -> int:
     return _bounded_int("MEMORY_PROPOSE_DAILY_MAX", 10, 0, 100)
 
 
+def memory_propose_dedup_distance() -> float:
+    """Conservative cosine-distance threshold; zero disables semantic deduplication."""
+    return _bounded_float("MEMORY_PROPOSE_DEDUP_DISTANCE", 0.18, 0.0, 2.0)
+
+
+def memory_propose_dedup_compare_max() -> int:
+    """Maximum pending and recently archived proposals embedded per task."""
+    return _bounded_int("MEMORY_PROPOSE_DEDUP_COMPARE_MAX", 20, 1, 100)
+
+
 # --- conversation search ---
 def conversation_search_default_limit() -> int:
     return 8
