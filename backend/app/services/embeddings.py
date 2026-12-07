@@ -12,6 +12,7 @@ import httpx
 from app import config
 
 logger = logging.getLogger("morrow.rag.embeddings")
+CircuitState = Literal["closed", "open", "half_open"]
 
 
 class _CircuitBreaker:
@@ -23,6 +24,7 @@ class _CircuitBreaker:
         self._failures = 0
         self._opened_until: float | None = None
         self._probe_in_flight = False
+        self._recovery_listeners: list[Callable[[], None]] = []
 
     def allow_request(self) -> bool:
         with self._lock:
@@ -34,11 +36,33 @@ class _CircuitBreaker:
             self._probe_in_flight = True
             return True
 
+    def state(self) -> CircuitState:
+        """Return the local breaker state without making a provider request."""
+        with self._lock:
+            if self._opened_until is None:
+                return "closed"
+            if self._clock() < self._opened_until:
+                return "open"
+            return "half_open"
+
+    def add_recovery_listener(self, fn: Callable[[], None]) -> None:
+        with self._lock:
+            if not any(listener == fn for listener in self._recovery_listeners):
+                self._recovery_listeners.append(fn)
+
     def record_success(self) -> None:
         with self._lock:
+            recovered = self._opened_until is not None
             self._failures = 0
             self._opened_until = None
             self._probe_in_flight = False
+            listeners = tuple(self._recovery_listeners) if recovered else ()
+        # Listeners may schedule work; never run them while holding the breaker lock.
+        for listener in listeners:
+            try:
+                listener()
+            except Exception as exc:
+                logger.warning("embedding recovery listener failed (%s)", type(exc).__name__)
 
     def record_failure(self) -> None:
         with self._lock:
@@ -55,6 +79,18 @@ class _CircuitBreaker:
 
 
 _breaker = _CircuitBreaker()
+
+
+def circuit_state() -> Literal["closed", "open", "half_open", "disabled"]:
+    """Return breaker state without network I/O; unconfigured providers are disabled."""
+    if not config.embeddings_api_base():
+        return "disabled"
+    return _breaker.state()
+
+
+def add_recovery_listener(fn: Callable[[], None]) -> None:
+    """Register a callback for each transition from open/half-open to closed."""
+    _breaker.add_recovery_listener(fn)
 
 
 def embed_texts(
