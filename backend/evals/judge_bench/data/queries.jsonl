@@ -1,0 +1,21 @@
+{"id":"exact-01","query":"연차 휴가는 1년에 며칠인가요?","query_type":"exact","relevant_chunk_ids":["policy_synthetic.txt#chunk-0001"],"partial_chunk_ids":["policy_synthetic.txt#chunk-0002"]}
+{"id":"exact-02","query":"휴가 신청은 사용 며칠 전에 해야 하나요?","query_type":"exact","relevant_chunk_ids":["policy_synthetic.txt#chunk-0001"]}
+{"id":"exact-03","query":"재택근무를 한 주에 며칠까지 할 수 있나요?","query_type":"exact","relevant_chunk_ids":["policy_synthetic.txt#chunk-0006"]}
+{"id":"exact-04","query":"유연근무 출근 가능 시간은 몇 시부터 몇 시까지인가요?","query_type":"exact","relevant_chunk_ids":["policy_synthetic.txt#chunk-0005"]}
+{"id":"exact-05","query":"연장근무 전에 누구의 승인을 받아야 하나요?","query_type":"exact","relevant_chunk_ids":["policy_synthetic.txt#chunk-0007"]}
+{"id":"paraphrase-01","query":"쉬고 싶은 날이 있으면 휴가를 언제까지 올려야 해요?","query_type":"paraphrase","relevant_chunk_ids":["policy_synthetic.txt#chunk-0001"]}
+{"id":"paraphrase-02","query":"남은 연차를 다음 해로 넘겨 쓸 수 있나요?","query_type":"paraphrase","relevant_chunk_ids":["policy_synthetic.txt#chunk-0002"]}
+{"id":"paraphrase-03","query":"아이를 돌보느라 일을 쉬어야 하면 며칠까지 쉴 수 있나요?","query_type":"paraphrase","relevant_chunk_ids":["policy_synthetic.txt#chunk-0004"]}
+{"id":"paraphrase-04","query":"집에서 일하는 날은 주중에 몇 번까지 가능해요?","query_type":"paraphrase","relevant_chunk_ids":["policy_synthetic.txt#chunk-0006"]}
+{"id":"paraphrase-05","query":"월급은 매달 언제 통장에 들어오나요?","query_type":"paraphrase","relevant_chunk_ids":["policy_synthetic.txt#chunk-0011"]}
+{"id":"paraphrase-06","query":"회사에서 정기 검진 비용을 얼마나 보태주나요?","query_type":"paraphrase","relevant_chunk_ids":["benefits_synthetic.txt#chunk-0002"]}
+{"id":"paraphrase-07","query":"버스나 지하철 출퇴근 비용은 한 달에 얼마까지 돌려받나요?","query_type":"paraphrase","relevant_chunk_ids":["benefits_synthetic.txt#chunk-0003"]}
+{"id":"paraphrase-08","query":"외부 수업이나 자격증 공부에 쓸 교육비가 있나요?","query_type":"paraphrase","relevant_chunk_ids":["benefits_synthetic.txt#chunk-0006"],"partial_chunk_ids":["policy_synthetic.txt#chunk-0013"]}
+{"id":"irrelevant-01","query":"김치찌개 맛있게 끓이는 방법 알려줘","query_type":"irrelevant"}
+{"id":"irrelevant-02","query":"오늘 서울 날씨와 미세먼지는 어때?","query_type":"irrelevant"}
+{"id":"irrelevant-03","query":"파이썬에서 리스트를 정렬하는 예시 코드가 필요해","query_type":"irrelevant"}
+{"id":"irrelevant-04","query":"주말에 갈 만한 제주도 여행지를 추천해줘","query_type":"irrelevant"}
+{"id":"irrelevant-05","query":"이번 주 프로야구 경기 결과를 알려줘","query_type":"irrelevant"}
+{"id":"irrelevant-06","query":"집에서 키우기 쉬운 고양이 장난감은 뭐가 있어?","query_type":"irrelevant"}
+{"id":"irrelevant-07","query":"휴대전화 사진을 클라우드에 백업하는 방법은?","query_type":"irrelevant"}
+{"id":"irrelevant-08","query":"저녁에 먹을 간단한 파스타 레시피를 알려줘","query_type":"irrelevant"}

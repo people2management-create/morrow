@@ -31,3 +31,5 @@ mock-provider-demo.png
 # Example env files are tracked
 !.env.example
 !**/.env.example
+
+backend/evals/judge_bench/out/
