@@ -111,6 +111,10 @@ def _agent_tool_timeout() -> float:
     return config.agent_tool_timeout()
 
 
+def _agent_tool_concurrency() -> int:
+    return config.agent_tool_concurrency()
+
+
 def _audit(user_id: str, action: str, details: dict[str, Any]) -> None:
     try:
         with get_db() as conn:
@@ -490,8 +494,59 @@ def run_agent_loop(
                 assistant_content = response.get("content") or None
                 working.append({"role": "assistant", "content": assistant_content, "tool_calls": normalized_calls})
                 repeated = False
+                parallel_cache: dict[str, tuple[ToolResult | None, str | None, int]] = {}
+                parallel_preemitted: set[str] = set()
+                parallel_started: set[int] = set()
                 for index, call in enumerate(normalized_calls):
                     function = call["function"]
+                    if (
+                        _agent_tool_concurrency() > 1
+                        and index not in parallel_started
+                        and index < executable_call_count
+                    ):
+                        # Discover only the contiguous read segment beginning here.
+                        segment: list[tuple[int, dict[str, Any], Any, dict[str, Any]]] = []
+                        segment_keys: set[str] = set()
+                        for candidate_index in range(index, executable_call_count):
+                            candidate = normalized_calls[candidate_index]
+                            candidate_function = candidate["function"]
+                            candidate_name = candidate_function["name"]
+                            try:
+                                candidate_tool = selected_registry.get(candidate_name)
+                                candidate_args, candidate_error = _parse_arguments(candidate_function.get("arguments"))
+                                candidate_validated = candidate_tool.validate_args(candidate_args) if candidate_error is None else {}
+                            except Exception:
+                                break
+                            if candidate_error or candidate_tool.risk != "read":
+                                break
+                            candidate_key = json.dumps([candidate_name, candidate_validated], sort_keys=True, ensure_ascii=False, default=str, separators=(",", ":"))
+                            if candidate_key in seen_calls or candidate_key in segment_keys:
+                                break
+                            segment_keys.add(candidate_key)
+                            segment.append((candidate_index, candidate, candidate_tool, candidate_validated))
+                        if len(segment) >= 2:
+                            parallel_started.update(item[0] for item in segment)
+                            # Publish all call events before any result, then dispatch the read group.
+                            for candidate_index, candidate, candidate_tool, candidate_args in segment:
+                                candidate_id = candidate["id"]
+                                candidate_name = candidate["function"]["name"]
+                                candidate_summary = summarize_tool_args(candidate_name, candidate_args)
+                                parallel_preemitted.add(candidate_id)
+                                tool_events.append({"id": candidate_id, "name": candidate_name or "unknown_tool", "args_summary": candidate_summary, "status": "running", "step": tool_steps, "index": candidate_index})
+                                yield {"event": "tool_call", "data": {"id": candidate_id, "name": candidate_name or "unknown_tool", "args_summary": candidate_summary, "step": tool_steps, "index": candidate_index}}
+                            def dispatch(item: tuple[int, dict[str, Any], Any, dict[str, Any]]):
+                                _, candidate, candidate_tool, candidate_args = item
+                                candidate_ctx = copy.copy(ctx)
+                                candidate_ctx.tool_call_id = candidate["id"]
+                                return candidate["id"], _run_with_timeout(candidate_tool.run, candidate_ctx, candidate_args), candidate_ctx
+                            with ThreadPoolExecutor(max_workers=min(_agent_tool_concurrency(), len(segment)), thread_name_prefix="agent-tool-read") as executor:
+                                futures = [executor.submit(dispatch, item) for item in segment]
+                                for future in futures:
+                                    candidate_id, outcome, candidate_ctx = future.result()
+                                    parallel_cache[candidate_id] = outcome
+                                    if candidate_ctx.untrusted_seen:
+                                        ctx.untrusted_seen = True
+
                     call_id = call["id"]
                     name = function["name"]
 
@@ -562,7 +617,8 @@ def run_agent_loop(
                     base_event = {"id": call_id, "name": name or "unknown_tool", "args_summary": args_summary, "status": "running", "step": tool_steps, "index": index}
                     tool_events.append(dict(base_event))
                     _audit(ctx.user_id, "tool.invoked", {"tool": name or "unknown_tool", "call_id": call_id, "conversation_id": ctx.conversation_id, "step": tool_steps, "index": index})
-                    yield {"event": "tool_call", "data": {"id": call_id, "name": name or "unknown_tool", "args_summary": args_summary, "step": tool_steps, "index": index}}
+                    if call_id not in parallel_preemitted:
+                        yield {"event": "tool_call", "data": {"id": call_id, "name": name or "unknown_tool", "args_summary": args_summary, "step": tool_steps, "index": index}}
 
                     tool_ctx = copy.copy(ctx)
                     tool_ctx.tool_call_id = call_id
@@ -600,7 +656,10 @@ def run_agent_loop(
                                 else:
                                     status = "error"
                         else:
-                            result, timeout_error, duration_ms = _run_with_timeout(tool.run, tool_ctx, validated_args)
+                            if call_id in parallel_cache:
+                                result, timeout_error, duration_ms = parallel_cache[call_id]
+                            else:
+                                result, timeout_error, duration_ms = _run_with_timeout(tool.run, tool_ctx, validated_args)
                             if timeout_error:
                                 result = ToolResult(ok=False, content={"error": timeout_error}, summary=timeout_error)
                                 status = "timeout"

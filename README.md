@@ -87,6 +87,7 @@ export OPENAI_TIMEOUT="120"
 | `AGENT_MODE` | `off` | `off` 또는 `auto`. 그 외 값은 `off`로 취급합니다. 실모델 스모크 전에는 `off`를 유지하세요. |
 | `AGENT_MAX_STEPS` | `6` | 턴당 도구 라운드 상한(1–12). |
 | `AGENT_TOOL_TIMEOUT` | `30` | 도구당 초(1–180). |
+| `AGENT_TOOL_CONCURRENCY` | `1` | 한 모델 라운드에서 연속된 읽기 도구를 실행할 최대 동시성(1–8). `1`이면 기존 순차 동작입니다. 쓰기·외부 호출은 병렬화하지 않습니다. |
 
 `auto`에서 도구가 없는 성공 응답은 첫 모델 답변을 그대로 사용합니다. 응답이 비었거나 provider가 tools를 지원하지 않을 때만 기존 경로로 폴백합니다.
 
