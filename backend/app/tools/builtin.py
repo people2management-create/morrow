@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app import config
 from app.database import get_db
 from app.services.approvals import insert_approval
+from app.services.scheduler import ScheduleSpec
 from app.services.conversation_search import search_conversations
 from app.services.rag import search_documents
 from app.shared import audit, iso_now, normalize_datetime, search_web
@@ -75,11 +76,11 @@ class CalendarProposeEventArgs(StrictInput):
 
 
 class CreateScheduleArgs(StrictInput):
-    name: str = Field(min_length=1, max_length=120, description="예약 작업 이름")
-    prompt: str = Field(min_length=1, max_length=12000, description="실행할 요청")
-    cron_expr: str | None = Field(default=None, max_length=120, description="cron 표현식")
-    run_at: datetime | None = Field(default=None, description="한 번 실행할 시각")
-    timezone: str = Field(default="Asia/Seoul", max_length=64)
+    name: str = Field(min_length=1, max_length=100, description="예약 작업 이름")
+    prompt: str = Field(min_length=1, max_length=4000, description="예약 시 실행할 요청")
+    cron_expr: str | None = Field(default=None, min_length=1, max_length=100, description="반복 실행 cron 표현식. run_at과 함께 지정하지 않습니다.")
+    run_at: datetime | None = Field(default=None, description="일회 실행 시각(시간대가 포함된 ISO 8601). cron_expr와 함께 지정하지 않습니다.")
+    timezone: str = Field(default="Asia/Seoul", min_length=1, max_length=64, description="cron 계산 시간대")
 
 class GenerateImageArgs(StrictInput):
     prompt: str = Field(min_length=3, max_length=2000)
@@ -212,11 +213,22 @@ def _request_image_approval(ctx: ToolContext, args: dict[str, Any]) -> ToolResul
 
 
 def _request_schedule_approval(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
-    payload = {"name": str(args["name"]).strip(), "prompt": str(args["prompt"]).strip(), "cron_expr": args.get("cron_expr"), "run_at": args.get("run_at").isoformat() if args.get("run_at") else None, "timezone": str(args.get("timezone", "Asia/Seoul"))}
-    if bool(payload["cron_expr"]) == bool(payload["run_at"]):
-        return _error("cron_expr 또는 run_at 중 하나만 지정해 주세요.")
+    try:
+        spec = ScheduleSpec.model_validate({**args, "enabled": True})
+    except Exception as exc:
+        return _error(str(exc))
+    payload = spec.model_dump(mode="json")
+    when = f"cron {spec.cron_expr} ({spec.timezone})" if spec.cron_expr else f"일회 실행 {spec.run_at.isoformat()}"
+    payload["title"] = f"예약 작업: {spec.name}\n요청: {spec.prompt}\n실행: {when}"
     approval_id = _insert_approval(ctx, "schedule.create", payload)
-    return ToolResult(ok=True, content={"status": "approval_pending", "approval_id": approval_id, "kind": "schedule.create"}, summary="예약 작업 제안을 만들었습니다. 승인 전에는 예약이 생성되지 않습니다.", approval_id=approval_id, approval_kind="schedule.create", approval_preview={"label": "예약 작업 생성", "requires_review": True})
+    return ToolResult(
+        ok=True,
+        content={"status": "approval_pending", "approval_id": approval_id, "kind": "schedule.create"},
+        summary="예약 작업을 제안했습니다. 승인 전에는 예약이 저장되거나 실행되지 않습니다.",
+        approval_id=approval_id,
+        approval_kind="schedule.create",
+        approval_preview={"label": "예약 작업 제안", "requires_review": True},
+    )
 
 def _run_web_search(_: ToolContext, args: dict[str, Any]) -> ToolResult:
     results = search_web(str(args["query"]).strip())
@@ -486,7 +498,7 @@ def build_registry(user_id: str | None = None) -> ToolRegistry:
     ]
     definitions.append(Tool(
         "create_schedule",
-        "예약 작업을 제안합니다. 사용자 승인 전에는 예약이 생성되지 않습니다.",
+        "반복 또는 일회 예약 작업을 제안합니다. 반드시 사용자 승인 후에만 저장되며, 반복 작업은 Asia/Seoul 기본 시간대에서 최소 15분 간격으로 설정됩니다.",
         _schema(CreateScheduleArgs), "write", _approval_only, CreateScheduleArgs, _request_schedule_approval,
     ))
     definitions.append(Tool(

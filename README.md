@@ -384,3 +384,13 @@ python -m app.cli list-users
 |---|---|---|
 | `CONTEXT_MAX_TOKENS` | `0` | `0`이면 자동 예산 압축을 끄고 기존 최근 12개 메시지 동작을 유지합니다. 양수는 컨텍스트의 근사 토큰 상한(최대 1,000,000)입니다. |
 | `CONTEXT_CHARS_PER_TOKEN` | `4` | 문자 기반 토큰 추정의 나눗수(1–16). 예를 들어 `4`는 문자 약 4개를 토큰 1개로 셉니다. |
+
+### Track P1-2 — 예약 작업·알림
+
+이 절은 위 MVP 제한의 예약 작업 항목을 갱신합니다. 예약 작업 기능은 기본적으로 꺼져 있습니다(`SCHEDULER_ENABLED=0`). 서버에서 이를 명시적으로 켜더라도 `AGENT_MODE=auto`일 때만 예약 실행과 `run-now`가 진행됩니다. `AGENT_MODE`가 `auto`가 아니면 예약 실행은 건너뛰고 `scheduler.skipped_agent_off` 감사 기록만 남깁니다. Cue는 이 설정을 자동으로 바꾸지 않습니다.
+
+반복 작업은 `croniter` cron 표현식과 `Asia/Seoul` 기본 시간대를 사용합니다. 놓친 실행은 기본 `SCHEDULER_MISSED_POLICY=skip`으로 건너뛰며, `run_once`를 선택하면 서버가 다시 시작된 뒤 놓친 반복 실행을 한 번만 처리합니다. 반복 주기는 최소 15분이고, 기본 한도는 사용자당 저장 예약 10개, UTC 날짜 기준 시작 실행 20회입니다. 실행 타임아웃은 기본 120초이며, 제한을 넘기거나 예약을 삭제하면 격리 실행 프로세스를 종료합니다. 값은 `backend/.env.example`을 참고하세요.
+
+채팅의 `create_schedule` 도구는 예약 내용을 승인 요청으로만 저장합니다. 사용자가 승인한 뒤 예약이 생성됩니다. 실행 중 `write`, `external` 또는 `execute` 위험 도구가 필요하면 해당 도구의 기존 승인 경로에서 대기하며 자동으로 변경을 수행하지 않습니다. 실행 결과와 승인 대기 여부는 인앱 알림으로 확인할 수 있습니다. 이 트랙은 이메일 발송과 웹 푸시 알림을 제공하지 않습니다.
+
+API는 `GET/POST/PATCH/DELETE /api/schedules`, `POST /api/schedules/{id}/run-now`, `GET /api/notifications`, `POST /api/notifications/{id}/read`입니다. `run-now`의 `request_id`를 재사용하면 재시도도 같은 실행 결과를 돌려받습니다. 예약·실행·알림은 사용자 계정별로 분리되며, 예약 삭제 시 활성 기본 worker를 종료하고 연결된 실행·알림 기록을 정리합니다. 이미 생성된 대화는 별도로 삭제하지 않습니다. 스키마는 마이그레이션 `0014_schedules.sql`이 추가합니다. 테스트는 가짜 시계·실행기를 사용하며, worker 종료 검증은 잠자는 테스트 프로세스만 사용하고 실제 예약 작업은 실행하지 않습니다.
