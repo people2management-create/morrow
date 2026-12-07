@@ -105,12 +105,22 @@ function ToolActivity({ events }: { events?: Message["tool_events"] }) {
 }
 
 function ApprovalCard({ item, onDecision }: { item: Approval; onDecision: (id: string, decision: "approve" | "reject") => void }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (item.status !== "pending" || !item.expires_at) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, [item.status, item.expires_at]);
   const payload = item.payload || {};
   const kindLabel = item.kind === "memory.propose" ? "기억 저장" : item.kind === "image.generate" ? "이미지 생성" : item.kind === "calendar.create" ? "일정 생성" : item.kind;
-  const statusLabel = item.status === "pending" ? "승인 대기" : item.status === "processing" ? "처리 중" : item.status === "failed" ? "실패" : item.status === "approved" ? "승인 완료" : "거절됨";
-  const statusClass = item.status === "pending" ? "pending-pill" : `approval-state-pill ${item.status}`;
+  const expiredByClock = item.status === "pending" && Boolean(item.expires_at && Date.parse(item.expires_at) <= now);
+  const displayStatus = expiredByClock ? "expired" : item.status;
+  const statusLabel = displayStatus === "pending" ? "승인 대기" : displayStatus === "processing" ? "처리 중" : displayStatus === "failed" ? "실패" : displayStatus === "approved" ? "승인 완료" : displayStatus === "expired" ? "만료됨" : "거절됨";
+  const statusClass = displayStatus === "pending" ? "pending-pill" : `approval-state-pill ${displayStatus}`;
+  const minutesLeft = item.expires_at ? Math.max(0, Math.ceil((Date.parse(item.expires_at) - now) / 60_000)) : null;
+  const remainingLabel = minutesLeft === null ? "만료 없음" : minutesLeft >= 60 ? `${Math.floor(minutesLeft / 60)}시간 ${minutesLeft % 60}분` : `${minutesLeft}분`;
   return <article className="approval-card">
-    <div className="approval-header"><span className={statusClass}>{item.status === "pending" && <i />}{statusLabel}</span><span className="approval-kind">{kindLabel}</span></div>
+    <div className="approval-header"><span className={statusClass}>{displayStatus === "pending" && <i />}{statusLabel}</span><span className="approval-kind">{kindLabel}</span></div>
     <h3>{item.kind === "memory.propose" ? "새 기억 저장 제안" : item.kind === "image.generate" ? "새 이미지 생성 제안" : payload.title || "승인 요청"}</h3>
     <div className="approval-details">
       {item.kind === "calendar.create" && payload.starts_at && <div><span>시작</span><strong>{formatDate(payload.starts_at, { year: "numeric", month: "long", day: "numeric", hour: "2-digit", minute: "2-digit" })}</strong></div>}
@@ -122,9 +132,12 @@ function ApprovalCard({ item, onDecision }: { item: Approval; onDecision: (id: s
       {item.kind === "image.generate" && payload.size && <div><span>크기</span><strong>{payload.size}</strong></div>}
     </div>
     <div className="approval-boundary"><span className="info-mark">i</span><span>승인 ID: <code>{item.id}</code>{payload.destination && <> · 전달처: {payload.destination}</>} {payload.reversible !== undefined && <>· 되돌릴 수 있음: {payload.reversible ? "예" : "아니오"}</>}</span></div>
+    {item.influenced_by_untrusted && <div className="approval-boundary"><span className="info-mark">!</span><span><strong>외부 콘텐츠의 영향 가능성</strong> · 외부에서 가져온 내용이 이 요청에 영향을 줬을 수 있습니다. 승인 전에 내용을 한 번 더 확인해 주세요.</span></div>}
+    {displayStatus === "pending" && <p className="approval-state-note">남은 시간: {remainingLabel}{item.expires_at && <> · 만료 시각 {formatDate(item.expires_at, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</>}</p>}
+    {displayStatus === "expired" && <p className="approval-state-note">승인 요청이 만료됐습니다. 새 요청을 만들어 주세요.</p>}
     {item.status === "processing" && <p className="approval-state-note">처리 중입니다. 중복 실행을 막기 위해 이 요청을 다시 제출하지 않습니다.</p>}
     {item.status === "failed" && <p className="approval-state-note failed">{item.result?.message || "요청을 처리하지 못했습니다."} 이 승인 요청은 자동 재시도되지 않았습니다. 필요하면 새 요청을 만드세요.</p>}
-    {item.status === "pending" && <div className="approval-actions"><button className="secondary-btn" onClick={() => onDecision(item.id, "reject")}>거절</button><button className="approve-btn" onClick={() => onDecision(item.id, "approve")}><Icon name="check" /> 승인</button></div>}
+    {item.status === "pending" && !expiredByClock && <div className="approval-actions"><button className="secondary-btn" onClick={() => onDecision(item.id, "reject")}>거절</button><button className="approve-btn" onClick={() => onDecision(item.id, "approve")}><Icon name="check" /> 승인</button></div>}
   </article>;
 }
 
@@ -648,7 +661,7 @@ export default function Home() {
         {view === "calendar" && <section className="page-panel">
           <div className="page-heading"><div><div className="eyebrow">APPROVED ACTIONS</div><h1>일정</h1><p>Google 기본 캘린더를 읽고, 여기서 확인·승인한 일정만 생성합니다.</p></div><span className="page-icon calendar-icon"><Icon name="calendar" /></span></div>
           <div className={`integration-banner ${integration?.connected ? "connected" : ""}`}><div className="integration-badge"><Icon name="calendar" /></div><div className="integration-copy"><div><strong>{integration?.name || "Google Calendar"}{!integration?.connected && <span className="demo-tag">{integration?.configured ? "연결 전" : "설정 필요"}</span>}</strong><p>{integration?.notice || "Google Cloud OAuth 설정을 완료하면 연결할 수 있습니다."}</p><small>권한 범위: Google Calendar 일정 조회·관리</small></div></div><button className={integration?.connected ? "secondary-btn" : "primary-btn"} disabled={!integration?.connected && !integration?.configured} onClick={() => void toggleCalendar()}>{integration?.connected ? "연결 해제" : integration?.configured ? "Google 연결" : "설정 필요"}</button></div>
-          {approvals.some(item => ["pending", "processing", "failed"].includes(item.status)) && <section aria-labelledby="pending-approvals-title"><div className="section-title-row pending-title"><div><h2 id="pending-approvals-title">승인 및 요청 상태</h2><span>대기 중인 요청은 여기서 승인하거나 거절하고, 처리 중·실패 요청의 상태도 확인할 수 있습니다.</span></div></div>{approvals.filter(item => ["pending", "processing", "failed"].includes(item.status)).map(item => <ApprovalCard key={item.id} item={item} onDecision={(id, decision) => void handleApproval(id, decision)} />)}</section>}
+          {approvals.some(item => ["pending", "processing", "failed", "expired"].includes(item.status)) && <section aria-labelledby="pending-approvals-title"><div className="section-title-row pending-title"><div><h2 id="pending-approvals-title">승인 및 요청 상태</h2><span>대기 중인 요청은 여기서 승인하거나 거절하고, 처리 중·실패·만료 요청의 상태도 확인할 수 있습니다.</span></div></div>{approvals.filter(item => ["pending", "processing", "failed", "expired"].includes(item.status)).map(item => <ApprovalCard key={item.id} item={item} onDecision={(id, decision) => void handleApproval(id, decision)} />)}</section>}
           {integration?.connected ? <>
             <div className="section-title-row"><div><h2>새 일정 제안</h2><span>승인 전에는 캘린더가 바뀌지 않습니다.</span></div></div>
             <form className="event-form" onSubmit={proposeEvent}><div className="form-grid"><label className="field-label">일정 이름<input required value={eventTitle} onChange={e => setEventTitle(e.target.value)} placeholder="예: 치과 정기 검진" /></label><label className="field-label">시작<input required type="datetime-local" value={eventStart} onChange={e => setEventStart(e.target.value)} /></label><label className="field-label">종료<input required type="datetime-local" value={eventEnd} onChange={e => setEventEnd(e.target.value)} /></label><label className="field-label">메모 (선택)<input value={eventNotes} onChange={e => setEventNotes(e.target.value)} placeholder="위치, 준비물 등" /></label></div><div className="form-footer"><span>시간대는 현재 기기 설정을 사용합니다.</span><button className="primary-btn" disabled={!eventTitle.trim() || !eventStart || !eventEnd}>미리보기 요청 <Icon name="arrow" /></button></div></form>

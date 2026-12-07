@@ -564,6 +564,8 @@ def run_agent_loop(
                     _audit(ctx.user_id, "tool.invoked", {"tool": name or "unknown_tool", "call_id": call_id, "conversation_id": ctx.conversation_id, "step": tool_steps, "index": index})
                     yield {"event": "tool_call", "data": {"id": call_id, "name": name or "unknown_tool", "args_summary": args_summary, "step": tool_steps, "index": index}}
 
+                    tool_ctx = copy.copy(ctx)
+                    tool_ctx.tool_call_id = call_id
                     approval_id: str | None = None
                     if call_key in seen_calls:
                         result = ToolResult(ok=False, content={"error": "같은 도구와 인자가 반복되어 안전을 위해 중단했습니다."}, summary="같은 도구 요청이 반복되어 중단했습니다.")
@@ -586,7 +588,7 @@ def run_agent_loop(
                                 status = "denied"
                                 duration_ms = int((time.monotonic() - started) * 1000)
                             else:
-                                result, timeout_error, duration_ms = _run_with_timeout(tool.request_approval, ctx, validated_args)
+                                result, timeout_error, duration_ms = _run_with_timeout(tool.request_approval, tool_ctx, validated_args)
                                 if timeout_error:
                                     result = ToolResult(ok=False, content={"error": timeout_error}, summary=timeout_error)
                                     status = "timeout"
@@ -598,7 +600,7 @@ def run_agent_loop(
                                 else:
                                     status = "error"
                         else:
-                            result, timeout_error, duration_ms = _run_with_timeout(tool.run, ctx, validated_args)
+                            result, timeout_error, duration_ms = _run_with_timeout(tool.run, tool_ctx, validated_args)
                             if timeout_error:
                                 result = ToolResult(ok=False, content={"error": timeout_error}, summary=timeout_error)
                                 status = "timeout"

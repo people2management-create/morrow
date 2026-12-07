@@ -16,6 +16,7 @@ class ToolContext:
     conversation_id: str | None = None
     memory_enabled: bool = True
     untrusted_seen: bool = False
+    tool_call_id: str | None = None
 
 
 @dataclass

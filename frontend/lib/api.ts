@@ -34,7 +34,7 @@ export type ApprovalPayload = {
   destination?: string;
   reversible?: boolean;
 } & Record<string, unknown>;
-export type Approval = { id: string; kind: string; status: "pending" | "processing" | "approved" | "rejected" | "failed"; payload: ApprovalPayload; result?: { message?: string; detail?: string } & Record<string, unknown>; created_at: string };
+export type Approval = { id: string; kind: string; status: "pending" | "processing" | "approved" | "rejected" | "failed" | "expired"; payload: ApprovalPayload; result?: { message?: string; detail?: string } & Record<string, unknown>; created_at: string; updated_at?: string; tool_call_id?: string | null; conversation_id?: string | null; expires_at?: string | null; influenced_by_untrusted?: boolean };
 export type Integration = { provider: string; name: string; connected: boolean; configured?: boolean; scopes: string[]; is_demo: boolean; notice: string; updated_at?: string | null };
 export type GeneratedImage = { id: string; prompt: string; url: string; created_at: string; size?: string; model?: string };
 export type ImageModelInfo = { id: string; name: string; hint: string | null; eta_seconds: number | null; default: boolean };

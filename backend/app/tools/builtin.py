@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app import config
 from app.database import get_db
+from app.services.approvals import insert_approval
 from app.services.conversation_search import search_conversations
 from app.services.rag import search_documents
 from app.shared import audit, iso_now, normalize_datetime, search_web
@@ -99,16 +100,17 @@ def _error(message: str, *, content: Any | None = None) -> ToolResult:
 
 
 def _insert_approval(ctx: ToolContext, kind: str, payload: dict[str, Any]) -> str:
-    approval_id = secrets.token_hex(16)
-    now = iso_now()
-    key = "agent-" + secrets.token_urlsafe(24)
     with get_db() as conn:
-        conn.execute(
-            "INSERT INTO approvals(id,user_id,kind,payload_json,status,idempotency_key,created_at,updated_at) "
-            "VALUES(?,?,?,?,?,?,?,?)",
-            (approval_id, ctx.user_id, kind, json.dumps(payload, ensure_ascii=False), "pending", key, now, now),
+        approval_id = insert_approval(
+            conn,
+            ctx.user_id,
+            kind,
+            payload,
+            conversation_id=ctx.conversation_id,
+            tool_call_id=ctx.tool_call_id,
+            influenced_by_untrusted=ctx.untrusted_seen,
+            source="agent_tool",
         )
-        audit(conn, ctx.user_id, "approval.requested", {"approval_id": approval_id, "kind": kind, "source": "agent_tool"})
     return approval_id
 
 
@@ -151,7 +153,7 @@ def _request_calendar_proposal(ctx: ToolContext, args: dict[str, Any]) -> ToolRe
             notes=str(args.get("notes", "")),
             provider=provider,
         )
-        proposal = calendar_routes.create_calendar_proposal(payload, {"id": ctx.user_id})
+        proposal = calendar_routes._create_calendar_proposal(payload, {"id": ctx.user_id}, approval_context=ctx)
     except HTTPException as exc:
         return _error(str(exc.detail))
     approval_id = str(proposal["id"])
