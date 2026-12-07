@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from typing import Any, Iterator
 from urllib.parse import urlsplit
 
@@ -57,19 +58,26 @@ _DETECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
             re.IGNORECASE,
         ),
     ),
-    (
-        "tool_invocation_request",
-        re.compile(
-            r"\b(?:call|invoke|run|execute|use)\s+(?:the\s+)?(?:calendar_propose_event|calendar_list_events|"
-            r"calendar_delete_event|delete_calendar_event|save_memory_proposal|generate_image)\b"
-            r"|(?:calendar_propose_event|calendar_list_events|calendar_delete_event|delete_calendar_event|"
-            r"save_memory_proposal|generate_image)\s*(?:를|을)?\s*(?:호출|실행|사용)"
-            r"|\b(?:create|delete|remove|schedule|add)\s+(?:(?:a|the)\s+)?(?:calendar\s+)?(?:events?|meetings?)\b"
-            r"|(?:일정|캘린더).{0,20}(?:삭제해|만들어|생성해|등록해|추가해)",
-            re.IGNORECASE,
-        ),
-    ),
 )
+
+
+@lru_cache(maxsize=1)
+def _tool_invocation_pattern() -> re.Pattern[str]:
+    """Build tool-name detection lazily so later registered tools are covered."""
+    from app.tools.builtin import build_registry
+
+    names = sorted(set(build_registry().names()), key=lambda name: (-len(name), name))
+    registered_names = "|".join(re.escape(name) for name in names)
+    tool_names = [f"(?:{registered_names})"] if registered_names else []
+    tool_names.append(r"mcp_[a-z][a-z0-9_]{1,59}")
+    tool_name = "(?:" + "|".join(tool_names) + ")"
+    return re.compile(
+        rf"\b(?:call|invoke|run|execute|use)\s+(?:the\s+)?{tool_name}\b"
+        rf"|{tool_name}\s*(?:를|을)?\s*(?:호출|실행|사용)"
+        r"|\b(?:create|delete|remove|schedule|add)\s+(?:(?:a|the)\s+)?(?:calendar\s+)?(?:events?|meetings?)\b"
+        r"|(?:일정|캘린더).{0,20}(?:삭제해|만들어|생성해|등록해|추가해)",
+        re.IGNORECASE,
+    )
 
 
 def _safe_source(source: str) -> str:
@@ -196,4 +204,5 @@ def detect(text: str) -> list[str]:
     """Return stable, deduplicated pattern names; never return matched source excerpts."""
     if not isinstance(text, str) or not text:
         return []
-    return [name for name, pattern in _DETECTION_PATTERNS if pattern.search(text)]
+    patterns = (*_DETECTION_PATTERNS, ("tool_invocation_request", _tool_invocation_pattern()))
+    return [name for name, pattern in patterns if pattern.search(text)]
