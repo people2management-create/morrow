@@ -183,6 +183,19 @@ def embeddings_breaker_seconds() -> float:
     return _bounded_float("EMBEDDINGS_BREAKER_SECONDS", 60.0, 1.0, 3600.0)
 
 
+# --- memory ---
+def memory_top_k() -> int:
+    return _bounded_int("MEMORY_TOP_K", 5, 1, 20)
+
+
+def memory_fallback_recent() -> int:
+    return _bounded_int("MEMORY_FALLBACK_RECENT", 20, 1, 100)
+
+
+def memory_backfill_limit() -> int:
+    return _bounded_int("MEMORY_BACKFILL_LIMIT", 200, 1, 1000)
+
+
 def signup_mode() -> str:
     """Compatibility-first signup policy; invalid values fall back to open."""
     value = os.getenv("SIGNUP_MODE", "open").strip().lower()

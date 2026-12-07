@@ -38,6 +38,11 @@ class SearchDocumentsArgs(StrictInput):
     top_k: int | None = Field(default=None, ge=1, le=20, description="반환할 상위 청크 수")
 
 
+class SearchMemoriesArgs(StrictInput):
+    query: str = Field(min_length=1, max_length=12000, description="저장된 활성 기억에서 찾을 질문이나 키워드")
+    limit: int = Field(default=5, ge=1, le=20, description="반환할 최대 기억 수")
+
+
 class NoArgs(StrictInput):
     pass
 
@@ -273,11 +278,22 @@ def _run_list_memories(ctx: ToolContext, _: dict[str, Any]) -> ToolResult:
         return _ok([], "기억 사용이 꺼져 있어 저장된 기억을 답변에 제공하지 않았습니다.")
     with get_db() as conn:
         rows = conn.execute(
-            "SELECT id,content,source,updated_at FROM memories WHERE user_id=? ORDER BY updated_at DESC LIMIT 50",
+            "SELECT id,content,source,updated_at FROM memories "
+            "WHERE user_id=? AND status='active' ORDER BY updated_at DESC,id LIMIT 50",
             (ctx.user_id,),
         ).fetchall()
     memories = [dict(row) for row in rows]
     return _ok(memories, f"저장된 기억 {len(memories)}개를 확인했습니다.")
+
+
+def _run_search_memories(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    if not ctx.memory_enabled:
+        return _ok([], "기억 사용이 꺼져 있어 저장된 기억을 답변에 제공하지 않았습니다.")
+    from app.services.memory_search import search_memories
+
+    hits = search_memories(ctx.user_id, str(args["query"]), int(args.get("limit", 5)))
+    summary = f"활성 기억 {len(hits)}개를 찾았습니다." if hits else "관련 활성 기억을 찾지 못했습니다."
+    return _ok(hits, summary)
 
 
 def _as_utc(value: datetime | None, default: datetime) -> datetime:
@@ -415,6 +431,11 @@ def build_registry() -> ToolRegistry:
             "current_time",
             "현재 시각을 확인합니다. 기본 시간대는 한국(Asia/Seoul)입니다.",
             _schema(NoArgs), "read", _run_current_time, NoArgs,
+        ),
+        Tool(
+            "search_memories",
+            "현재 사용자 본인의 활성 기억을 검색합니다. 기억 사용이 꺼져 있으면 내용을 반환하지 않습니다.",
+            _schema(SearchMemoriesArgs), "read", _run_search_memories, SearchMemoriesArgs,
         ),
     ]
     for tool in definitions:

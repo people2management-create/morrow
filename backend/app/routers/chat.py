@@ -14,6 +14,7 @@ from fastapi.responses import StreamingResponse
 from app import config
 from app.shared import *
 from app.services.agent_loop import run_agent_loop
+from app.services.memory_search import record_memory_usage, recent_active_memories, search_memories
 from app.services.rag import search_documents
 from app.tools.base import ToolContext
 
@@ -94,11 +95,17 @@ def prepare_chat(payload: ChatInput, user: dict[str, Any], *, legacy_search: boo
         source["index"] = index
 
     memory_context = ""
-    if user["memory_enabled"]:
-        with get_db() as conn:
-            memories = conn.execute("SELECT content FROM memories WHERE user_id=? ORDER BY updated_at DESC LIMIT 20", (user["id"],)).fetchall()
-        if memories:
-            memory_context = "사용자가 직접 저장한 참고 기억(필요할 때만 사용):\n" + "\n".join(f"- {r['content']}" for r in memories)
+    memory_ids: list[str] = []
+    if user.get("memory_enabled", True):
+        memories = search_memories(str(user["id"]), payload.content, config.memory_top_k())
+        if not memories:
+            memories = recent_active_memories(str(user["id"]), config.memory_fallback_recent())
+        memory_ids = [str(row["id"]) for row in memories]
+        if memory_ids:
+            record_memory_usage(str(user["id"]), memory_ids)
+            memory_context = "사용자가 저장한 활성 기억(필요할 때만 참고):\n" + "\n".join(
+                f"- {row['content']}" for row in memories
+            )
     source_context = "\n".join(_source_context(source) for source in sources)
     doc_context = "\n\n".join(
         f"[{item['source']['index']}] {item['source']['title']}" +
@@ -112,7 +119,8 @@ def prepare_chat(payload: ChatInput, user: dict[str, Any], *, legacy_search: boo
     return {
         "conversation_id": conversation_id, "sources": sources, "docs": docs, "image_paths": image_paths,
         "search_results": search_results, "document_hits": document_hits, "document_items": doc_items,
-        "memory_context": memory_context, "raw_content": payload.content, "user_id": str(user["id"]), "messages": messages,
+        "memory_context": memory_context, "memory_ids": memory_ids, "raw_content": payload.content,
+        "user_id": str(user["id"]), "messages": messages,
     }
 
 
@@ -238,7 +246,11 @@ def stream_chat(payload: ChatInput, user: dict[str, Any] = Depends(current_user)
         tool_events: list[dict[str, Any]] = []
         tool_records: list[dict[str, Any]] = []
         sources = list(ctx["sources"])
-        yield sse("meta", {"conversation_id": ctx["conversation_id"], "sources": sources})
+        yield sse("meta", {
+            "conversation_id": ctx["conversation_id"],
+            "sources": sources,
+            "memory_ids": ctx["memory_ids"],
+        })
         try:
             if agent_enabled:
                 fallback = False

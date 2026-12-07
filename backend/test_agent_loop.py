@@ -14,12 +14,20 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from fastapi.testclient import TestClient
 
 import main as api
-from app import config
+from app import config, database
 from app.routers import chat as chat_routes
 from app.routers import system as system_routes
 from app.services import agent_loop
 from app.tools.base import Tool, ToolContext, ToolRegistry, ToolResult
 from app.tools.builtin import build_registry
+
+
+def _migration_rows():
+    return [(version, path.name) for version, path in database._migration_files()]
+
+
+def _latest_migration_version():
+    return max(version for version, _ in database._migration_files())
 
 
 def make_client(tmp_path, monkeypatch):
@@ -799,7 +807,7 @@ def test_0002_migration_applies_to_fresh_and_version_one_databases(tmp_path, mon
     api.init_db()
     api.init_db()
     with sqlite3.connect(fresh) as conn:
-        assert conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone() == (5,)
+        assert conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone() == (_latest_migration_version(),)
         columns = {row[1] for row in conn.execute("PRAGMA table_info(tool_calls)")}
         assert {"user_id", "message_id", "event_json", "approval_id"} <= columns
 
@@ -812,5 +820,5 @@ def test_0002_migration_applies_to_fresh_and_version_one_databases(tmp_path, mon
     api.init_db()
     api.init_db()
     with sqlite3.connect(version_one) as conn:
-        assert conn.execute("SELECT version,name FROM schema_migrations ORDER BY version").fetchall() == [(1, "0001_initial_schema.sql"), (2, "0002_tool_calls.sql"), (3, "0003_document_chunks.sql"), (5, "0005_auth_hardening.sql")]
+        assert conn.execute("SELECT version,name FROM schema_migrations ORDER BY version").fetchall() == _migration_rows()
         assert conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool_calls'").fetchone() == (1,)
