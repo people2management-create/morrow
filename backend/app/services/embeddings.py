@@ -143,6 +143,10 @@ def embed_texts(
         connect=min(1.0, timeout_seconds),
         read=timeout_seconds,
     )
+    started_at = time.monotonic()
+    status = "error"
+    error_type = None
+    usage: dict[str, Any] | None = None
     try:
         response = httpx.post(
             endpoint,
@@ -152,6 +156,7 @@ def embed_texts(
         )
         response.raise_for_status()
         payload: dict[str, Any] = response.json()
+        usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else None
         data = sorted(payload.get("data", []), key=lambda item: int(item.get("index", 0)))
         vectors = [item["embedding"] for item in data]
         expected_dim = config.embeddings_dim()
@@ -164,8 +169,26 @@ def embed_texts(
                 raise ValueError("embedding 차원 또는 값이 올바르지 않습니다")
             normalized.append(values)
         _breaker.record_success()
+        status = "ok"
         return normalized
     except Exception as exc:
         _breaker.record_failure()
+        error_type = type(exc).__name__
         logger.warning("embedding provider unavailable; using FTS5 only (%s)", type(exc).__name__)
         return None
+    finally:
+        try:
+            from app.services.metrics import record_llm_call
+
+            prompt_tokens = usage.get("prompt_tokens") if usage else None
+            record_llm_call(
+                model=config.embeddings_model(),
+                purpose=f"embed:{purpose}",
+                prompt_tokens=prompt_tokens,
+                total_ms=max(0, int((time.monotonic() - started_at) * 1000)),
+                status=status,
+                error=error_type,
+                prompt=texts,
+            )
+        except Exception as metrics_exc:  # metrics must never affect embedding fallback
+            logger.warning("embedding metric dispatch failed (%s)", type(metrics_exc).__name__)
