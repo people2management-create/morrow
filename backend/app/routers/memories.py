@@ -18,8 +18,12 @@ def list_memories(
 ) -> list[dict[str, Any]]:
     with get_db() as conn:
         rows = conn.execute(
-            f"SELECT {_MEMORY_FIELDS} FROM memories WHERE user_id=? AND status=? "
-            "ORDER BY updated_at DESC,id",
+            "SELECT m.id,m.content,m.source,m.created_at,m.updated_at,m.kind,m.status,"
+            "m.source_message_id,m.last_used_at,m.use_count,c.id AS source_conversation_id "
+            "FROM memories m "
+            "LEFT JOIN messages sm ON sm.id=m.source_message_id AND sm.role='user' "
+            "LEFT JOIN conversations c ON c.id=sm.conversation_id AND c.user_id=m.user_id "
+            "WHERE m.user_id=? AND m.status=? ORDER BY m.updated_at DESC,m.id",
             (user["id"], status),
         ).fetchall()
     return [dict(row) for row in rows]
@@ -84,3 +88,57 @@ def delete_memory(memory_id: str, user: dict[str, Any] = Depends(current_user)) 
         conn.execute("DELETE FROM memories WHERE id=? AND user_id=?", (memory_id, user["id"]))
         audit(conn, user["id"], "memory.deleted", {"memory_id": memory_id})
     return {"status": "deleted"}
+
+
+@router.post("/api/memories/{memory_id}/accept")
+def accept_memory_proposal(memory_id: str, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    with get_db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT status FROM memories WHERE id=? AND user_id=?", (memory_id, user["id"])
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="기억 제안을 찾을 수 없습니다.")
+        if row["status"] != "proposed":
+            raise HTTPException(status_code=409, detail="이미 처리된 기억 제안입니다.")
+        changed = conn.execute(
+            "UPDATE memories SET status='active',updated_at=? "
+            "WHERE id=? AND user_id=? AND status='proposed'",
+            (iso_now(), memory_id, user["id"]),
+        ).rowcount
+        if changed != 1:
+            raise HTTPException(status_code=409, detail="이미 처리된 기억 제안입니다.")
+        audit(conn, user["id"], "memory.accepted", {"memory_id": memory_id})
+    index_memory(memory_id, str(user["id"]))
+    with get_db() as conn:
+        row = conn.execute(
+            f"SELECT {_MEMORY_FIELDS} FROM memories WHERE id=? AND user_id=?",
+            (memory_id, user["id"]),
+        ).fetchone()
+    return dict(row)
+
+
+@router.post("/api/memories/{memory_id}/reject")
+def reject_memory_proposal(memory_id: str, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    with get_db() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute(
+            "SELECT status FROM memories WHERE id=? AND user_id=?", (memory_id, user["id"])
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="기억 제안을 찾을 수 없습니다.")
+        if row["status"] != "proposed":
+            raise HTTPException(status_code=409, detail="이미 처리된 기억 제안입니다.")
+        changed = conn.execute(
+            "UPDATE memories SET status='archived',updated_at=? "
+            "WHERE id=? AND user_id=? AND status='proposed'",
+            (iso_now(), memory_id, user["id"]),
+        ).rowcount
+        if changed != 1:
+            raise HTTPException(status_code=409, detail="이미 처리된 기억 제안입니다.")
+        audit(conn, user["id"], "memory.rejected", {"memory_id": memory_id})
+        result = conn.execute(
+            f"SELECT {_MEMORY_FIELDS} FROM memories WHERE id=? AND user_id=?",
+            (memory_id, user["id"]),
+        ).fetchone()
+    return dict(result)

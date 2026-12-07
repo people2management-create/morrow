@@ -33,7 +33,7 @@ def create_conversation(user: dict[str, Any] = Depends(current_user)) -> dict[st
 def get_messages(conversation_id: str, user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
     with get_db() as conn:
         owned_conversation(conn, conversation_id, user["id"])
-        rows = conn.execute("SELECT id,role,content,sources_json,status,created_at FROM messages WHERE conversation_id=? ORDER BY created_at", (conversation_id,)).fetchall()
+        rows = conn.execute("SELECT id,role,content,sources_json,status,created_at,memory_ids_json FROM messages WHERE conversation_id=? ORDER BY created_at", (conversation_id,)).fetchall()
         tool_rows = conn.execute(
             "SELECT message_id,event_json FROM tool_calls WHERE conversation_id=? AND user_id=? AND message_id IS NOT NULL ORDER BY created_at",
             (conversation_id, user["id"]),
@@ -48,7 +48,15 @@ def get_messages(conversation_id: str, user: dict[str, Any] = Depends(current_us
             events_by_message.setdefault(tool_row["message_id"], []).append(event)
     messages = []
     for row in rows:
-        message = {**dict(row), "sources": json.loads(row["sources_json"])}
+        try:
+            memory_ids = json.loads(row["memory_ids_json"] or "[]")
+        except (TypeError, ValueError):
+            memory_ids = []
+        if not isinstance(memory_ids, list):
+            memory_ids = []
+        message = {key: value for key, value in dict(row).items() if key not in {"sources_json", "memory_ids_json"}}
+        message["memory_ids"] = [str(memory_id) for memory_id in memory_ids[:20] if isinstance(memory_id, str)]
+        message["sources"] = json.loads(row["sources_json"])
         if row["id"] in events_by_message:
             message["tool_events"] = events_by_message[row["id"]]
         messages.append(message)

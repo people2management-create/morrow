@@ -104,6 +104,17 @@ function ToolActivity({ events }: { events?: Message["tool_events"] }) {
   </details>;
 }
 
+function UsedMemories({ memoryIds, memories }: { memoryIds?: string[]; memories: Memory[] }) {
+  if (!memoryIds?.length) return null;
+  return <details className="memory-use-details">
+    <summary>사용한 기억 보기 ({memoryIds.length})</summary>
+    <ul>{memoryIds.map(id => {
+      const memory = memories.find(item => item.id === id);
+      return <li key={id}>{memory?.content || "현재 활성 기억 목록에서 찾을 수 없습니다."}</li>;
+    })}</ul>
+  </details>;
+}
+
 function ApprovalCard({ item, onDecision }: { item: Approval; onDecision: (id: string, decision: "approve" | "reject") => void }) {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
@@ -158,8 +169,10 @@ export default function Home() {
   const [documents, setDocuments] = useState<DocumentItem[]>([]);
   const [selectedDocs, setSelectedDocs] = useState<string[]>([]);
   const [memories, setMemories] = useState<Memory[]>([]);
+  const [proposedMemories, setProposedMemories] = useState<Memory[]>([]);
   const [memoryDraft, setMemoryDraft] = useState("");
   const [editingMemory, setEditingMemory] = useState<string | null>(null);
+  const [memoryDecisionBusy, setMemoryDecisionBusy] = useState<string | null>(null);
   const [integration, setIntegration] = useState<Integration | null>(null);
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [approvals, setApprovals] = useState<Approval[]>([]);
@@ -239,10 +252,10 @@ export default function Home() {
   const refreshOther = useCallback(async () => {
     if (!user) return;
     try {
-      const [docs, memo, auditItems, status] = await Promise.all([
-        api<DocumentItem[]>("/api/documents"), api<Memory[]>("/api/memories"), api<AuditItem[]>("/api/audit?limit=30"), api<typeof health>("/api/health"),
+      const [docs, memo, proposed, auditItems, status] = await Promise.all([
+        api<DocumentItem[]>("/api/documents"), api<Memory[]>("/api/memories"), api<Memory[]>("/api/memories?status=proposed"), api<AuditItem[]>("/api/audit?limit=30"), api<typeof health>("/api/health"),
       ]);
-      setDocuments(docs); setMemories(memo); setAudit(auditItems); setHealth(status);
+      setDocuments(docs); setMemories(memo); setProposedMemories(proposed); setAudit(auditItems); setHealth(status);
     } catch (err) { setError(err instanceof Error ? err.message : "데이터를 불러오지 못했습니다."); }
   }, [user]);
 
@@ -250,6 +263,10 @@ export default function Home() {
     if (!user) return;
     refreshConversations(); refreshCalendar(); refreshOther();
   }, [user, refreshConversations, refreshCalendar, refreshOther]);
+
+  useEffect(() => {
+    if (user && view === "memory") void refreshOther();
+  }, [user, view, refreshOther]);
 
   useEffect(() => {
     if (!user) return;
@@ -439,6 +456,20 @@ export default function Home() {
     catch (err) { setError(err instanceof Error ? err.message : "기억 설정을 저장하지 못했습니다."); }
   }
 
+  async function decideMemoryProposal(id: string, decision: "accept" | "reject") {
+    if (!user || memoryDecisionBusy) return;
+    setMemoryDecisionBusy(id);
+    try {
+      await api<Memory>(`/api/memories/${id}/${decision}`, { method: "POST" });
+      await refreshOther();
+    } catch (err) { setError(err instanceof Error ? err.message : "기억 제안을 처리하지 못했습니다."); }
+    finally { setMemoryDecisionBusy(null); }
+  }
+
+  function openMemorySource(conversationId: string) {
+    setQuery(""); setConversationSearchResults(null); setActiveId(conversationId); setView("chat"); setMobileMenu(false);
+  }
+
   async function toggleCalendar() {
     if (!user) return;
     try {
@@ -622,7 +653,7 @@ export default function Home() {
             <button onClick={() => fileInput.current?.click()}><span className="suggestion-icon blue">▤</span><span><strong>문서 요약</strong><small>PDF·텍스트 파일 이해</small></span><Icon name="arrow" /></button>
             <button onClick={() => { setView("calendar"); if (!integration?.connected) setError(integration?.configured ? "Google Calendar를 먼저 연결해 주세요." : "Google OAuth 설정이 필요합니다."); }}><span className="suggestion-icon green">◷</span><span><strong>일정 정리</strong><small>승인 후 일정 반영</small></span><Icon name="arrow" /></button>
             <button onClick={() => setView("memory")}><span className="suggestion-icon amber">✳</span><span><strong>나에 대해 기억하기</strong><small>직접 확인하고 관리</small></span><Icon name="arrow" /></button>
-          </div></div> : <div className="message-scroll"><div className="thread-heading"><span className="thread-kicker">대화</span><h2>{activeConversation?.title || "새 대화"}</h2></div>{messages.map(message => <article key={message.id} className={`message-row ${message.role}`}><div className={`message-avatar ${message.role}`}>{message.role === "assistant" ? <BrandMark /> : user.email.slice(0, 1).toUpperCase()}</div><div className="message-body"><div className="message-meta"><strong>{message.role === "assistant" ? "morrow" : "나"}</strong><time>{formatDate(message.created_at, { hour: "2-digit", minute: "2-digit" })}</time></div><div className="message-content">{message.content}</div><ToolActivity events={message.tool_events} />{message.sources?.length > 0 && <div className="sources-block"><div className="sources-title">참고한 출처 <span>{message.sources.length}</span></div><div className="source-list">{message.sources.map((source, index) => <a key={`${source.url || source.document_id}-${index}`} href={source.url || (source.document_id ? `#document-${source.document_id}` : undefined)} target={source.url ? "_blank" : undefined} rel="noreferrer" className="source-card"><span className="source-number">{source.index || index + 1}</span><span><strong>{source.title}</strong><small>{source.page ? `p.${source.page} · ` : ""}{source.chunk_number ? `문단 ${source.chunk_number} · ` : ""}{source.url || source.snippet || "업로드한 문서"}</small></span><Icon name="arrow" /></a>)}</div></div>}</div></article>)}{sending && !messages.some(item => item.status === "streaming" && item.content) && <div className="typing-row"><div className="message-avatar assistant"><BrandMark /></div><div className="typing-dots"><i /><i /><i /><span>응답을 준비하고 있어요</span></div></div>}<div ref={bottomRef} /></div>}
+          </div></div> : <div className="message-scroll"><div className="thread-heading"><span className="thread-kicker">대화</span><h2>{activeConversation?.title || "새 대화"}</h2></div>{messages.map(message => <article key={message.id} className={`message-row ${message.role}`}><div className={`message-avatar ${message.role}`}>{message.role === "assistant" ? <BrandMark /> : user.email.slice(0, 1).toUpperCase()}</div><div className="message-body"><div className="message-meta"><strong>{message.role === "assistant" ? "morrow" : "나"}</strong><time>{formatDate(message.created_at, { hour: "2-digit", minute: "2-digit" })}</time></div><div className="message-content">{message.content}</div><UsedMemories memoryIds={message.memory_ids} memories={memories} /><ToolActivity events={message.tool_events} />{message.sources?.length > 0 && <div className="sources-block"><div className="sources-title">참고한 출처 <span>{message.sources.length}</span></div><div className="source-list">{message.sources.map((source, index) => <a key={`${source.url || source.document_id}-${index}`} href={source.url || (source.document_id ? `#document-${source.document_id}` : undefined)} target={source.url ? "_blank" : undefined} rel="noreferrer" className="source-card"><span className="source-number">{source.index || index + 1}</span><span><strong>{source.title}</strong><small>{source.page ? `p.${source.page} · ` : ""}{source.chunk_number ? `문단 ${source.chunk_number} · ` : ""}{source.url || source.snippet || "업로드한 문서"}</small></span><Icon name="arrow" /></a>)}</div></div>}</div></article>)}{sending && !messages.some(item => item.status === "streaming" && item.content) && <div className="typing-row"><div className="message-avatar assistant"><BrandMark /></div><div className="typing-dots"><i /><i /><i /><span>응답을 준비하고 있어요</span></div></div>}<div ref={bottomRef} /></div>}
           <div className="composer-wrap"><div className="composer-hint"><span className="hint-dot" /> 외부 작업은 미리 확인하고 승인한 뒤에만 실행돼요.</div><form className="composer" onSubmit={sendMessage}>
             {selectedDocs.length > 0 && <div className="selected-files">{documents.filter(doc => selectedDocs.includes(doc.id)).map(doc => <span className="file-chip" key={doc.id}><span className="file-chip-dot" />{doc.file_name}<button type="button" onClick={() => setSelectedDocs(prev => prev.filter(id => id !== doc.id))} aria-label="첨부 해제"><Icon name="close" /></button></span>)}</div>}
             <textarea value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendMessage(); } }} placeholder="무엇이든 물어보세요…" rows={2} aria-label="메시지 입력" />
@@ -650,8 +681,10 @@ export default function Home() {
         </section>}
 
         {view === "memory" && <section className="page-panel">
-          <div className="page-heading"><div><div className="eyebrow">PERSONAL CONTEXT</div><h1>내 기억</h1><p>직접 저장한 정보만 답변에 참고합니다. 언제든 수정하거나 삭제할 수 있어요.</p></div><span className="page-icon memory-icon"><Icon name="memory" /></span></div>
+          <div className="page-heading"><div><div className="eyebrow">PERSONAL CONTEXT</div><h1>내 기억</h1><p>직접 저장한 기억과 AI 제안을 검토하고 관리합니다. 제안은 수락해야 답변에 사용됩니다.</p></div><span className="page-icon memory-icon"><Icon name="memory" /></span></div>
           <div className="settings-card memory-toggle-card"><div className="settings-card-copy"><strong>기억 사용</strong><span>{user.memory_enabled ? "대화에서 저장된 기억을 참고합니다." : "꺼져 있어 저장된 기억을 답변에 사용하지 않습니다."}</span></div><button role="switch" aria-checked={user.memory_enabled} className={`toggle ${user.memory_enabled ? "on" : ""}`} onClick={() => void toggleMemory(!user.memory_enabled)}><span /></button></div>
+          <div className="section-title-row"><div><h2>제안된 기억</h2><span>{proposedMemories.length}개</span></div><span className="subtle-label">수락 전에는 답변에 사용되지 않습니다</span></div>
+          {proposedMemories.length ? <div className="memory-list">{proposedMemories.map(memory => <article className="memory-item" key={memory.id}><div className="memory-symbol"><Icon name="memory" /></div><div className="memory-copy"><p>{memory.content}</p><span>{memory.source} · {formatDate(memory.created_at, { year: "numeric", month: "short", day: "numeric" })}</span>{memory.source_conversation_id && <button type="button" className="text-button" onClick={() => openMemorySource(memory.source_conversation_id!)}>출처 대화 보기</button>}</div><div className="memory-actions"><button type="button" className="text-button" disabled={memoryDecisionBusy !== null} onClick={() => void decideMemoryProposal(memory.id, "accept")}>{memoryDecisionBusy === memory.id ? "처리 중…" : "수락"}</button><button type="button" className="text-button danger-text" disabled={memoryDecisionBusy !== null} onClick={() => void decideMemoryProposal(memory.id, "reject")}>거절</button></div></article>)}</div> : <div className="empty-state compact"><div className="empty-state-icon"><Icon name="memory" /></div><strong>아직 제안된 기억이 없어요</strong><span>자동 기억 제안이 켜져 있을 때 메시지에서 기억 후보를 만들 수 있습니다.</span></div>}
           <div className="section-title-row"><div><h2>저장된 기억</h2><span>{memories.length}개</span></div><span className="subtle-label">민감한 정보는 저장하지 마세요</span></div>
           <form className="memory-form" onSubmit={addOrUpdateMemory}><label className="visually-hidden" htmlFor="memory-input">기억 내용</label><input id="memory-input" value={memoryDraft} onChange={e => setMemoryDraft(e.target.value)} placeholder="예: 답변은 한국어로 간결하게 해줘" maxLength={2000} /><button className="primary-btn" disabled={!memoryDraft.trim()}>{editingMemory ? "수정 저장" : "기억 추가"}</button>{editingMemory && <button type="button" className="text-button" onClick={() => { setEditingMemory(null); setMemoryDraft(""); }}>취소</button>}</form>
           {memories.length ? <div className="memory-list">{memories.map(memory => <article className="memory-item" key={memory.id}><div className="memory-symbol"><Icon name="memory" /></div><div className="memory-copy"><p>{memory.content}</p><span>{memory.source} · {formatDate(memory.updated_at, { year: "numeric", month: "short", day: "numeric" })}</span></div><div className="memory-actions"><button className="text-button" onClick={() => { setEditingMemory(memory.id); setMemoryDraft(memory.content); }}>수정</button><button className="text-button danger-text" onClick={() => void deleteMemory(memory.id)}>삭제</button></div></article>)}</div> : <div className="empty-state"><div className="empty-state-icon"><Icon name="memory" /></div><strong>아직 저장된 기억이 없어요</strong><span>원하는 응답 방식이나 반복적으로 참고할 맥락을 추가해 보세요.</span></div>}
