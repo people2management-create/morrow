@@ -21,7 +21,7 @@
 | P0-1 후속 (N1–N4) | **부분 완료** (N2·N3 코드 완료) | N2·N3 코드 완료. B6 확인: 에이전트의 문서 출처는 `done.message.sources`로 병합되어 웹 UI 카드에 표시됨(검증은 Track B PR). | 사용자 재스모크 대기(N2: S10 호출 수 ≤ 상한, N3: 비웹 구독자에서 `clear` 수신). N1은 운영자 작업, N4는 사용자 결정 + P0-3 뒤. |
 | P0-3 승인 게이트 일반화 + 인젝션 방어 | **대기** | P0-1이 `memory.propose`·`image.generate`·`calendar.create` 승인 훅을 추가함. 비신뢰 본문 래퍼·레드팀 세트는 아직 없음(시스템 프롬프트와 `[비신뢰 …]` 문자열만). 재스모크에서 인젝션 5/5는 통과했으나 이는 본 구현이 아님. | **A·B 병합 뒤**(`agent_loop.py`·`builtin.py` 충돌). 예약 마이그레이션 `0007`. |
 | P0-4 기억 2.0 · 대화 검색 | **대기** | `memories`를 `ORDER BY updated_at DESC LIMIT 20`으로 항상 삽입(`backend/app/routers/chat.py`). 관련도 검색·제안 상태·메시지 FTS 없음. `/api/conversations?q=`는 제목 검색 수준. | 트랙 A 병합 뒤(임베딩 클라이언트·`vector_store_available()` 의존). 예약 `0008–0009`. |
-| P0-5 인증·운영 보안 하드닝 | **다음(진행 예정)** (트랙 C: C1→C2) | `current_user`는 `Authorization: Bearer`만 인정. 프런트는 `localStorage("personal-agent-token")` (`frontend/app/page.tsx`). CORS `allow_credentials=False`. 로그인 속도 제한·`SIGNUP_MODE`·HttpOnly 쿠키·CSRF 없음. | **C1**(속도 제한·`SIGNUP_MODE`·보안 헤더·비밀번호 변경; 예약 `0005`)은 A 병합 뒤, **C2**(HttpOnly 쿠키+CSRF+`localStorage` 제거; 예약 `0006`)는 C1 뒤. 스펙은 「다음 작업」 Track C. |
+| P0-5 인증·운영 보안 하드닝 | **진행 중** (C1 코드 완료; C2 대기) | C1 [PR #14](https://github.com/people2management-create/morrow/pull/14): 인증 속도 제한·가입 모드·초대·세션 관리·보안 헤더 구현. Bearer 기본 호환 유지. 프런트 `localStorage("personal-agent-token")`는 C2 범위로 남아 있음. | C1 PR 병합 후 C2(쿠키+CSRF+`localStorage` 제거; 예약 `0006`)와 사용자 수동 Tailscale 스모크가 남음. P0-5는 C2 확인 전 완료로 올리지 말 것. |
 | P1-1 MCP | **대기** | — | |
 | P1-2 예약 작업 · 리마인더 | **대기** | — | |
 | P1-3 PWA · 웹 푸시 | **대기** | — | |

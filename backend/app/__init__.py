@@ -13,6 +13,47 @@ from app import config, database
 from app.routers import auth, calendar, chat, conversations, documents, integrations, memories, system
 
 
+class SecurityHeadersMiddleware:
+    """Add response headers at ASGI send time without buffering streaming bodies."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        path = scope.get("path", "")
+        if path.startswith("/api/"):
+            csp_header = (
+                b"content-security-policy",
+                b"default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'",
+            )
+        else:
+            # Keep interactive FastAPI docs working while collecting CSP reports.
+            csp_header = (
+                b"content-security-policy-report-only",
+                b"default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'",
+            )
+        security_headers = [
+            (b"x-content-type-options", b"nosniff"),
+            (b"referrer-policy", b"strict-origin-when-cross-origin"),
+            (b"x-frame-options", b"DENY"),
+            csp_header,
+        ]
+
+        async def send_with_security_headers(message):
+            if message["type"] == "http.response.start":
+                existing = {key.lower() for key, _ in message.get("headers", [])}
+                message["headers"] = list(message.get("headers", [])) + [
+                    (key, value) for key, value in security_headers if key not in existing
+                ]
+            await send(message)
+
+        await self.app(scope, receive, send_with_security_headers)
+
+
 @asynccontextmanager
 async def lifespan(application: FastAPI):
     database.init_db()
@@ -46,6 +87,7 @@ def create_app() -> FastAPI:
         allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type"],
     )
+    application.add_middleware(SecurityHeadersMiddleware)
     for route_module in (
         auth,
         calendar,

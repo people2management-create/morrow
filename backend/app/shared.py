@@ -43,6 +43,7 @@ def iso_now() -> str:
 class AuthInput(BaseModel):
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
+    invite_code: str | None = Field(default=None, max_length=256)
 
 class ChatInput(BaseModel):
     conversation_id: str | None = None
@@ -110,12 +111,12 @@ def audit(conn: sqlite3.Connection, user_id: str, action: str, details: dict[str
     )
 
 def current_user(credentials: HTTPAuthorizationCredentials | None = Depends(security)) -> dict[str, Any]:
-    if not credentials or credentials.scheme.lower() != "bearer":
+    if not auth_allow_bearer() or not credentials or credentials.scheme.lower() != "bearer":
         raise HTTPException(status_code=401, detail="로그인이 필요합니다.")
     token_hash = hashlib.sha256(credentials.credentials.encode()).hexdigest()
     with get_db() as conn:
         row = conn.execute(
-            "SELECT u.id,u.email,u.memory_enabled,s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",
+            "SELECT u.id,u.email,u.memory_enabled,u.role,s.expires_at FROM sessions s JOIN users u ON u.id=s.user_id WHERE s.token_hash=?",
             (token_hash,),
         ).fetchone()
     if not row or datetime.fromisoformat(row["expires_at"]) <= utc_now():

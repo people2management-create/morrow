@@ -113,6 +113,37 @@ export OPENAI_TIMEOUT="120"
 
 모두 실패하거나 비면 DuckDuckGo Instant Answer로 한 번 더 대체합니다.
 
+### 인증·운영 보안 (Track C1)
+
+기존 Bearer 세션은 계속 지원합니다(`AUTH_ALLOW_BEARER=1`). 로그인과 가입 실패는 IP와 정규화된 이메일 조합으로 계산하며, 기본은 10분 동안 5회 실패 후 15분 잠금입니다. 제한된 요청은 `429`와 `Retry-After`를 반환하고, 로그인 실패 문구는 이메일 존재 여부를 구분하지 않습니다. 로그인·중복 가입 검사는 대소문자를 구분하지 않으며, 기존 이메일 값은 일괄 변경하지 않습니다. 제한 상태는 프로세스 메모리에만 있으므로 여러 백엔드 인스턴스 사이에 공유되지는 않습니다.
+
+| 변수 | 기본값 | 설명 |
+|---|---|---|
+| `AUTH_RATE_LIMIT_FAILURES` | `5` | IP + 정규화 이메일별 허용할 실패 횟수. |
+| `AUTH_RATE_LIMIT_WINDOW_SECONDS` | `600` | 슬라이딩 윈도 길이(초). |
+| `AUTH_LOCKOUT_SECONDS` | `900` | 제한 후 잠금 시간(초). |
+| `AUTH_TRUST_PROXY` | `0` | 기본은 직접 연결 IP만 사용합니다. 신뢰하는 프록시 뒤에서만 `1`로 설정하면 `X-Forwarded-For`의 첫 주소를 사용합니다. 프록시를 우회해 백엔드에 직접 연결할 수 없는지와 실제 전달 헤더를 먼저 확인하세요. |
+| `SIGNUP_MODE` | `open` | `open`(기존 호환), `invite`(유효한 초대 필요), `closed`(가입 차단). 다른 값은 호환을 위해 `open`으로 처리합니다. |
+| `AUTH_ALLOW_BEARER` | `1` | 기존 Bearer 클라이언트 호환을 유지합니다. 쿠키 인증이 별도 검증되기 전에는 `1`을 유지하세요. |
+
+`SIGNUP_MODE=invite`에서는 관리자만 `POST /api/admin/invites`로 초대를 만들 수 있습니다. 요청 본문은 `{}` 또는 `{"expires_in_seconds": 604800}`이며, 만료 시간은 60초부터 90일까지입니다. 반환된 코드는 한 번만 표시되고 DB에는 SHA-256 해시만 저장됩니다. 가입 요청은 `invite_code`를 포함하며, 만료·재사용된 코드는 거부됩니다. `POST /api/auth/password`는 `current_password`와 `new_password`(최소 8자)를 받고 현재 세션을 유지하면서 다른 세션을 폐기합니다. `POST /api/auth/logout-all`은 현재 세션을 포함한 모든 세션을 폐기합니다. 성공 및 비밀번호 변경 실패는 감사 로그에 기록됩니다.
+
+새 DB의 모든 계정은 기본 `user` 역할입니다. 초대 모드를 쓰기 전에 운영자가 명확히 지정한 기존 계정 하나를 첫 관리자로 승격하세요. DB 파일을 먼저 백업한 다음 저장소 루트에서 실제 계정 이메일로 아래 값을 바꾸고 실행합니다. `SELECT changes()`가 `1`인지, 마지막 조회가 해당 이메일의 `admin`인지 확인하세요. `0`이면 역할은 바뀌지 않았으므로 이메일을 확인하고 다시 실행합니다.
+
+```bash
+DB_PATH="${DATABASE_PATH:-backend/data/agent.sqlite3}"
+cp -- "$DB_PATH" "$DB_PATH.before-admin-$(date +%Y%m%d%H%M%S)"
+sqlite3 "$DB_PATH" <<'SQL'
+BEGIN IMMEDIATE;
+UPDATE users SET role='admin' WHERE email='your-account@example.com';
+SELECT changes();
+SELECT email, role FROM users WHERE email='your-account@example.com';
+COMMIT;
+SQL
+```
+
+마이그레이션 `0005_auth_hardening.sql`은 기존 계정에 `user` 역할을 추가하고 초대 테이블을 만듭니다. 마이그레이션 러너는 적용 전 SQLite 백업을 생성합니다. FastAPI API 응답에는 CSP를 적용하고, Swagger 문서는 보고 전용 CSP로 유지합니다. Next 응답도 인라인 스크립트와 스트리밍 호환성을 우선해 CSP를 보고 전용으로 시작합니다. 이 C1에는 쿠키·CSRF·프런트의 `localStorage` 토큰 제거는 포함되지 않습니다.
+
 ### 이미지 생성
 
 `IMAGE_API_KEY`가 없으면 생성 API는 503을 주고 외부 호출을 하지 않습니다. 로컬 이미지 서버(예: stable-diffusion.cpp의 OpenAI 호환 엔드포인트)도 이 변수가 필요합니다. 서버가 키를 검사하지 않으면 자리 표시 문자열이면 됩니다. 클라우드 요금은 생성 버튼을 눌렀을 때만 발생할 수 있습니다.
