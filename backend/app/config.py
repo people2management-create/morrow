@@ -189,7 +189,7 @@ def memory_top_k() -> int:
 
 
 def memory_fallback_recent() -> int:
-    return _bounded_int("MEMORY_FALLBACK_RECENT", 20, 1, 100)
+    return _bounded_int("MEMORY_FALLBACK_RECENT", 0, 0, 100)
 
 
 def memory_backfill_limit() -> int:
