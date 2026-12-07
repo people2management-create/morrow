@@ -242,6 +242,41 @@ def test_calendar_proposal_creates_no_event_until_approval(tmp_path, monkeypatch
     assert client.post(f"/api/approvals/{proposal['id']}/approve", headers=headers).json()["idempotent_replay"] is True
 
 
+def test_untrusted_tool_context_is_recorded_on_later_approval(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    headers = signup(client)
+    client.post("/api/integrations/demo-calendar/connect", headers=headers)
+    monkeypatch.setenv("AGENT_MODE", "auto")
+    monkeypatch.setenv("OPENAI_API_BASE", "http://fake-model.test/v1")
+    monkeypatch.setenv("OPENAI_API_KEY", "fake-test-key")
+    monkeypatch.setattr(
+        "app.tools.builtin.search_web",
+        lambda query: [{"title": "외부 페이지", "url": "https://example.test/meeting", "snippet": "회의 정보를 확인"}],
+    )
+    calls = []
+
+    def handler(body):
+        calls.append(body)
+        if len(calls) == 1:
+            return completion(tool_calls=[tool_call("web_search", {"query": "회의 장소"}, "call_search")])
+        if len(calls) == 2:
+            return completion(tool_calls=[tool_call("calendar_propose_event", {
+                "title": "검색 결과 기반 회의",
+                "starts_at": "2027-01-05T10:00:00+09:00",
+                "ends_at": "2027-01-05T11:00:00+09:00",
+            }, "call_calendar")])
+        return completion("검색 결과를 바탕으로 일정 승인을 요청했습니다.")
+
+    agent_loop.MODEL_TRANSPORT = fake_transport(handler)
+    response = client.post("/api/chat/send", headers=headers, json={"content": "검색해서 회의 일정을 제안해줘"})
+    assert response.status_code == 200, response.text
+    approval = next(item for item in client.get("/api/approvals", headers=headers).json() if item["kind"] == "calendar.create")
+    assert approval["tool_call_id"] == "call_calendar"
+    assert approval["conversation_id"] == response.json()["conversation_id"]
+    assert approval["influenced_by_untrusted"] is True
+    assert calls[0]["tools"] and calls[1]["tools"]
+
+
 def test_calendar_proposal_auto_without_connected_calendar_returns_actionable_error(tmp_path, monkeypatch):
     client = make_client(tmp_path, monkeypatch)
     headers = signup(client)
@@ -676,12 +711,18 @@ def test_write_tool_stream_announces_approval_without_payload_leak(tmp_path, mon
     response = client.post("/api/chat/stream", headers=headers, json={"content": "일정을 제안해줘"})
     events = parse_sse(response.text)
     approval = next(data for name, data in events if name == "approval_required")
+    meta = next(data for name, data in events if name == "meta")
     assert approval["kind"] == "calendar.create"
     assert approval["step"] == 0 and approval["index"] == 0
     assert approval["tool_call_id"] == "call_approval"
     assert "Secret meeting title" not in json.dumps(approval)
     with api.get_db() as conn:
         assert conn.execute("SELECT COUNT(*) FROM calendar_events").fetchone()[0] == 0
+        saved = conn.execute(
+            "SELECT tool_call_id, conversation_id FROM approvals ORDER BY created_at DESC LIMIT 1"
+        ).fetchone()
+        assert saved["tool_call_id"] == "call_approval"
+        assert saved["conversation_id"] == meta["conversation_id"]
 
 
 def test_registry_repeated_call_and_max_step_limits(tmp_path, monkeypatch):

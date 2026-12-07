@@ -16,6 +16,9 @@ SESSION_DAYS = 14
 _logger = logging.getLogger("morrow.rag.config")
 _rag_distance_warning_lock = threading.Lock()
 _rag_distance_warning_emitted = False
+_approval_warning_lock = threading.Lock()
+_approval_policy_warning_emitted = False
+_auto_approve_warning_emitted = False
 
 
 # --- Track C2: cookie sessions + CSRF ---
@@ -237,3 +240,36 @@ def auth_rate_limit_window_seconds() -> int:
 
 def auth_lockout_seconds() -> int:
     return _bounded_int("AUTH_LOCKOUT_SECONDS", 900, 1, 604800)
+
+
+# --- approvals ---
+def approval_policy() -> str:
+    """Strict is the only effective policy; unsafe or unknown settings fail closed."""
+    global _approval_policy_warning_emitted, _auto_approve_warning_emitted
+    value = os.getenv("APPROVAL_POLICY", "strict").strip().lower()
+    if value != "strict":
+        with _approval_warning_lock:
+            if not _approval_policy_warning_emitted:
+                logging.getLogger("morrow.approvals").warning(
+                    "Unsupported APPROVAL_POLICY value; strict approval policy remains active"
+                )
+                _approval_policy_warning_emitted = True
+    if os.getenv("AUTO_APPROVE_TOOLS") is not None:
+        with _approval_warning_lock:
+            if not _auto_approve_warning_emitted:
+                logging.getLogger("morrow.approvals").warning(
+                    "AUTO_APPROVE_TOOLS is unsupported and will be ignored"
+                )
+                _auto_approve_warning_emitted = True
+    return "strict"
+
+
+def approval_ttl_minutes() -> int:
+    """Approval lifetime in minutes; zero disables expiry and the maximum is seven days."""
+    try:
+        value = int(os.getenv("APPROVAL_TTL_MINUTES", "1440"))
+    except ValueError:
+        return 1440
+    if value < 0:
+        return 1440
+    return min(10080, value)
