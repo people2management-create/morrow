@@ -416,7 +416,7 @@ def _approval_only(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     return _error("이 도구는 사용자 승인을 거쳐야 합니다.")
 
 
-def build_registry() -> ToolRegistry:
+def build_registry(user_id: str | None = None) -> ToolRegistry:
     registry = ToolRegistry()
     definitions = [
         Tool(
@@ -478,6 +478,10 @@ def build_registry() -> ToolRegistry:
     for tool in definitions:
         registry.register(tool)
     register_sandbox_if_enabled(registry)
+    if user_id:
+        from app.tools.mcp_tools import build_mcp_tools
+        for tool in build_mcp_tools(user_id):
+            registry.register(tool)
     return registry
 
 

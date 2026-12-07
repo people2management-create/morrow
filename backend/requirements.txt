@@ -8,3 +8,4 @@ cryptography>=43.0
 pytest>=8.0
 ddgs>=9.0
 sqlite-vec>=0.1.6
+mcp>=1.0,<2.0

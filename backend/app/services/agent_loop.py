@@ -475,7 +475,7 @@ def run_agent_loop(
     transport: httpx.BaseTransport | None = None,
 ) -> Iterator[dict[str, Any]]:
     """Yield tool/SSE-compatible events and finish with an internal ``complete`` event."""
-    selected_registry = registry or build_registry()
+    selected_registry = registry or build_registry(ctx.user_id)
     working = copy.deepcopy(messages)
     tool_events: list[dict[str, Any]] = []
     tool_records: list[dict[str, Any]] = []

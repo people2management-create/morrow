@@ -315,12 +315,24 @@ def _code_run_handler(conn: sqlite3.Connection, row: sqlite3.Row, user: dict[str
         response={"id": approval_id, "status": status, "result": result, "idempotent_replay": False},
     )
 
+def _mcp_call_handler(conn: sqlite3.Connection, row: sqlite3.Row, user: dict[str, Any]) -> ApprovalExecution:
+    payload = json.loads(row["payload_json"])
+    from app.services import mcp_manager
+    server = mcp_manager.get_server(str(user["id"]), str(payload.get("server_id", "")))
+    result = mcp_manager.call(server, str(payload.get("tool", "")), dict(payload.get("arguments") or {}))
+    response = {"id": row["id"], "status": "approved", "result": result, "idempotent_replay": False}
+    conn.execute("UPDATE approvals SET status='approved',result_json=?,updated_at=? WHERE id=?", (json.dumps(response, ensure_ascii=False), iso_now(), row["id"]))
+    audit(conn, user["id"], "approval.executed", {"approval_id": row["id"], "kind": row["kind"], "tool_call_id": row["tool_call_id"]})
+    return ApprovalExecution(response=response)
+
 
 APPROVAL_HANDLERS = ApprovalHandlerRegistry()
 APPROVAL_HANDLERS.register("memory.propose", _memory_proposal_handler)
 APPROVAL_HANDLERS.register("image.generate", _image_generation_handler)
 APPROVAL_HANDLERS.register("calendar.create", _calendar_create_handler)
 APPROVAL_HANDLERS.register("code.run", _code_run_handler)
+
+APPROVAL_HANDLERS.register("mcp.call", _mcp_call_handler)
 
 
 def _record_approval_failure(user_id: str, approval_id: str, kind: str, tool_call_id: str | None) -> None:
