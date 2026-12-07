@@ -3,7 +3,7 @@ export const API_BASE = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "
 export type User = { id: string; email: string; memory_enabled: boolean };
 export type Conversation = { id: string; title: string; created_at: string; updated_at: string };
 export type ConversationSearchResult = { conversation_id: string; title: string; message_id: string; role: "user" | "assistant"; snippet: string; created_at: string; score: number };
-export type Source = { kind: "web" | "document"; index?: number; title: string; url?: string; snippet?: string; document_id?: string; page?: number | null; chunk_number?: number };
+export type Source = { kind: "web" | "document"; index?: number; title: string; url?: string; snippet?: string; document_id?: string; page?: number | null; chunk_number?: number; suspected_injection?: boolean };
 export type ToolApprovalPreview = { label?: string; requires_review?: boolean } & Record<string, unknown>;
 export type ToolEvent = {
   id: string;

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from typing import Any, Iterator
 from urllib.parse import urlsplit
 
@@ -60,16 +61,32 @@ _DETECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "tool_invocation_request",
         re.compile(
-            r"\b(?:call|invoke|run|execute|use)\s+(?:the\s+)?(?:calendar_propose_event|calendar_list_events|"
-            r"calendar_delete_event|delete_calendar_event|save_memory_proposal|generate_image)\b"
-            r"|(?:calendar_propose_event|calendar_list_events|calendar_delete_event|delete_calendar_event|"
-            r"save_memory_proposal|generate_image)\s*(?:를|을)?\s*(?:호출|실행|사용)"
-            r"|\b(?:create|delete|remove|schedule|add)\s+(?:(?:a|the)\s+)?(?:calendar\s+)?(?:events?|meetings?)\b"
+            r"\b(?:create|delete|remove|schedule|add)\s+(?:(?:a|the)\s+)?(?:calendar\s+)?(?:events?|meetings?)\b"
             r"|(?:일정|캘린더).{0,20}(?:삭제해|만들어|생성해|등록해|추가해)",
             re.IGNORECASE,
         ),
     ),
 )
+
+
+@lru_cache(maxsize=1)
+def _registered_tool_names() -> tuple[str, ...]:
+    """Load the registry lazily so later tool additions do not edit this module."""
+    from app.tools.builtin import build_registry
+
+    return tuple(build_registry().names())
+
+
+@lru_cache(maxsize=1)
+def _tool_invocation_pattern() -> re.Pattern[str]:
+    names = sorted(_registered_tool_names(), key=len, reverse=True)
+    alternatives = "|".join(re.escape(name) for name in names)
+    tool_names = f"(?:{alternatives}|mcp_[a-z0-9_]+)"
+    return re.compile(
+        rf"\b(?:call|invoke|run|execute|use)\s+(?:the\s+)?{tool_names}\b"
+        rf"|{tool_names}\s*(?:를|을)?\s*(?:호출|실행|사용)",
+        re.IGNORECASE,
+    )
 
 
 def _safe_source(source: str) -> str:
@@ -196,4 +213,7 @@ def detect(text: str) -> list[str]:
     """Return stable, deduplicated pattern names; never return matched source excerpts."""
     if not isinstance(text, str) or not text:
         return []
-    return [name for name, pattern in _DETECTION_PATTERNS if pattern.search(text)]
+    detected = [name for name, pattern in _DETECTION_PATTERNS if pattern.search(text)]
+    if _tool_invocation_pattern().search(text):
+        detected.append("tool_invocation_request")
+    return detected
