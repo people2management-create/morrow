@@ -12,11 +12,11 @@
 
 - **채팅과 기록** — 대화별 메시지 기록, `POST /api/chat/stream` SSE(`meta` / `delta` / `done`). 비스트리밍 `POST /api/chat/send`도 유지합니다.
 - **웹 검색** — 기본 `SEARCH_PROVIDER=searxng,duckduckgo`로 동시에 조회하고 URL 기준으로 합칩니다. `AGENT_MODE=off`에서는 “검색”, “찾아”, “최신”, “출처” 같은 키워드가 있을 때 검색합니다. 출처 카드와 `[n]` 인용.
-- **문서** — PDF, TXT, Markdown, CSV, JSON, DOCX, 이미지(PNG/JPG/WEBP/GIF) 업로드(최대 10MB). 텍스트 추출 후 대화에 포함합니다. 지금은 문서당 앞 14,000자만 프롬프트에 넣습니다(청크·임베딩 RAG는 로드맵 P0-2).
+- **문서** — PDF, TXT, Markdown, CSV, JSON, DOCX, 이미지(PNG/JPG/WEBP/GIF) 업로드(최대 10MB). 긴 텍스트 문서는 한국어를 고려한 청크로 색인해 질문과 관련된 부분만 찾고, PDF는 페이지 출처를 표시합니다. 임베딩 서버가 없거나 실패해도 SQLite FTS5/BM25 검색은 계속 동작합니다.
 - **기억** — 사용자가 직접 추가·수정·삭제. 사용 on/off. 현재는 최근 수정 항목을 문맥에 넣습니다.
 - **일정** — 데모 캘린더와 Google Calendar(`calendar.events.owned`). 생성은 항상 승인 후.
 - **이미지 생성** — OpenAI 호환 이미지 API. 화면에서 모델을 고를 수 있습니다. 코드의 `IMAGE_MODEL` 기본값은 `gpt-image-2.5-sunburst`(클라우드 OpenAI용)이고, 로컬 서버를 쓸 때는 보통 `IMAGE_MODEL=z-image-turbo`로 바꿉니다. 본인 이미지만, 확인 후에 삭제할 수 있습니다.
-- **도구 호출 에이전트 (`AGENT_MODE`)** — `off`(기본)는 기존 키워드 검색·채팅 경로입니다. `auto`이면 모델이 `web_search`, `read_document`, `list_memories`, `save_memory_proposal`, `calendar_list_events`, `calendar_propose_event`, `generate_image`, `current_time`을 고릅니다. 기억 저장·일정 생성·이미지 생성은 승인 전에는 실행되지 않습니다. SSE에 `tool_call` / `tool_result` / `approval_required`와 `step`·`index`가 붙습니다.
+- **도구 호출 에이전트 (`AGENT_MODE`)** — `off`(기본)는 기존 키워드 검색·채팅 경로입니다. `auto`이면 모델이 `web_search`, `read_document`, `search_documents`, `list_memories`, `save_memory_proposal`, `calendar_list_events`, `calendar_propose_event`, `generate_image`, `current_time`을 고릅니다. 기억 저장·일정 생성·이미지 생성은 승인 전에는 실행되지 않습니다. SSE에 `tool_call` / `tool_result` / `approval_required`와 `step`·`index`가 붙습니다.
 - **코드 초안** — 서버 모델로 초안 생성(스트리밍). **서버에서 코드를 실행하지 않습니다.**
 - **에이전트 탭(시연)** — 캘린더·코딩·이미지 모의 작업자를 병렬로 돌리는 예전 오케스트레이터입니다. Google/유료 API를 호출하지 않고 외부 변경도 하지 않습니다. 실제 도구 루프와는 별개입니다.
 
@@ -164,21 +164,22 @@ export GOOGLE_TOKEN_ENCRYPTION_KEY="$(.venv/bin/python -c 'from cryptography.fer
 | `API_PROXY_TARGET` | `http://127.0.0.1:8000` | 프런트(`next dev` / `next start`)의 `/api/*` 프록시 대상. |
 | `NEXT_PUBLIC_API_URL` | (빈 값) | 브라우저가 호출할 API 루트. 비어 있으면 같은 오리진의 `/api`(위의 리라이트)를 씁니다. 프런트를 백엔드와 따로 띄울 때만 예: `http://127.0.0.1:8000`. |
 
-### 예정 (P0-2 문서 RAG, 아직 코드에 없음)
+### 문서 검색(RAG)
 
-구현되면 백엔드가 아래 이름을 읽을 예정입니다. 지금은 설정해도 효과가 없습니다. 상세는 [docs/ROADMAP_FOR_CUE.md](docs/ROADMAP_FOR_CUE.md)의 「지금 할 일」을 봅니다.
+문서 청크와 FTS5 인덱스는 같은 SQLite 데이터베이스에 저장됩니다. `sqlite-vec`를 사용할 수 있고 임베딩 제공자를 설정한 경우에는 벡터 검색 결과도 BM25 결과와 RRF로 합칩니다. 둘 중 하나가 없거나 실패해도 FTS5 검색을 사용할 수 있습니다. 기본 임베딩 모델 이름은 `bge-m3`지만 `EMBEDDINGS_API_BASE`는 비어 있으므로, 별도의 로컬 OpenAI 호환 임베딩 서버를 준비해 설정하기 전에는 모델 호출이 발생하지 않습니다.
 
-| 변수 | 예정 예시 | 설명 |
+| 변수 | 기본값 | 설명 |
 |---|---|---|
-| `EMBEDDINGS_API_BASE` | `http://127.0.0.1:8082/v1` | OpenAI 호환 `/embeddings`. 계획된 기본은 로컬 `llama-server --embeddings`. |
-| `EMBEDDINGS_MODEL` | `bge-m3` | 계획된 기본 모델(bge-m3 Q8_0, dim 1024). |
+| `EMBEDDINGS_API_BASE` | (미설정) | OpenAI 호환 임베딩 API 루트(`/v1`). 미설정이면 FTS5/BM25만 사용합니다. |
+| `EMBEDDINGS_API_KEY` | (없음) | 임베딩 서버가 키를 요구할 때만 설정합니다. |
+| `EMBEDDINGS_MODEL` | `bge-m3` | 제공자에서 사용할 모델 이름. 기본 선택은 bge-m3 Q8_0, 1024차원입니다. |
 | `EMBEDDINGS_DIM` | `1024` | 벡터 차원. |
-| `RAG_CHUNK_TOKENS` | `400` | 청크 크기. |
-| `RAG_CHUNK_OVERLAP` | `60` | 청크 겹침. |
-| `RAG_TOP_K` | `6` | 검색 상위 개수. |
-| `RAG_FULLTEXT_MAX_CHARS` | `8000` | 이보다 짧은 문서는 전체 삽입할 수 있음. |
+| `RAG_CHUNK_TOKENS` | `400` | 청크 목표 크기. |
+| `RAG_CHUNK_OVERLAP` | `60` | 인접 청크의 겹침 크기. |
+| `RAG_TOP_K` | `6` | 기본 검색 결과 수. |
+| `RAG_FULLTEXT_MAX_CHARS` | `8000` | 이 길이 이하 문서는 전문을 문맥에 넣을 수 있습니다. |
 
-엔드포인트가 없거나 실패하면 FTS5/BM25만으로 동작하는 것이 목표입니다. GGUF 모델을 이 저장소에 커밋하지 마세요.
+`POST /api/documents/{id}/reindex`로 색인을 재시도하고, `GET /api/documents/{id}/chunks`로 본인 문서의 색인 청크를 확인할 수 있습니다. `POST /api/search/documents`는 관련 발췌와 문서명·페이지 인용을 반환합니다. 업로드 성공은 임베딩 서비스의 가용성에 좌우되지 않습니다. 예시 환경 설정은 [`backend/.env.example`](backend/.env.example)을 참고하고, 임베딩 모델을 저장소에 커밋하지 마세요.
 
 ## 테스트 및 빌드
 
@@ -193,7 +194,7 @@ npm run build
 
 백엔드 테스트는 인증·계정 격리, 데모 캘린더 승인, Google OAuth 설정·범위(실계정 승인 시작 없음), 도구 루프(fake 모델), 마이그레이션, 문서 업로드·삭제, 이미지 자격 증명이 없을 때 미호출, 코드 실행 비활성화를 확인합니다. 실제 유료 API나 외부 검색 키를 쓰지 않습니다.
 
-테스트 파일: `backend/test_main.py`, `backend/test_migrations.py`, `backend/test_agent_loop.py`. GitHub Actions가 push와 pull request에서 위 검사와 프런트 빌드를 실행합니다.
+테스트 파일: `backend/test_main.py`, `backend/test_migrations.py`, `backend/test_agent_loop.py`, `backend/test_rag.py`. GitHub Actions가 push와 pull request에서 위 검사와 프런트 빌드를 실행합니다.
 
 ## 배포 시 참고
 
@@ -207,7 +208,7 @@ npm run build
 ## 사용 흐름
 
 1. 계정을 만들고 대화를 시작합니다. `AGENT_MODE=off`에서는 “검색”, “최신”, “출처” 등이 포함된 요청이 웹 검색을 호출하고, 링크를 출처 카드로 보여 줍니다. `auto`이면 모델이 필요할 때 `web_search`를 고를 수 있습니다.
-2. 문서를 첨부하면 저장 후 추출 텍스트를 문맥에 넣습니다(현재는 앞 14,000자). 업로드한 파일은 문서 목록에 남으며 사용자가 직접 삭제할 수 있습니다.
+2. 문서를 첨부하면 저장 후 백그라운드에서 색인합니다. 질문에 관련된 긴 문서 청크만 문맥에 넣고, 출처 카드에 페이지·발췌를 표시합니다. 업로드한 파일은 문서 목록에 남으며 사용자가 직접 삭제할 수 있습니다.
 3. 기억 탭에서 기억을 추가·수정·삭제하고 사용 여부를 전환합니다. 꺼도 이미 저장한 기억은 보존되지만 답변 문맥에 들어가지 않습니다.
 4. 일정 탭에서 데모 캘린더를 쓰거나, OAuth를 설정한 뒤 Google Calendar를 연결하고 일정을 제안합니다. 미리보기에서 승인한 경우에만 이벤트가 생성됩니다.
 5. 코딩 탭에서 언어와 요구사항을 입력해 초안을 만들고 편집·복사합니다. 생성 코드 실행은 지원하지 않습니다.
@@ -218,7 +219,7 @@ npm run build
 ## 의도적인 MVP 제한
 
 - 세션은 bearer 토큰을 프런트 브라우저 저장소에 둡니다. 운영에는 HttpOnly 쿠키, CSRF 보호, 이메일 검증, 비밀번호 재설정, 속도 제한, 토큰 회전이 필요합니다.
-- 문서 인용은 아직 파일 단위이며, 긴 문서는 앞부분이 잘립니다. 페이지 단위 RAG는 P0-2에서 다룰 예정입니다.
+- 긴 문서 검색은 색인된 텍스트와 SQLite 검색 기능에 의존합니다. 실제 임베딩 제공자와 벡터 검색은 별도 서버가 구성된 경우에만 사용됩니다.
 - 메일 발송/검색, 예약 작업, 푸시 알림, 다중 기기 동기화는 포함하지 않았습니다.
 - 모델·검색·이미지 API가 없거나 실패한 경우의 대체 응답은 범용 대화 모델을 대체하지 않습니다.
 

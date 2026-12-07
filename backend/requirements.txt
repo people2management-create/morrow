@@ -7,3 +7,4 @@ pypdf>=5.0
 cryptography>=43.0
 pytest>=8.0
 ddgs>=9.0
+sqlite-vec>=0.1.6

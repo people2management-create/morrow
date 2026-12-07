@@ -1,0 +1,282 @@
+from __future__ import annotations
+
+import json
+import logging
+import re
+import secrets
+import sqlite3
+from typing import Any
+
+from app import config
+from app.database import get_db
+from app.services.chunking import chunk_document
+from app.services.embeddings import embed_texts
+from app.shared import iso_now
+
+logger = logging.getLogger("morrow.rag")
+_FTS_TOKEN = re.compile(r"[\w]+", re.UNICODE)
+_VECTOR_TABLE = "document_chunk_vectors"
+
+
+def _load_vector_store(conn: sqlite3.Connection, *, create: bool = False) -> bool:
+    """Load sqlite-vec only when available; FTS5 remains the required fallback."""
+    try:
+        import sqlite_vec
+
+        sqlite_vec.load(conn)
+        if create:
+            dim = config.embeddings_dim()
+            conn.execute(
+                f"CREATE VIRTUAL TABLE IF NOT EXISTS {_VECTOR_TABLE} USING vec0("
+                f"embedding float[{dim}], +chunk_id text)"
+            )
+        return True
+    except Exception as exc:
+        logger.debug("sqlite-vec unavailable; using FTS5 only (%s)", type(exc).__name__)
+        return False
+
+
+def _delete_vectors(conn: sqlite3.Connection, chunk_ids: list[str]) -> None:
+    if not chunk_ids or not _load_vector_store(conn):
+        return
+    marks = ",".join("?" for _ in chunk_ids)
+    try:
+        rows = conn.execute(
+            f"SELECT rowid FROM {_VECTOR_TABLE} WHERE chunk_id IN ({marks})", chunk_ids
+        ).fetchall()
+        for row in rows:
+            conn.execute(f"DELETE FROM {_VECTOR_TABLE} WHERE rowid=?", (row[0],))
+    except sqlite3.Error:
+        logger.debug("could not remove optional vector rows", exc_info=True)
+
+
+def delete_document_vectors(conn: sqlite3.Connection, document_id: str) -> None:
+    """Remove optional vectors before document/chunk rows are cascade-deleted."""
+    if not _load_vector_store(conn):
+        return
+    chunk_ids = [row[0] for row in conn.execute(
+        "SELECT id FROM document_chunks WHERE document_id=?", (document_id,)
+    ).fetchall()]
+    _delete_vectors(conn, chunk_ids)
+
+
+def delete_user_vectors(conn: sqlite3.Connection, user_id: str) -> None:
+    """Clean the optional vector table before an account's documents cascade."""
+    if not _load_vector_store(conn):
+        return
+    chunk_ids = [row[0] for row in conn.execute(
+        "SELECT id FROM document_chunks WHERE user_id=?", (user_id,)
+    ).fetchall()]
+    _delete_vectors(conn, chunk_ids)
+
+
+def _mark_failed(document_id: str, user_id: str) -> None:
+    try:
+        with get_db() as conn:
+            conn.execute(
+                "UPDATE documents SET index_status='failed', indexed_at=NULL WHERE id=? AND user_id=?",
+                (document_id, user_id),
+            )
+    except sqlite3.Error:
+        logger.exception("could not mark document %s index as failed", document_id)
+
+
+def index_document(document_id: str, user_id: str) -> dict[str, Any]:
+    """Build chunks and FTS first; add vectors opportunistically."""
+    try:
+        with get_db() as conn:
+            doc = conn.execute(
+                "SELECT id,user_id,extracted_text,pages_json FROM documents WHERE id=? AND user_id=?",
+                (document_id, user_id),
+            ).fetchone()
+        if not doc:
+            return {"index_status": "missing", "chunks": 0, "vector_indexed": False}
+
+        try:
+            pages = json.loads(doc["pages_json"] or "[]")
+            if not isinstance(pages, list):
+                pages = []
+        except (TypeError, json.JSONDecodeError):
+            pages = []
+        chunks = chunk_document(
+            str(doc["extracted_text"] or ""),
+            pages,
+            chunk_tokens=config.rag_chunk_tokens(),
+            overlap=config.rag_chunk_overlap(),
+        )
+        vectors = embed_texts([item["text"] for item in chunks]) if chunks else None
+
+        with get_db() as conn:
+            current = conn.execute(
+                "SELECT id FROM documents WHERE id=? AND user_id=?", (document_id, user_id)
+            ).fetchone()
+            if not current:
+                return {"index_status": "missing", "chunks": 0, "vector_indexed": False}
+            old_ids = [row[0] for row in conn.execute(
+                "SELECT id FROM document_chunks WHERE document_id=?", (document_id,)
+            ).fetchall()]
+            _delete_vectors(conn, old_ids)
+            conn.execute("DELETE FROM document_chunks WHERE document_id=?", (document_id,))
+
+            now = iso_now()
+            saved_ids: list[str] = []
+            for item in chunks:
+                chunk_id = secrets.token_hex(16)
+                saved_ids.append(chunk_id)
+                conn.execute(
+                    "INSERT INTO document_chunks(id,document_id,user_id,ord,page,text,token_count,created_at) "
+                    "VALUES(?,?,?,?,?,?,?,?)",
+                    (chunk_id, document_id, user_id, item["ord"], item["page"], item["text"], item["token_count"], now),
+                )
+
+            vector_indexed = False
+            if vectors and len(vectors) == len(saved_ids) and _load_vector_store(conn, create=True):
+                try:
+                    for chunk_id, vector in zip(saved_ids, vectors):
+                        conn.execute(
+                            f"INSERT INTO {_VECTOR_TABLE}(embedding,chunk_id) VALUES(?,?)",
+                            (json.dumps(vector, separators=(",", ":")), chunk_id),
+                        )
+                    vector_indexed = True
+                except sqlite3.Error:
+                    # Roll back only the optional vector writes; FTS chunks are
+                    # already useful and must not make upload/indexing fail.
+                    _delete_vectors(conn, saved_ids)
+                    logger.warning("sqlite-vec insert failed; document remains FTS-searchable", exc_info=True)
+            conn.execute(
+                "UPDATE documents SET index_status='ready', indexed_at=? WHERE id=? AND user_id=?",
+                (now, document_id, user_id),
+            )
+        return {"index_status": "ready", "chunks": len(chunks), "vector_indexed": vector_indexed}
+    except Exception as exc:
+        logger.warning("document indexing failed for %s (%s)", document_id, type(exc).__name__, exc_info=True)
+        _mark_failed(document_id, user_id)
+        return {"index_status": "failed", "chunks": 0, "vector_indexed": False}
+
+
+def reindex_pending_documents() -> None:
+    """Best-effort startup backfill for documents created before/while indexing."""
+    try:
+        with get_db() as conn:
+            pending = [tuple(row) for row in conn.execute(
+                "SELECT id,user_id FROM documents WHERE index_status IN ('pending','failed') ORDER BY created_at"
+            ).fetchall()]
+        for document_id, user_id in pending:
+            index_document(str(document_id), str(user_id))
+    except Exception:
+        logger.warning("startup document reindex did not complete", exc_info=True)
+
+
+def _fts_query(query: str) -> str:
+    terms = list(dict.fromkeys(_FTS_TOKEN.findall(query)))
+    # Quoting each extracted token prevents user/model text from becoming FTS
+    # operators while still allowing Korean words to match unicode61 terms.
+    return " OR ".join(f'"{term.replace(chr(34), chr(34) * 2)}"' for term in terms[:64])
+
+
+def _document_filter(document_ids: list[str] | None, alias: str = "c") -> tuple[str, list[str]]:
+    if document_ids is None:
+        return "", []
+    if not document_ids:
+        return " AND 1=0", []
+    marks = ",".join("?" for _ in document_ids)
+    return f" AND {alias}.document_id IN ({marks})", document_ids
+
+
+def _snippet(text: str, query: str, max_chars: int = 700) -> str:
+    """Keep the matching query in the returned excerpt when it is near a chunk edge."""
+    if len(text) <= max_chars:
+        return text
+    folded = text.casefold()
+    terms = sorted(_FTS_TOKEN.findall(query), key=len, reverse=True)
+    position = next((found for term in terms if (found := folded.find(term.casefold())) >= 0), -1)
+    start = max(0, position - max_chars // 3) if position >= 0 else 0
+    return text[start:start + max_chars]
+
+
+def _select_chunk_rows(conn: sqlite3.Connection, chunk_ids: list[str], user_id: str, document_ids: list[str] | None) -> dict[str, dict[str, Any]]:
+    if not chunk_ids:
+        return {}
+    marks = ",".join("?" for _ in chunk_ids)
+    doc_sql, doc_params = _document_filter(document_ids)
+    rows = conn.execute(
+        "SELECT c.id,c.document_id,c.user_id,c.ord,c.page,c.text,d.file_name "
+        "FROM document_chunks c JOIN documents d ON d.id=c.document_id "
+        f"WHERE c.id IN ({marks}) AND c.user_id=? AND d.user_id=?{doc_sql}",
+        [*chunk_ids, user_id, user_id, *doc_params],
+    ).fetchall()
+    return {str(row["id"]): dict(row) for row in rows}
+
+
+def search_documents(
+    query: str,
+    user_id: str,
+    document_ids: list[str] | None = None,
+    top_k: int | None = None,
+) -> list[dict[str, Any]]:
+    """Hybrid BM25/vector search fused with reciprocal-rank fusion."""
+    cleaned = query.strip()
+    if not cleaned or (document_ids is not None and not document_ids):
+        return []
+    limit = min(20, max(1, int(top_k or config.rag_top_k())))
+    fts_match = _fts_query(cleaned)
+    doc_sql, doc_params = _document_filter(document_ids)
+    bm25_rows: list[sqlite3.Row] = []
+    with get_db() as conn:
+        if fts_match:
+            bm25_rows = conn.execute(
+                "SELECT c.id,c.document_id,c.user_id,c.ord,c.page,c.text,d.file_name,"
+                "bm25(chunks_fts) AS bm25_score "
+                "FROM chunks_fts JOIN document_chunks c ON c.id=chunks_fts.chunk_id "
+                "JOIN documents d ON d.id=c.document_id "
+                "WHERE chunks_fts MATCH ? AND c.user_id=? AND d.user_id=?" + doc_sql +
+                " ORDER BY bm25(chunks_fts) LIMIT ?",
+                [fts_match, user_id, user_id, *doc_params, limit],
+            ).fetchall()
+
+        vector_rows: list[tuple[str, float]] = []
+        query_vectors = embed_texts([cleaned])
+        if query_vectors and _load_vector_store(conn):
+            try:
+                candidates = conn.execute(
+                    f"SELECT chunk_id,distance FROM {_VECTOR_TABLE} "
+                    "WHERE embedding MATCH ? AND k = ? ORDER BY distance",
+                    (json.dumps(query_vectors[0], separators=(",", ":")), max(100, limit * 20)),
+                ).fetchall()
+                candidate_ids = [str(row["chunk_id"]) for row in candidates]
+                allowed = _select_chunk_rows(conn, candidate_ids, user_id, document_ids)
+                vector_rows = [(str(row["chunk_id"]), float(row["distance"])) for row in candidates if str(row["chunk_id"]) in allowed]
+            except sqlite3.Error:
+                logger.warning("sqlite-vec search failed; using BM25 only", exc_info=True)
+
+        fused: dict[str, dict[str, Any]] = {}
+        for rank, row in enumerate(bm25_rows, 1):
+            item = dict(row)
+            item["rrf_score"] = 1.0 / (60 + rank)
+            fused[str(item["id"])] = item
+        vector_ids = [chunk_id for chunk_id, _ in vector_rows]
+        vector_items = _select_chunk_rows(conn, vector_ids, user_id, document_ids)
+        for rank, (chunk_id, distance) in enumerate(vector_rows, 1):
+            item = fused.get(chunk_id)
+            if item is None:
+                item = vector_items.get(chunk_id)
+                if item is None:
+                    continue
+                item["rrf_score"] = 0.0
+                fused[chunk_id] = item
+            item["rrf_score"] += 1.0 / (60 + rank)
+            item["vector_distance"] = distance
+
+    ordered = sorted(fused.values(), key=lambda item: (-item["rrf_score"], item["ord"], item["id"]))[:limit]
+    return [
+        {
+            "chunk_id": item["id"],
+            "document_id": item["document_id"],
+            "title": item["file_name"],
+            "page": item["page"],
+            "chunk_number": int(item["ord"]) + 1,
+            "snippet": _snippet(str(item["text"]), cleaned),
+            "score": round(float(item["rrf_score"]), 8),
+        }
+        for item in ordered
+    ]

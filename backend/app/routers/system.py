@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, StreamingResponse
 from app.shared import *
 from app import config
+from app.services.rag import delete_user_vectors
 
 router = APIRouter()
 
@@ -165,6 +166,8 @@ def export_user_data(user: dict[str, Any] = Depends(current_user)) -> dict[str, 
 @router.delete("/api/account")
 def delete_account(user: dict[str, Any] = Depends(current_user)) -> dict[str, str]:
     with get_db() as conn:
-        paths = [r["stored_path"] for r in conn.execute("SELECT stored_path FROM documents WHERE user_id=?", (user["id"],)).fetchall()] + [r["stored_path"] for r in conn.execute("SELECT stored_path FROM generated_images WHERE user_id=?", (user["id"],)).fetchall()]; conn.execute("DELETE FROM users WHERE id=?", (user["id"],))
+        paths = [r["stored_path"] for r in conn.execute("SELECT stored_path FROM documents WHERE user_id=?", (user["id"],)).fetchall()] + [r["stored_path"] for r in conn.execute("SELECT stored_path FROM generated_images WHERE user_id=?", (user["id"],)).fetchall()]
+        delete_user_vectors(conn, str(user["id"]))
+        conn.execute("DELETE FROM users WHERE id=?", (user["id"],))
     for stored in paths: Path(stored).unlink(missing_ok=True)
     return {"status": "deleted"}

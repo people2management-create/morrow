@@ -1,13 +1,35 @@
 from __future__ import annotations
 
-from fastapi import APIRouter
-from app.shared import *
+import json
+import mimetypes
+import secrets
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from pydantic import BaseModel, Field
+
 from app import config
+from app.database import get_db
+from app.services.rag import delete_document_vectors, index_document, search_documents
+from app.shared import *
 
 router = APIRouter()
 
+
+class DocumentSearchInput(BaseModel):
+    query: str = Field(min_length=1, max_length=12000)
+    document_ids: list[str] | None = Field(default=None, max_length=10)
+    top_k: int | None = Field(default=None, ge=1, le=20)
+
+
 @router.post("/api/documents/upload")
-def upload_document(file: UploadFile = File(...), conversation_id: str | None = None, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+def upload_document(
+    background_tasks: BackgroundTasks,
+    file: UploadFile = File(...),
+    conversation_id: str | None = None,
+    user: dict[str, Any] = Depends(current_user),
+) -> dict[str, Any]:
     safe_name = Path(file.filename or "upload").name[:255]
     data = file.file.read(MAX_UPLOAD_BYTES + 1)
     if not data:
@@ -27,17 +49,101 @@ def upload_document(file: UploadFile = File(...), conversation_id: str | None = 
     stored_path.write_bytes(data)
     extracted, pages = extract_document(safe_name, data)
     mime_type = file.content_type or mimetypes.guess_type(safe_name)[0] or "application/octet-stream"
+    created_at = iso_now()
     with get_db() as conn:
-        conn.execute("INSERT INTO documents(id,user_id,conversation_id,file_name,mime_type,size_bytes,stored_path,extracted_text,pages_json,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)", (doc_id, user["id"], conversation_id, safe_name, mime_type, len(data), str(stored_path), extracted, json.dumps(pages, ensure_ascii=False), iso_now()))
+        conn.execute(
+            "INSERT INTO documents(id,user_id,conversation_id,file_name,mime_type,size_bytes,stored_path,extracted_text,pages_json,created_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (doc_id, user["id"], conversation_id, safe_name, mime_type, len(data), str(stored_path), extracted, json.dumps(pages, ensure_ascii=False), created_at),
+        )
         audit(conn, user["id"], "document.uploaded", {"document_id": doc_id, "file_name": safe_name, "size_bytes": len(data)})
-    return {"id": doc_id, "file_name": safe_name, "mime_type": mime_type, "size_bytes": len(data), "extracted_chars": len(extracted), "created_at": iso_now()}
+    # Indexing runs after the upload response. Provider/model failures are
+    # contained in the indexing service and never turn a saved upload into an error.
+    background_tasks.add_task(index_document, doc_id, str(user["id"]))
+    return {
+        "id": doc_id,
+        "file_name": safe_name,
+        "mime_type": mime_type,
+        "size_bytes": len(data),
+        "extracted_chars": len(extracted),
+        "index_status": "pending",
+        "created_at": created_at,
+    }
 
 
 @router.get("/api/documents")
 def list_documents(user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
     with get_db() as conn:
-        rows = conn.execute("SELECT id,file_name,mime_type,size_bytes,conversation_id,length(extracted_text) AS extracted_chars,created_at FROM documents WHERE user_id=? ORDER BY created_at DESC", (user["id"],)).fetchall()
+        rows = conn.execute(
+            "SELECT id,file_name,mime_type,size_bytes,conversation_id,length(extracted_text) AS extracted_chars,"
+            "index_status,indexed_at,created_at FROM documents WHERE user_id=? ORDER BY created_at DESC",
+            (user["id"],),
+        ).fetchall()
     return [dict(row) for row in rows]
+
+
+@router.post("/api/documents/{document_id}/reindex")
+def reindex_document(document_id: str, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    with get_db() as conn:
+        exists = conn.execute("SELECT 1 FROM documents WHERE id=? AND user_id=?", (document_id, user["id"])).fetchone()
+    if not exists:
+        raise HTTPException(status_code=404, detail="문서를 찾을 수 없습니다.")
+    result = index_document(document_id, str(user["id"]))
+    return {"document_id": document_id, **result}
+
+
+@router.get("/api/documents/{document_id}/chunks")
+def list_document_chunks(document_id: str, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    with get_db() as conn:
+        document = conn.execute(
+            "SELECT id,file_name,index_status,indexed_at FROM documents WHERE id=? AND user_id=?",
+            (document_id, user["id"]),
+        ).fetchone()
+        if not document:
+            raise HTTPException(status_code=404, detail="문서를 찾을 수 없습니다.")
+        chunks = conn.execute(
+            "SELECT id,ord,page,text,token_count,created_at FROM document_chunks "
+            "WHERE document_id=? AND user_id=? ORDER BY ord LIMIT 500",
+            (document_id, user["id"]),
+        ).fetchall()
+    return {
+        "document_id": document_id,
+        "file_name": document["file_name"],
+        "index_status": document["index_status"],
+        "indexed_at": document["indexed_at"],
+        "chunks": [dict(row) for row in chunks],
+    }
+
+
+@router.post("/api/search/documents")
+def search_document_api(payload: DocumentSearchInput, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    if payload.document_ids is not None:
+        ids = list(dict.fromkeys(payload.document_ids))
+        if ids:
+            marks = ",".join("?" for _ in ids)
+            with get_db() as conn:
+                owned = conn.execute(
+                    f"SELECT id FROM documents WHERE user_id=? AND id IN ({marks})",
+                    [user["id"], *ids],
+                ).fetchall()
+            if len(owned) != len(ids):
+                raise HTTPException(status_code=404, detail="선택한 문서 중 찾을 수 없거나 접근할 수 없는 항목이 있습니다.")
+        payload.document_ids = ids
+    results = search_documents(payload.query, str(user["id"]), payload.document_ids, payload.top_k)
+    sources = [
+        {
+            "kind": "document",
+            "document_id": item["document_id"],
+            "title": item["title"],
+            "page": item["page"],
+            "chunk_number": item["chunk_number"],
+            "snippet": item["snippet"],
+        }
+        for item in results
+    ]
+    for index, source in enumerate(sources, 1):
+        source["index"] = index
+    return {"query": payload.query, "results": results, "sources": sources}
 
 
 @router.post("/api/documents/{document_id}/summarize")
@@ -62,6 +168,7 @@ def delete_document(document_id: str, user: dict[str, Any] = Depends(current_use
         row = conn.execute("SELECT stored_path,file_name FROM documents WHERE id=? AND user_id=?", (document_id, user["id"])).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="문서를 찾을 수 없습니다.")
+        delete_document_vectors(conn, document_id)
         conn.execute("DELETE FROM documents WHERE id=? AND user_id=?", (document_id, user["id"]))
         audit(conn, user["id"], "document.deleted", {"document_id": document_id})
     Path(row["stored_path"]).unlink(missing_ok=True)

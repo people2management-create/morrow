@@ -648,7 +648,7 @@ def test_0002_migration_applies_to_fresh_and_version_one_databases(tmp_path, mon
     api.init_db()
     api.init_db()
     with sqlite3.connect(fresh) as conn:
-        assert conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone() == (2,)
+        assert conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone() == (3,)
         columns = {row[1] for row in conn.execute("PRAGMA table_info(tool_calls)")}
         assert {"user_id", "message_id", "event_json", "approval_id"} <= columns
 
@@ -661,5 +661,5 @@ def test_0002_migration_applies_to_fresh_and_version_one_databases(tmp_path, mon
     api.init_db()
     api.init_db()
     with sqlite3.connect(version_one) as conn:
-        assert conn.execute("SELECT version,name FROM schema_migrations ORDER BY version").fetchall() == [(1, "0001_initial_schema.sql"), (2, "0002_tool_calls.sql")]
+        assert conn.execute("SELECT version,name FROM schema_migrations ORDER BY version").fetchall() == [(1, "0001_initial_schema.sql"), (2, "0002_tool_calls.sql"), (3, "0003_document_chunks.sql")]
         assert conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool_calls'").fetchone() == (1,)

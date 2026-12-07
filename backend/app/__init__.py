@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -13,11 +14,20 @@ from app.routers import auth, calendar, chat, conversations, documents, integrat
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI):
+async def lifespan(application: FastAPI):
     database.init_db()
     config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     config.GENERATED_DIR.mkdir(parents=True, exist_ok=True)
-    yield
+    from app.services.rag import reindex_pending_documents
+
+    # Existing documents are backfilled without delaying API startup.
+    task = asyncio.create_task(asyncio.to_thread(reindex_pending_documents))
+    application.state.document_reindex_task = task
+    try:
+        yield
+    finally:
+        if not task.done():
+            await task
 
 
 def create_app() -> FastAPI:
