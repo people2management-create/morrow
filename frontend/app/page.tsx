@@ -7,6 +7,7 @@ import {
   api, fetchImage, streamApi, Approval, AuditItem, CalendarEvent, ClearEvent, Conversation, DocumentItem, formatBytes,
   formatDate, GeneratedImage, ImageModelInfo, ImageModelList, imageModelLabel, IMAGE_MODEL_STORAGE_KEY, Integration, Memory, Message, OrchestratorAgentId, OrchestratorRun, User,
 } from "@/lib/api";
+import { clearLegacySessionToken } from "@/lib/legacy-session";
 
 type View = "chat" | "orchestrator" | "memory" | "calendar" | "code" | "images" | "settings";
 
@@ -26,15 +27,28 @@ function BrandMark() {
 }
 
 function AuthScreen({ onAuthenticated }: { onAuthenticated: (user: User) => void }) {
-  const [mode, setMode] = useState<"login" | "signup">("signup");
+  const [mode, setMode] = useState<"login" | "signup">("login");
+  const [signupMode, setSignupMode] = useState<"open" | "invite" | "closed" | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const canSignup = signupMode === "open" || signupMode === "invite";
+  useEffect(() => {
+    let active = true;
+    api<{ signup_mode: "open" | "invite" | "closed" }>("/api/auth/config")
+      .then(({ signup_mode }) => {
+        if (active && ["open", "invite", "closed"].includes(signup_mode)) setSignupMode(signup_mode);
+      })
+      .catch(() => { if (active) setSignupMode(null); });
+    return () => { active = false; };
+  }, []);
   async function submit(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError("");
     try {
-      const result = await api<{ token?: string; user: User }>(`/api/auth/${mode}`, { method: "POST", body: JSON.stringify({ email, password }) });
+      const body = { email, password, ...(mode === "signup" && signupMode === "invite" ? { invite_code: inviteCode } : {}) };
+      const result = await api<{ token?: string; user: User }>(`/api/auth/${mode}`, { method: "POST", body: JSON.stringify(body) });
       onAuthenticated(result.user);
     } catch (err) { setError(err instanceof Error ? err.message : "로그인할 수 없습니다."); }
     finally { setBusy(false); }
@@ -51,9 +65,11 @@ function AuthScreen({ onAuthenticated }: { onAuthenticated: (user: User) => void
         <div className="eyebrow">PERSONAL AGENT · MVP</div><h2>{mode === "signup" ? "작업 공간 만들기" : "다시 오셨네요"}</h2><p className="muted">{mode === "signup" ? "이메일과 비밀번호로 로컬 데모 계정을 시작하세요." : "계정에 로그인해 작업을 이어가세요."}</p>
         <label className="field-label" htmlFor="email">이메일</label><input id="email" type="email" autoComplete="email" required value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com" />
         <label className="field-label" htmlFor="password">비밀번호</label><input id="password" type="password" autoComplete={mode === "signup" ? "new-password" : "current-password"} minLength={8} required value={password} onChange={e => setPassword(e.target.value)} placeholder="8자 이상" />
+        {mode === "signup" && signupMode === "invite" && <><label className="field-label" htmlFor="invite-code">초대 코드</label><input id="invite-code" type="text" autoComplete="off" required value={inviteCode} onChange={e => setInviteCode(e.target.value)} /></>}
         {error && <div className="inline-error" role="alert">{error}</div>}
         <button className="primary-btn full-btn" disabled={busy}>{busy ? "확인 중…" : mode === "signup" ? "계정 만들기" : "로그인"}<Icon name="arrow" /></button>
-        <div className="auth-switch">{mode === "signup" ? "이미 계정이 있나요?" : "처음이신가요?"} <button type="button" onClick={() => { setMode(mode === "signup" ? "login" : "signup"); setError(""); }}>{mode === "signup" ? "로그인" : "계정 만들기"}</button></div>
+        {canSignup && <div className="auth-switch">{mode === "signup" ? "이미 계정이 있나요?" : "처음이신가요?"} <button type="button" onClick={() => { setMode(mode === "signup" ? "login" : "signup"); setError(""); }}>{mode === "signup" ? "로그인" : "계정 만들기"}</button></div>}
+        {signupMode === "closed" && <p className="muted" role="status">가입은 현재 닫혀 있습니다.</p>}
         <a className="auth-preview-link" href="/demo">계정 없이 앱 미리보기 <span>→</span></a>
         <div className="privacy-note"><Icon name="lock" /><span>개발용 MVP입니다. 계정과 데이터는 이 서버의 로컬 SQLite에 저장됩니다.</span></div>
       </form>
@@ -159,6 +175,7 @@ export default function Home() {
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    clearLegacySessionToken();
     api<User>("/api/me").then(setUser).catch(() => setUser(null)).finally(() => setReady(true));
     api<typeof health>("/api/health").then(setHealth).catch(() => setHealth(null));
   }, []);

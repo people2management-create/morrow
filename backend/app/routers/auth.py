@@ -23,6 +23,12 @@ from app.shared import *
 router = APIRouter()
 
 
+@router.get("/api/auth/config")
+def get_auth_config(response: Response) -> dict[str, str]:
+    response.headers["Cache-Control"] = "no-store"
+    return {"signup_mode": signup_mode()}
+
+
 class SlidingWindowRateLimiter:
     """Thread-safe per-key failed-attempt window with a temporary lockout."""
 
