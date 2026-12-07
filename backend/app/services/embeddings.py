@@ -25,6 +25,7 @@ class _CircuitBreaker:
         self._opened_until: float | None = None
         self._probe_in_flight = False
         self._recovery_listeners: list[Callable[[], None]] = []
+        self._open_listeners: list[Callable[[float], None]] = []
 
     def allow_request(self) -> bool:
         with self._lock:
@@ -50,6 +51,11 @@ class _CircuitBreaker:
             if not any(listener == fn for listener in self._recovery_listeners):
                 self._recovery_listeners.append(fn)
 
+    def add_open_listener(self, fn: Callable[[float], None]) -> None:
+        with self._lock:
+            if not any(listener == fn for listener in self._open_listeners):
+                self._open_listeners.append(fn)
+
     def record_success(self) -> None:
         with self._lock:
             recovered = self._opened_until is not None
@@ -65,17 +71,29 @@ class _CircuitBreaker:
                 logger.warning("embedding recovery listener failed (%s)", type(exc).__name__)
 
     def record_failure(self) -> None:
+        opened_until: float | None = None
+        listeners: tuple[Callable[[float], None], ...] = ()
         with self._lock:
             if self._opened_until is not None:
                 # A failed half-open probe starts a fresh cool-down window.
                 self._opened_until = self._clock() + config.embeddings_breaker_seconds()
                 self._probe_in_flight = False
                 self._failures = config.embeddings_breaker_failures()
-                return
-            self._failures += 1
-            if self._failures >= config.embeddings_breaker_failures():
-                self._opened_until = self._clock() + config.embeddings_breaker_seconds()
-                self._probe_in_flight = False
+                opened_until = self._opened_until
+                listeners = tuple(self._open_listeners)
+            else:
+                self._failures += 1
+                if self._failures >= config.embeddings_breaker_failures():
+                    self._opened_until = self._clock() + config.embeddings_breaker_seconds()
+                    self._probe_in_flight = False
+                    opened_until = self._opened_until
+                    listeners = tuple(self._open_listeners)
+        if opened_until is not None:
+            for listener in listeners:
+                try:
+                    listener(opened_until)
+                except Exception:
+                    logger.warning("embedding open listener failed (%s)", type(listener).__name__)
 
 
 _breaker = _CircuitBreaker()
@@ -91,6 +109,11 @@ def circuit_state() -> Literal["closed", "open", "half_open", "disabled"]:
 def add_recovery_listener(fn: Callable[[], None]) -> None:
     """Register a callback for each transition from open/half-open to closed."""
     _breaker.add_recovery_listener(fn)
+
+
+def add_open_listener(fn: Callable[[float], None]) -> None:
+    """Register a callback when the breaker opens; the argument is its deadline."""
+    _breaker.add_open_listener(fn)
 
 
 def embed_texts(

@@ -13,7 +13,7 @@ from typing import Any, Callable
 from app import config
 from app.database import get_db
 from app.services.chunking import chunk_document
-from app.services.embeddings import add_recovery_listener, circuit_state, embed_texts
+from app.services.embeddings import add_open_listener, add_recovery_listener, circuit_state, embed_texts
 from app.shared import iso_now
 
 logger = logging.getLogger("morrow.rag")
@@ -32,6 +32,12 @@ _scheduled_backfill_thread: threading.Thread | None = None
 _scheduler_lock = threading.Lock()
 _periodic_stop_event: threading.Event | None = None
 _periodic_thread: threading.Thread | None = None
+_probe_timer_lock = threading.Lock()
+_probe_timer: threading.Timer | None = None
+_probe_backoff_seconds: float | None = None
+_probe_timer_factory = threading.Timer
+_probe_clock: Callable[[], float] = time.monotonic
+_probe_running = False
 _runtime_stopping = threading.Event()
 _warning_lock = threading.Lock()
 _warned: set[str] = set()
@@ -318,6 +324,80 @@ def _run_backfill_if_ready() -> bool:
         _backfill_runner_lock.release()
 
 
+def _pending_backfill_exists() -> bool:
+    """Check for missing document or active-memory vectors without contacting embeddings."""
+    try:
+        with get_db() as conn:
+            if not _load_vector_store(conn, create=True):
+                return False
+            document_pending = conn.execute(
+                "SELECT 1 FROM document_chunks c "
+                f"WHERE NOT EXISTS (SELECT 1 FROM {_VECTOR_TABLE} v WHERE v.chunk_id=c.id) LIMIT 1"
+            ).fetchone()
+            has_active_memory = conn.execute(
+                "SELECT 1 FROM memories WHERE status='active' LIMIT 1"
+            ).fetchone() is not None
+            memory_table = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_vectors'"
+            ).fetchone() is not None
+            memory_pending = has_active_memory and (
+                not memory_table
+                or conn.execute(
+                    "SELECT 1 FROM memories m WHERE m.status='active' AND NOT EXISTS "
+                    "(SELECT 1 FROM memory_vectors v WHERE v.memory_id=m.id) LIMIT 1"
+                ).fetchone() is not None
+            )
+            return document_pending is not None or memory_pending is not None
+    except (sqlite3.Error, OSError):
+        logger.debug("could not inspect pending RAG vectors", exc_info=True)
+        return False
+
+
+def _cancel_probe_timer() -> None:
+    global _probe_timer
+    with _probe_timer_lock:
+        timer = _probe_timer
+        _probe_timer = None
+    if timer is not None:
+        timer.cancel()
+
+
+def _schedule_probe_timer(delay_seconds: float, *, reset_backoff: bool = False) -> None:
+    global _probe_timer, _probe_backoff_seconds
+    if _runtime_stopping.is_set() or not config.embeddings_api_base():
+        return
+    with _probe_timer_lock:
+        if reset_backoff:
+            _probe_backoff_seconds = config.embeddings_breaker_seconds()
+        if _probe_timer is not None and _probe_timer.is_alive():
+            return
+        timer = _probe_timer_factory(max(0.0, delay_seconds), _run_probe_timer)
+        timer.daemon = True
+        _probe_timer = timer
+        timer.start()
+
+
+def _run_probe_timer() -> None:
+    global _probe_timer, _probe_backoff_seconds, _probe_running
+    with _probe_timer_lock:
+        _probe_timer = None
+    if _runtime_stopping.is_set() or circuit_state() in {"disabled", "closed"}:
+        return
+    if not _pending_backfill_exists():
+        return
+    _probe_running = True
+    try:
+        result = embed_texts(["ping"], purpose="query")
+        if result is None and circuit_state() == "open":
+            with _probe_timer_lock:
+                current = _probe_backoff_seconds or config.embeddings_breaker_seconds()
+                _probe_backoff_seconds = min(current * 2.0, config.rag_backfill_probe_max_seconds())
+                next_delay = _probe_backoff_seconds
+            _schedule_probe_timer(next_delay)
+    finally:
+        _probe_running = False
+
+
 def _schedule_backfill() -> None:
     global _scheduled_backfill_thread
     if _runtime_stopping.is_set():
@@ -337,6 +417,14 @@ def _schedule_backfill() -> None:
 def _on_embedding_recovered() -> None:
     """Recovery listeners must return quickly; the backfill runs on its own thread."""
     _schedule_backfill()
+
+
+def _on_embedding_opened(opened_until: float) -> None:
+    """Wake once after the cooldown; pending work is checked before pinging."""
+    if _probe_running:
+        return
+    delay = max(0.0, opened_until - _probe_clock()) + 1.0
+    _schedule_probe_timer(delay, reset_backoff=True)
 
 
 def _periodic_backfill_loop(stop_event: threading.Event, interval_seconds: int) -> None:
@@ -371,6 +459,7 @@ def stop_backfill_scheduler() -> None:
     """Signal the periodic worker and let it exit promptly during app shutdown."""
     global _periodic_stop_event, _periodic_thread
     _runtime_stopping.set()
+    _cancel_probe_timer()
     with _scheduler_lock:
         stop_event = _periodic_stop_event
         thread = _periodic_thread
@@ -393,6 +482,7 @@ def stop_backfill_scheduler() -> None:
 
 
 add_recovery_listener(_on_embedding_recovered)
+add_open_listener(_on_embedding_opened)
 
 
 def reindex_pending_documents() -> None:

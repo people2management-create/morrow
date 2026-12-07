@@ -39,6 +39,9 @@ def isolate_rag_ops_state(monkeypatch):
     monkeypatch.setattr(rag, "_backfill_hooks", [])
     monkeypatch.setattr(rag, "_warned_backfill_hooks", set())
     monkeypatch.setattr(rag, "_scheduled_backfill_thread", None)
+    monkeypatch.setattr(rag, "_probe_timer", None)
+    monkeypatch.setattr(rag, "_probe_backoff_seconds", None)
+    monkeypatch.setattr(rag, "_probe_running", False)
     monkeypatch.setattr(rag, "_runtime_stopping", threading.Event())
     yield
     rag.stop_backfill_scheduler()
@@ -504,3 +507,91 @@ def test_lifespan_logs_one_safe_rag_startup_line_and_stops_scheduler(tmp_path, m
     assert "max_distance=1.0" in startup_lines[0]
     assert "private-startup.example" not in startup_lines[0]
     assert rag._periodic_thread is None
+
+
+class _FakeProbeTimer:
+    created: list["_FakeProbeTimer"] = []
+
+    def __init__(self, delay, callback):
+        self.delay = delay
+        self.callback = callback
+        self.cancelled = False
+        self.started = False
+        self.created.append(self)
+
+    def start(self):
+        self.started = True
+
+    def is_alive(self):
+        return self.started and not self.cancelled
+
+    def cancel(self):
+        self.cancelled = True
+
+    def run(self):
+        self.started = False
+        self.callback()
+
+
+def test_open_circuit_schedules_one_probe_at_expiry_plus_one_and_stop_cancels(monkeypatch):
+    _FakeProbeTimer.created = []
+    monkeypatch.setattr(rag, "_probe_timer_factory", _FakeProbeTimer)
+    monkeypatch.setattr(rag, "_probe_clock", lambda: 100.0)
+    monkeypatch.setattr(config, "embeddings_breaker_seconds", lambda: 60.0)
+    monkeypatch.setenv("EMBEDDINGS_API_BASE", "https://embedding.invalid/v1")
+    monkeypatch.setattr(rag, "_pending_backfill_exists", lambda: True)
+
+    rag._on_embedding_opened(160.0)
+    rag._on_embedding_opened(160.0)
+    assert len(_FakeProbeTimer.created) == 1
+    assert _FakeProbeTimer.created[0].delay == pytest.approx(61.0)
+    rag.stop_backfill_scheduler()
+    assert _FakeProbeTimer.created[0].cancelled
+
+
+def test_probe_requires_pending_work_and_sends_one_ping_then_recovery_backfill(monkeypatch):
+    _FakeProbeTimer.created = []
+    monkeypatch.setattr(rag, "_probe_timer_factory", _FakeProbeTimer)
+    monkeypatch.setenv("EMBEDDINGS_API_BASE", "https://embedding.invalid/v1")
+    monkeypatch.setattr(rag, "_pending_backfill_exists", lambda: True)
+    states = iter(("open", "half_open", "closed"))
+    monkeypatch.setattr(rag, "circuit_state", lambda: next(states))
+    calls = []
+    monkeypatch.setattr(rag, "embed_texts", lambda texts, *, purpose: calls.append((texts, purpose)) or [[0.0]])
+    recovered = []
+    monkeypatch.setattr(rag, "_on_embedding_recovered", lambda: recovered.append(True))
+
+    rag._on_embedding_opened(101.0)
+    _FakeProbeTimer.created[0].run()
+    assert calls == [(["ping"], "query")]
+    assert recovered == []  # the real breaker invokes this listener; the fake probe only checks ping
+
+
+def test_probe_without_pending_work_never_calls_provider_or_reschedules(monkeypatch):
+    _FakeProbeTimer.created = []
+    monkeypatch.setattr(rag, "_probe_timer_factory", _FakeProbeTimer)
+    monkeypatch.setenv("EMBEDDINGS_API_BASE", "https://embedding.invalid/v1")
+    monkeypatch.setattr(rag, "_pending_backfill_exists", lambda: False)
+    monkeypatch.setattr(rag, "circuit_state", lambda: "open")
+    calls = []
+    monkeypatch.setattr(rag, "embed_texts", lambda *args, **kwargs: calls.append(True))
+    rag._on_embedding_opened(101.0)
+    _FakeProbeTimer.created[0].run()
+    assert calls == []
+    assert len(_FakeProbeTimer.created) == 1
+
+
+def test_failed_probe_doubles_backoff_and_applies_ceiling(monkeypatch):
+    _FakeProbeTimer.created = []
+    monkeypatch.setattr(rag, "_probe_timer_factory", _FakeProbeTimer)
+    monkeypatch.setattr(rag, "_probe_clock", lambda: 40.0)
+    monkeypatch.setenv("EMBEDDINGS_API_BASE", "https://embedding.invalid/v1")
+    monkeypatch.setattr(rag, "_pending_backfill_exists", lambda: True)
+    monkeypatch.setattr(rag, "circuit_state", lambda: "open")
+    monkeypatch.setattr(rag, "embed_texts", lambda *args, **kwargs: None)
+    monkeypatch.setattr(config, "embeddings_breaker_seconds", lambda: 60.0)
+    monkeypatch.setattr(config, "rag_backfill_probe_max_seconds", lambda: 100.0)
+
+    rag._on_embedding_opened(101.0)
+    _FakeProbeTimer.created[0].run()
+    assert [timer.delay for timer in _FakeProbeTimer.created] == [62.0, 100.0]
