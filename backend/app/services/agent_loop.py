@@ -15,6 +15,8 @@ import httpx
 from app import config
 from app.shared import _model_request, audit
 from app.database import get_db
+from app.services.untrusted import detect as detect_injection
+from app.services.untrusted import source_for_tool, source_kind_for_tool, text_leaves, wrap_value
 from app.tools.base import ToolContext, ToolRegistry, ToolResult
 from app.tools.builtin import build_registry, sanitize_tool_args, summarize_tool_args
 
@@ -604,6 +606,21 @@ def run_agent_loop(
                                 status = "ok" if result and result.ok else "error"
 
                     assert result is not None
+                    model_result_content = result.content
+                    suspected_patterns: list[str] = []
+                    if result.untrusted:
+                        ctx.untrusted_seen = True
+                        source_kind = source_kind_for_tool(name)
+                        source = source_for_tool(name, result.content)
+                        suspected_patterns = detect_injection("\n".join(text_leaves(result.content)))
+                        if suspected_patterns:
+                            _audit(ctx.user_id, "injection_suspected", {
+                                "tool": name or "unknown_tool",
+                                "call_id": call_id,
+                                "patterns": suspected_patterns,
+                                "source_kind": source_kind,
+                            })
+                        model_result_content = wrap_value(result.content, source)
                     if result.sources:
                         for source in result.sources:
                             enriched = dict(source)
@@ -639,6 +656,8 @@ def run_agent_loop(
                         "status": status,
                         "sources": collected_sources[-len(result.sources):] if result.sources else [],
                     }
+                    if suspected_patterns:
+                        event_patch["suspected_injection"] = True
                     if result.approval_id:
                         event_patch["approval"] = {
                             "approval_id": result.approval_id,
@@ -662,7 +681,7 @@ def run_agent_loop(
                             existing.update(event_patch)
                             break
                     record["event_json"] = json.dumps(
-                        {key: event_patch[key] for key in ("id", "name", "args_summary", "ok", "summary", "status", "approval", "step", "index") if key in event_patch},
+                        {key: event_patch[key] for key in ("id", "name", "args_summary", "ok", "summary", "status", "approval", "step", "index", "suspected_injection") if key in event_patch},
                         ensure_ascii=False,
                         separators=(",", ":"),
                     )
@@ -674,7 +693,7 @@ def run_agent_loop(
                     else:
                         action = "tool.failed"
                     _audit(ctx.user_id, action, {"tool": name or "unknown_tool", "call_id": call_id, "status": status, "duration_ms": duration_ms, "step": tool_steps, "index": index})
-                    tool_payload = {"ok": result.ok, "result": result.content}
+                    tool_payload = {"ok": result.ok, "result": model_result_content}
                     working.append({
                         "role": "tool",
                         "tool_call_id": call_id,

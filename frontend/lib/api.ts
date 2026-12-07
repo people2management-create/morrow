@@ -7,6 +7,7 @@ export type ToolApprovalPreview = { label?: string; requires_review?: boolean } 
 export type ToolEvent = {
   id: string;
   name: string;
+  suspected_injection?: boolean;
   args_summary?: string;
   ok?: boolean;
   summary?: string;

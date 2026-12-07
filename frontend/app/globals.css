@@ -199,7 +199,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
 .tool-activity summary:focus-visible { outline: 3px solid rgba(97,83,216,.22); outline-offset: -3px; }
 .tool-activity-title { letter-spacing: .02em; }.tool-activity-count { color: #9b97bd; font-size: 9px; font-weight: 500; }
 .tool-event-list { display: grid; gap: 7px; padding: 0 10px 10px; }.tool-event { padding: 9px; border: 1px solid #efedf5; border-radius: 7px; background: #fff; }
-.tool-event-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }.tool-event-heading strong { color: #56536a; font-size: 10px; }.tool-event small, .tool-event p { margin: 4px 0 0; color: #9996a5; font-size: 9px; line-height: 1.5; overflow-wrap: anywhere; }
+.tool-event-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }.tool-event-heading strong { color: #56536a; font-size: 10px; }.tool-event-warning { color: #ad7c35; font-size: 8px; font-weight: 700; }.tool-event small, .tool-event p { margin: 4px 0 0; color: #9996a5; font-size: 9px; line-height: 1.5; overflow-wrap: anywhere; }
 .tool-event-status { color: #4e9672; font-size: 8px; }.tool-event-status.pending { color: #ad7c35; }.tool-event-status.error { color: #b65b63; }
 .tool-approval-safe { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 7px; padding-top: 7px; border-top: 1px solid #f1eff5; color: #8e899d; font-size: 8px; }.tool-approval-safe code, .approval-boundary code { color: #6258ad; font: 8px ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
 .sources-block { margin-top: 15px; padding: 11px; background: #fafafd; border: 1px solid #ededf2; border-radius: 9px; }

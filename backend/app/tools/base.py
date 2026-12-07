@@ -15,6 +15,7 @@ class ToolContext:
     user_id: str
     conversation_id: str | None = None
     memory_enabled: bool = True
+    untrusted_seen: bool = False
 
 
 @dataclass
@@ -26,6 +27,7 @@ class ToolResult:
     approval_id: str | None = None
     approval_kind: str | None = None
     approval_preview: dict[str, Any] | None = None
+    untrusted: bool = False
 
 
 @dataclass
