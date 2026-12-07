@@ -124,7 +124,8 @@ def prepare_chat(payload: ChatInput, user: dict[str, Any], *, legacy_search: boo
             if len(docs) != len(ids):
                 raise HTTPException(status_code=404, detail="선택한 문서 중 찾을 수 없거나 접근할 수 없는 항목이 있습니다.")
         history_rows = conn.execute("SELECT role,content FROM messages WHERE conversation_id=? ORDER BY created_at DESC LIMIT 12", (conversation_id,)).fetchall()
-        conn.execute("INSERT INTO messages(id,conversation_id,role,content,created_at) VALUES(?,?,?,?,?)", (secrets.token_hex(16), conversation_id, "user", payload.content, iso_now()))
+        source_message_id = secrets.token_hex(16)
+        conn.execute("INSERT INTO messages(id,conversation_id,role,content,created_at) VALUES(?,?,?,?,?)", (source_message_id, conversation_id, "user", payload.content, iso_now()))
         conn.execute("UPDATE conversations SET updated_at=?,title=CASE WHEN title='새 대화' THEN ? ELSE title END WHERE id=?", (iso_now(), payload.content[:60], conversation_id))
 
     search_results = search_web(extract_query(payload.content)) if legacy_search and is_search_request(payload.content) else []
@@ -157,6 +158,7 @@ def prepare_chat(payload: ChatInput, user: dict[str, Any], *, legacy_search: boo
         "search_results": search_results, "document_hits": document_hits, "document_items": doc_items,
         "memory_context": memory_context, "memory_ids": memory_ids, "raw_content": payload.content,
         "user_id": str(user["id"]), "messages": messages, "untrusted_seen": bool(source_context or doc_context),
+        "source_message_id": source_message_id,
     }
 
 
@@ -220,14 +222,28 @@ def save_chat_answer(
     *,
     tool_events: list[dict[str, Any]] | None = None,
     tool_records: list[dict[str, Any]] | None = None,
+    memory_ids: list[str] | None = None,
+    user_message: str | None = None,
+    source_message_id: str | None = None,
 ) -> dict[str, Any]:
     assistant_id = secrets.token_hex(16); created = iso_now()
+    saved_memory_ids = list(dict.fromkeys(str(memory_id) for memory_id in (memory_ids or [])))[:20]
     with get_db() as conn:
-        conn.execute("INSERT INTO messages(id,conversation_id,role,content,sources_json,created_at) VALUES(?,?,?,?,?,?)", (assistant_id, conversation_id, "assistant", answer, json.dumps(sources, ensure_ascii=False), created))
+        conn.execute("INSERT INTO messages(id,conversation_id,role,content,sources_json,created_at,memory_ids_json) VALUES(?,?,?,?,?,?,?)", (assistant_id, conversation_id, "assistant", answer, json.dumps(sources, ensure_ascii=False), created, json.dumps(saved_memory_ids, ensure_ascii=False)))
         conn.execute("UPDATE conversations SET updated_at=? WHERE id=?", (created, conversation_id))
         _persist_tool_records(conn, user["id"], conversation_id, assistant_id, tool_records or [])
         audit(conn, user["id"], "chat.completed", {"conversation_id": conversation_id, "source_count": len(sources), "used_documents": len(docs)})
-    message = {"id": assistant_id, "role": "assistant", "content": answer, "sources": sources, "status": "completed", "created_at": created}
+    if source_message_id and user_message is not None:
+        from app.services.memory_propose import enqueue_memory_proposal
+
+        enqueue_memory_proposal(
+            user_id=str(user["id"]),
+            conversation_id=conversation_id,
+            source_message_id=source_message_id,
+            user_message=user_message,
+            memory_enabled=bool(user.get("memory_enabled", True)),
+        )
+    message = {"id": assistant_id, "role": "assistant", "content": answer, "sources": sources, "status": "completed", "created_at": created, "memory_ids": saved_memory_ids}
     if tool_events:
         message["tool_events"] = tool_events
     return {"conversation_id": conversation_id, "message": message}
@@ -267,10 +283,10 @@ def send_chat(payload: ChatInput, user: dict[str, Any] = Depends(current_user)) 
         result = _agent_result(generated)
         if result is not None:
             sources = _merged_sources(ctx["sources"], result.get("sources", []))
-            return save_chat_answer(ctx["conversation_id"], user, result["answer"], sources, ctx["docs"], tool_events=result.get("tool_events", []), tool_records=result.get("tool_records", []))
+            return save_chat_answer(ctx["conversation_id"], user, result["answer"], sources, ctx["docs"], tool_events=result.get("tool_events", []), tool_records=result.get("tool_records", []), memory_ids=ctx["memory_ids"], user_message=ctx["raw_content"], source_message_id=ctx["source_message_id"])
         prepare_legacy_fallback(ctx, payload)
     answer = call_model(ctx["messages"], ctx["image_paths"]) or fallback_answer(ctx["search_results"], ctx["docs"], ctx["image_paths"], ctx["document_hits"])
-    return save_chat_answer(ctx["conversation_id"], user, answer, ctx["sources"], ctx["docs"])
+    return save_chat_answer(ctx["conversation_id"], user, answer, ctx["sources"], ctx["docs"], memory_ids=ctx["memory_ids"], user_message=ctx["raw_content"], source_message_id=ctx["source_message_id"])
 
 
 @router.post("/api/chat/stream")
@@ -334,7 +350,7 @@ def stream_chat(payload: ChatInput, user: dict[str, Any] = Depends(current_user)
             if parts or tool_records:
                 answer = "".join(parts)
                 if answer:
-                    save_chat_answer(ctx["conversation_id"], user, answer, sources, ctx["docs"], tool_events=tool_events, tool_records=tool_records)
+                    save_chat_answer(ctx["conversation_id"], user, answer, sources, ctx["docs"], tool_events=tool_events, tool_records=tool_records, memory_ids=ctx["memory_ids"], user_message=ctx["raw_content"], source_message_id=ctx["source_message_id"])
                 else:
                     with get_db() as conn:
                         _persist_tool_records(conn, user["id"], ctx["conversation_id"], None, tool_records)
@@ -346,6 +362,6 @@ def stream_chat(payload: ChatInput, user: dict[str, Any] = Depends(current_user)
         answer = "".join(parts)
         if not answer:
             answer = fallback_answer(ctx["search_results"], ctx["docs"], ctx["image_paths"], ctx["document_hits"]); yield sse("delta", {"text": answer})
-        yield sse("done", save_chat_answer(ctx["conversation_id"], user, answer, sources, ctx["docs"], tool_events=tool_events, tool_records=tool_records))
+        yield sse("done", save_chat_answer(ctx["conversation_id"], user, answer, sources, ctx["docs"], tool_events=tool_events, tool_records=tool_records, memory_ids=ctx["memory_ids"], user_message=ctx["raw_content"], source_message_id=ctx["source_message_id"]))
 
     return StreamingResponse(events(), media_type="text/event-stream", headers=SSE_HEADERS)

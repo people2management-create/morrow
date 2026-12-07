@@ -203,6 +203,18 @@ def memory_backfill_limit() -> int:
     return _bounded_int("MEMORY_BACKFILL_LIMIT", 200, 1, 1000)
 
 
+def memory_auto_propose_enabled() -> bool:
+    return os.getenv("MEMORY_AUTO_PROPOSE", "off").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def memory_propose_timeout() -> float:
+    return _bounded_float("MEMORY_PROPOSE_TIMEOUT", 20.0, 0.1, 120.0)
+
+
+def memory_propose_daily_max() -> int:
+    return _bounded_int("MEMORY_PROPOSE_DAILY_MAX", 10, 0, 100)
+
+
 # --- conversation search ---
 def conversation_search_default_limit() -> int:
     return 8
