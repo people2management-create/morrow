@@ -42,7 +42,8 @@ def test_metrics_endpoint_is_admin_only_and_health_has_booleans(tmp_path, monkey
         conn.execute("UPDATE users SET role='admin' WHERE email=?", ("metrics-user@example.com",))
     assert client.get("/api/admin/metrics", headers=user_headers).status_code == 200
     health = client.get("/api/health").json()
-    assert set(health["reachability"]) == {"model_configured", "search_configured", "embeddings_configured"}
+    assert set(health) == {"model_reachable", "search_reachable", "embeddings_reachable", "vector_store_available"}
+    assert all(isinstance(value, bool) for value in health.values())
     assert not any(key in json.dumps(health) for key in ("http://", "https://"))
 
 def test_migration_0010_is_applied(tmp_path, monkeypatch):
