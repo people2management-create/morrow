@@ -198,6 +198,21 @@ button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 3px
 .message-meta time { color: #aaacb5; font-size: 9px; }
 .message-content { color: #4f515b; font-size: 12px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
 .message-content p { margin: 0 0 9px; }
+.message-content.markdown-content { white-space: normal; }
+.message-content.markdown-content > :last-child { margin-bottom: 0; }
+.message-content.markdown-content h1, .message-content.markdown-content h2, .message-content.markdown-content h3 { margin: 14px 0 7px; color: #393b45; line-height: 1.45; }
+.message-content.markdown-content ul, .message-content.markdown-content ol { margin: 0 0 10px; padding-left: 20px; }
+.message-content.markdown-content li + li { margin-top: 4px; }
+.message-content.markdown-content .markdown-table-scroll { max-width: 100%; margin: 10px 0 14px; overflow-x: auto; border: 1px solid #ece9f2; border-radius: 8px; }
+.message-content.markdown-content .markdown-table-scroll:focus-visible { outline: 3px solid rgba(97,83,216,.24); outline-offset: 2px; }
+.message-content.markdown-content table { width: 100%; min-width: 420px; border-collapse: collapse; background: #fff; }
+.message-content.markdown-content th, .message-content.markdown-content td { max-width: 280px; padding: 7px 10px; border: 1px solid #eceaf0; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.message-content.markdown-content th { background: #f6f4fb; color: #48425f; font-weight: 700; }
+.message-content.markdown-content code { padding: 1px 4px; border-radius: 4px; background: #f1eff6; color: #5f538e; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.message-content.markdown-content pre { max-width: 100%; margin: 8px 0 12px; overflow-x: auto; padding: 11px; border: 1px solid #eceaf0; border-radius: 8px; background: #f8f8fb; white-space: pre; }
+.message-content.markdown-content pre code { padding: 0; background: transparent; color: inherit; }
+.message-content.markdown-content blockquote { margin: 8px 0 12px; padding: 2px 0 2px 12px; border-left: 3px solid #d9d4f1; color: #72717c; }
+.message-content.markdown-content a { color: #6258ad; text-decoration: underline; text-underline-offset: 2px; }
 .tool-activity { margin-top: 14px; border: 1px solid #e8e6f2; border-radius: 9px; background: #fbfaff; overflow: hidden; }
 .tool-activity summary { display: flex; align-items: center; gap: 8px; padding: 10px 12px; color: #6258ad; cursor: pointer; font-size: 10px; font-weight: 700; list-style-position: inside; }
 .tool-activity summary:focus-visible { outline: 3px solid rgba(97,83,216,.22); outline-offset: -3px; }
