@@ -3,7 +3,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, ArrowUp, Brain, CalendarDays, Check, Code2, Image, LockKeyhole, MessageSquareText, Paperclip, Plus, Search, Settings2, Sparkles, X, type LucideIcon } from "lucide-react";
 import AgentWorkspace from "./AgentWorkspace";
-import CodeApprovalPreview from "./CodeApprovalPreview";
+import SandboxApprovalPreview from "./SandboxApprovalPreview";
 import {
   api, fetchImage, streamApi, Approval, AuditItem, CalendarEvent, ClearEvent, Conversation, ConversationSearchResult, DocumentItem, formatBytes,
   formatDate, GeneratedImage, ImageModelInfo, ImageModelList, imageModelLabel, IMAGE_MODEL_STORAGE_KEY, Integration, Memory, Message, OrchestratorAgentId, OrchestratorRun, User,
@@ -144,7 +144,6 @@ function ApprovalCard({ item, onDecision }: { item: Approval; onDecision: (id: s
       {item.kind === "image.generate" && payload.model && <div><span>모델</span><strong>{payload.model}</strong></div>}
       {item.kind === "image.generate" && payload.size && <div><span>크기</span><strong>{payload.size}</strong></div>}
     </div>
-    {item.kind === "code.run" && <CodeApprovalPreview preview={payload as { language?: string; code_hash?: string; code_preview?: string; limits?: { timeout_s?: number; memory?: string; network?: string }; influenced_by_untrusted?: boolean }} />}
     <div className="approval-boundary"><span className="info-mark">i</span><span>승인 ID: <code>{item.id}</code>{payload.destination && <> · 전달처: {payload.destination}</>} {payload.reversible !== undefined && <>· 되돌릴 수 있음: {payload.reversible ? "예" : "아니오"}</>}</span></div>
     {item.influenced_by_untrusted && <div className="approval-boundary"><span className="info-mark">!</span><span><strong>외부 콘텐츠의 영향 가능성</strong> · 외부에서 가져온 내용이 이 요청에 영향을 줬을 수 있습니다. 승인 전에 내용을 한 번 더 확인해 주세요.</span></div>}
     {displayStatus === "pending" && <p className="approval-state-note">남은 시간: {remainingLabel}{item.expires_at && <> · 만료 시각 {formatDate(item.expires_at, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</>}</p>}
@@ -673,6 +672,7 @@ export default function Home() {
             <div className="form-footer"><span>{health?.model_configured ? `모델: ${health.provider_name || "연결됨"}` : "코드 생성에는 서버 모델 설정이 필요합니다."}</span><button className="primary-btn" disabled={!codePrompt.trim() || !health?.model_configured || codeBusy}>{codeBusy ? "초안 만드는 중…" : "코드 초안 만들기"}<Icon name="arrow" /></button></div>
           </form>
           {codeAnswer && <div className="code-result"><div className="section-title-row"><div><h2>응답</h2><span>편집 가능한 초안</span></div><button className="secondary-btn" onClick={() => void copyCode()}>코드 복사</button></div><pre className="code-explanation">{codeAnswer}</pre><label className="field-label">편집기<textarea className="code-editor" value={codeDraft} onChange={e => setCodeDraft(e.target.value)} spellCheck={false} /></label></div>}
+          {approvals.some(item => item.kind === "code.run" && ["pending", "processing", "failed", "expired", "approved"].includes(item.status)) && <section aria-labelledby="sandbox-approvals-title"><div className="section-title-row pending-title"><div><h2 id="sandbox-approvals-title">코드 실행 승인</h2><span>실행할 코드와 격리 제한을 확인하고, 승인한 실행 결과를 여기서 확인합니다.</span></div></div>{approvals.filter(item => item.kind === "code.run" && ["pending", "processing", "failed", "expired", "approved"].includes(item.status)).map(item => <SandboxApprovalPreview key={item.id} item={item} onDecision={(id, decision) => void handleApproval(id, decision)} />)}</section>}
         </section>}
 
         {view === "images" && <section className="page-panel">

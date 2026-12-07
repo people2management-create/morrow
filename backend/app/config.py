@@ -311,13 +311,12 @@ def agent_verify_mode() -> str:
     value = os.getenv("AGENT_VERIFY", "off").strip().lower()
     return value if value in {"off", "shadow", "on"} else "off"
 
-
-# --- Track P1-7: code execution sandbox ---
+# --- sandbox ---
 def sandbox_enabled() -> bool:
     return os.getenv("SANDBOX_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
 
 
-def sandbox_auto_run() -> bool:
+def sandbox_auto_run_enabled() -> bool:
     return os.getenv("SANDBOX_AUTO_RUN", "false").strip().lower() in {"1", "true", "yes", "on"}
 
 
@@ -326,33 +325,45 @@ def sandbox_network() -> str:
 
 
 def sandbox_image(language: str) -> str:
-    key = "SANDBOX_IMAGE_NODE" if language == "javascript" else "SANDBOX_IMAGE"
-    return os.getenv(key, "node:22-slim" if language == "javascript" else "python:3.12-slim").strip()
+    name = "SANDBOX_IMAGE_NODE" if language == "javascript" else "SANDBOX_IMAGE"
+    default = "node:22-slim" if language == "javascript" else "python:3.12-slim"
+    return os.getenv(name, default).strip() or default
 
 
 def sandbox_memory() -> str:
-    return os.getenv("SANDBOX_MEMORY", "512m").strip() or "512m"
+    raw = os.getenv("SANDBOX_MEMORY", "512m").strip().lower()
+    try:
+        unit = raw[-1]
+        amount = int(raw[:-1])
+        megabytes = amount * 1024 if unit == "g" else amount if unit == "m" else 0
+        megabytes = min(1024, max(128, megabytes)) if megabytes else 512
+    except (IndexError, ValueError):
+        megabytes = 512
+    return f"{megabytes}m"
 
 
 def sandbox_cpus() -> str:
-    return os.getenv("SANDBOX_CPUS", "1").strip() or "1"
+    return str(_bounded_float("SANDBOX_CPUS", 1.0, 0.25, 4.0))
 
 
 def sandbox_pids_limit() -> int:
-    return _bounded_int("SANDBOX_PIDS_LIMIT", 128, 16, 1024)
+    return _bounded_int("SANDBOX_PIDS_LIMIT", 128, 16, 512)
 
 
-def sandbox_timeout() -> float:
-    return _bounded_float("SANDBOX_TIMEOUT", 30.0, 0.1, 60.0)
-
-
-def sandbox_output_bytes() -> int:
-    return _bounded_int("SANDBOX_OUTPUT_BYTES", 1024 * 1024, 1024, 8 * 1024 * 1024)
+def sandbox_timeout() -> int:
+    return _bounded_int("SANDBOX_TIMEOUT", 30, 1, 60)
 
 
 def sandbox_max_concurrent() -> int:
-    return _bounded_int("SANDBOX_MAX_CONCURRENT", 1, 1, 8)
+    return _bounded_int("SANDBOX_MAX_CONCURRENT", 1, 1, 4)
 
 
-def sandbox_pull() -> bool:
-    return os.getenv("SANDBOX_PULL", "false").strip().lower() in {"1", "true", "yes", "on"}
+def sandbox_output_bytes() -> int:
+    return _bounded_int("SANDBOX_OUTPUT_BYTES", 1048576, 1024, 10485760)
+
+
+def sandbox_docker_host() -> str:
+    configured = os.getenv("DOCKER_HOST", "").strip()
+    if configured:
+        return configured
+    return f"unix://{Path.home() / '.colima' / 'default' / 'docker.sock'}"

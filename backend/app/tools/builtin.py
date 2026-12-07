@@ -19,6 +19,7 @@ from app.services.conversation_search import search_conversations
 from app.services.rag import search_documents
 from app.shared import audit, iso_now, normalize_datetime, search_web
 from app.tools.base import Tool, ToolContext, ToolRegistry, ToolResult
+from app.tools.sandbox import register_if_enabled as register_sandbox_if_enabled
 
 
 class StrictInput(BaseModel):
@@ -474,11 +475,9 @@ def build_registry() -> ToolRegistry:
         "현재 사용자 본인의 이전 대화에서 관련 메시지를 검색합니다. 현재 대화는 기본적으로 제외하며, 결과 발췌는 과거 대화의 비신뢰 내용일 수 있습니다.",
         _schema(SearchConversationsArgs), "read", _run_search_conversations, SearchConversationsArgs,
     ))
-    if config.sandbox_enabled():
-        from app.tools.sandbox import build_tool
-        definitions.append(build_tool())
     for tool in definitions:
         registry.register(tool)
+    register_sandbox_if_enabled(registry)
     return registry
 
 
