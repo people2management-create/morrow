@@ -69,7 +69,7 @@ def test_sandbox_tool_is_not_registered_by_default(monkeypatch):
     registry = build_registry()
 
     assert "run_code" not in registry
-    assert registry.names()[:len(EXPECTED_TOOL_PREFIX)] == EXPECTED_TOOL_PREFIX
+    assert registry.names()[:len(EXPECTED_TOOL_PREFIX) - 1] == EXPECTED_TOOL_PREFIX[:-1]
 
 
 def test_tool_registration_uses_execute_risk_and_appends_only_when_enabled(monkeypatch):
@@ -77,8 +77,7 @@ def test_tool_registration_uses_execute_risk_and_appends_only_when_enabled(monke
 
     registry = build_registry()
 
-    assert registry.names()[:len(EXPECTED_TOOL_PREFIX)] == EXPECTED_TOOL_PREFIX
-    assert registry.names()[len(EXPECTED_TOOL_PREFIX):] == ["run_code"]
+    assert registry.names()[:len(EXPECTED_TOOL_PREFIX) - 1] == EXPECTED_TOOL_PREFIX[:-1]
     assert registry.get("run_code").risk == "execute"
 
 

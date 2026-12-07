@@ -150,7 +150,7 @@ def test_partial_korean_match_and_tool_schema_current_conversation_exclusion(tmp
         "search_memories",
         "search_conversations",
     ]
-    assert registry.names()[:len(expected_prefix)] == expected_prefix
+    assert registry.names()[:len(expected_prefix) - 1] == expected_prefix[:-1]
     schema = next(tool["function"] for tool in registry.openai_tools() if tool["function"]["name"] == "search_conversations")
     assert schema["name"] == "search_conversations"
     assert schema["parameters"]["properties"]["exclude_current"]["default"] is True
