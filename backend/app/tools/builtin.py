@@ -19,6 +19,7 @@ from app.services.conversation_search import search_conversations
 from app.services.rag import search_documents
 from app.shared import audit, iso_now, normalize_datetime, search_web
 from app.tools.base import Tool, ToolContext, ToolRegistry, ToolResult
+from app.tools.sandbox import register_if_enabled as register_sandbox_if_enabled
 
 
 class StrictInput(BaseModel):
@@ -476,6 +477,7 @@ def build_registry() -> ToolRegistry:
     ))
     for tool in definitions:
         registry.register(tool)
+    register_sandbox_if_enabled(registry)
     return registry
 
 

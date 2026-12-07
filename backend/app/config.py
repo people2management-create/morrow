@@ -310,3 +310,60 @@ def agent_verify_mode() -> str:
     """Answer verification is opt-in; unknown settings fail closed."""
     value = os.getenv("AGENT_VERIFY", "off").strip().lower()
     return value if value in {"off", "shadow", "on"} else "off"
+
+# --- sandbox ---
+def sandbox_enabled() -> bool:
+    return os.getenv("SANDBOX_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def sandbox_auto_run_enabled() -> bool:
+    return os.getenv("SANDBOX_AUTO_RUN", "false").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def sandbox_network() -> str:
+    return os.getenv("SANDBOX_NETWORK", "none").strip().lower() or "none"
+
+
+def sandbox_image(language: str) -> str:
+    name = "SANDBOX_IMAGE_NODE" if language == "javascript" else "SANDBOX_IMAGE"
+    default = "node:22-slim" if language == "javascript" else "python:3.12-slim"
+    return os.getenv(name, default).strip() or default
+
+
+def sandbox_memory() -> str:
+    raw = os.getenv("SANDBOX_MEMORY", "512m").strip().lower()
+    try:
+        unit = raw[-1]
+        amount = int(raw[:-1])
+        megabytes = amount * 1024 if unit == "g" else amount if unit == "m" else 0
+        megabytes = min(1024, max(128, megabytes)) if megabytes else 512
+    except (IndexError, ValueError):
+        megabytes = 512
+    return f"{megabytes}m"
+
+
+def sandbox_cpus() -> str:
+    return str(_bounded_float("SANDBOX_CPUS", 1.0, 0.25, 4.0))
+
+
+def sandbox_pids_limit() -> int:
+    return _bounded_int("SANDBOX_PIDS_LIMIT", 128, 16, 512)
+
+
+def sandbox_timeout() -> int:
+    return _bounded_int("SANDBOX_TIMEOUT", 30, 1, 60)
+
+
+def sandbox_max_concurrent() -> int:
+    return _bounded_int("SANDBOX_MAX_CONCURRENT", 1, 1, 4)
+
+
+def sandbox_output_bytes() -> int:
+    return _bounded_int("SANDBOX_OUTPUT_BYTES", 1048576, 1024, 10485760)
+
+
+def sandbox_docker_host() -> str:
+    configured = os.getenv("DOCKER_HOST", "").strip()
+    if configured:
+        return configured
+    return f"unix://{Path.home() / '.colima' / 'default' / 'docker.sock'}"

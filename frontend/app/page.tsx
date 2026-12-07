@@ -3,6 +3,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, ArrowUp, Brain, CalendarDays, Check, Code2, Image, LockKeyhole, MessageSquareText, Paperclip, Plus, Search, Settings2, Sparkles, X, type LucideIcon } from "lucide-react";
 import AgentWorkspace from "./AgentWorkspace";
+import SandboxApprovalPreview from "./SandboxApprovalPreview";
 import {
   api, fetchImage, streamApi, Approval, AuditItem, CalendarEvent, ClearEvent, Conversation, ConversationSearchResult, DocumentItem, formatBytes,
   formatDate, GeneratedImage, ImageModelInfo, ImageModelList, imageModelLabel, IMAGE_MODEL_STORAGE_KEY, Integration, Memory, Message, OrchestratorAgentId, OrchestratorRun, User,
@@ -671,6 +672,7 @@ export default function Home() {
             <div className="form-footer"><span>{health?.model_configured ? `모델: ${health.provider_name || "연결됨"}` : "코드 생성에는 서버 모델 설정이 필요합니다."}</span><button className="primary-btn" disabled={!codePrompt.trim() || !health?.model_configured || codeBusy}>{codeBusy ? "초안 만드는 중…" : "코드 초안 만들기"}<Icon name="arrow" /></button></div>
           </form>
           {codeAnswer && <div className="code-result"><div className="section-title-row"><div><h2>응답</h2><span>편집 가능한 초안</span></div><button className="secondary-btn" onClick={() => void copyCode()}>코드 복사</button></div><pre className="code-explanation">{codeAnswer}</pre><label className="field-label">편집기<textarea className="code-editor" value={codeDraft} onChange={e => setCodeDraft(e.target.value)} spellCheck={false} /></label></div>}
+          {approvals.some(item => item.kind === "code.run" && ["pending", "processing", "failed", "expired", "approved"].includes(item.status)) && <section aria-labelledby="sandbox-approvals-title"><div className="section-title-row pending-title"><div><h2 id="sandbox-approvals-title">코드 실행 승인</h2><span>실행할 코드와 격리 제한을 확인하고, 승인한 실행 결과를 여기서 확인합니다.</span></div></div>{approvals.filter(item => item.kind === "code.run" && ["pending", "processing", "failed", "expired", "approved"].includes(item.status)).map(item => <SandboxApprovalPreview key={item.id} item={item} onDecision={(id, decision) => void handleApproval(id, decision)} />)}</section>}
         </section>}
 
         {view === "images" && <section className="page-panel">

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import logging
 import secrets
@@ -229,10 +230,97 @@ def _calendar_create_handler(conn: sqlite3.Connection, row: sqlite3.Row, user: d
     )
 
 
+def _code_run_handler(conn: sqlite3.Connection, row: sqlite3.Row, user: dict[str, Any]) -> ApprovalExecution:
+    payload = json.loads(row["payload_json"])
+    language = str(payload.get("language", ""))
+    code = payload.get("code")
+    if not config.sandbox_enabled():
+        raise HTTPException(status_code=409, detail="코드 실행 샌드박스가 꺼져 있습니다. 새 승인 요청을 만들 수 없습니다.")
+    if language not in {"python", "javascript"} or not isinstance(code, str):
+        raise HTTPException(status_code=400, detail="코드 실행 승인 요청의 형식이 올바르지 않습니다.")
+    if payload.get("code_sha256") != hashlib.sha256(code.encode("utf-8")).hexdigest():
+        raise HTTPException(status_code=409, detail="승인 요청의 코드 해시가 일치하지 않습니다. 새 요청을 만들어 주세요.")
+    if (
+        payload.get("network") != config.sandbox_network()
+        or payload.get("memory") != config.sandbox_memory()
+        or payload.get("cpus") != config.sandbox_cpus()
+        or payload.get("pids_limit") != config.sandbox_pids_limit()
+        or payload.get("output_bytes") != config.sandbox_output_bytes()
+        or payload.get("image") != config.sandbox_image(language)
+    ):
+        raise HTTPException(status_code=409, detail="샌드박스 설정이 승인 요청 후 변경됐습니다. 새 코드 실행 요청을 만들어 주세요.")
+
+    approval_id = str(row["id"])
+    user_id = str(user["id"])
+    now = iso_now()
+    conn.execute(
+        "UPDATE approvals SET status='processing',result_json=?,updated_at=? "
+        "WHERE id=? AND user_id=? AND status='pending'",
+        (json.dumps({"message": "승인된 코드를 샌드박스에서 실행 중입니다."}, ensure_ascii=False), now, approval_id, user_id),
+    )
+    if conn.execute("SELECT changes()").fetchone()[0] != 1:
+        raise HTTPException(status_code=409, detail="이 승인 요청은 이미 처리 중이거나 처리됐습니다.")
+    conn.commit()
+
+    try:
+        from app.services.sandbox_runner import SandboxError, run_code
+
+        output = run_code(
+            language=language,
+            code=code,
+            files=payload.get("files", []),
+            timeout_s=payload.get("timeout_s"),
+        )
+        result = {
+            "message": "코드 실행이 완료됐습니다." if output.exit_code == 0 and not output.timed_out else "코드 실행 결과를 확인해 주세요.",
+            "language": language,
+            "stdout": output.stdout,
+            "stderr": output.stderr,
+            "exit_code": output.exit_code,
+            "duration_ms": output.duration_ms,
+            "timed_out": output.timed_out,
+            "truncated": output.truncated,
+        }
+        status = "approved"
+        audit_action = "approval.executed"
+    except Exception as exc:
+        from app.services.sandbox_runner import SandboxError
+
+        message = str(exc) if isinstance(exc, SandboxError) else "샌드박스 실행에 실패했습니다. 운영자가 실행 환경을 확인해야 합니다."
+        result = {"message": message, "language": language, "error": True}
+        status = "failed"
+        audit_action = "approval.failed"
+
+    finished_at = iso_now()
+    conn.execute(
+        "UPDATE approvals SET status=?,result_json=?,updated_at=? WHERE id=? AND user_id=? AND status='processing'",
+        (status, json.dumps(result, ensure_ascii=False), finished_at, approval_id, user_id),
+    )
+    audit(
+        conn,
+        user_id,
+        audit_action,
+        {
+            "approval_id": approval_id,
+            "kind": "code.run",
+            "tool_call_id": row["tool_call_id"],
+            "language": language,
+            "exit_code": result.get("exit_code"),
+            "duration_ms": result.get("duration_ms"),
+            "timed_out": result.get("timed_out", False),
+            "truncated": result.get("truncated", False),
+        },
+    )
+    return ApprovalExecution(
+        response={"id": approval_id, "status": status, "result": result, "idempotent_replay": False},
+    )
+
+
 APPROVAL_HANDLERS = ApprovalHandlerRegistry()
 APPROVAL_HANDLERS.register("memory.propose", _memory_proposal_handler)
 APPROVAL_HANDLERS.register("image.generate", _image_generation_handler)
 APPROVAL_HANDLERS.register("calendar.create", _calendar_create_handler)
+APPROVAL_HANDLERS.register("code.run", _code_run_handler)
 
 
 def _record_approval_failure(user_id: str, approval_id: str, kind: str, tool_call_id: str | None) -> None:
