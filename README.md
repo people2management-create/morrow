@@ -280,3 +280,20 @@ npm run build
 - 모델·검색·이미지 API가 없거나 실패한 경우의 대체 응답은 범용 대화 모델을 대체하지 않습니다.
 
 후속 작업과 진행 현황은 [docs/ROADMAP_FOR_CUE.md](docs/ROADMAP_FOR_CUE.md)를 참고하세요.
+
+### Track F: 인증 마무리 — 관리자 CLI
+
+서버의 기존 DB를 대상으로 `backend/` 디렉터리에서 실행합니다. 비밀번호는 기본적으로 숨김 입력으로 두 번 확인하며 명령 인자나 환경 변수로 전달하지 않습니다. 자동화된 파이프가 필요한 경우에만 `--password-stdin` 플래그를 사용해 동일한 비밀번호 두 줄을 표준 입력으로 전달할 수 있습니다. 비밀번호 자체는 인자나 환경 변수로 받지 않습니다.
+
+```bash
+cd backend
+python -m app.cli reset-password account@example.com
+python -m app.cli set-role account@example.com admin
+python -m app.cli list-users
+```
+
+`reset-password`는 새 비밀번호를 기존 인증과 같은 8–128자로 검사하고, 성공하면 해당 계정의 모든 세션을 폐기합니다. 예전 세션은 다시 로그인해야 합니다. `list-users`는 이메일·역할·가입 시각만 표시합니다. CLI는 DB를 초기화하거나 없는 DB 파일을 만들지 않습니다. 이 기능에 새 환경 변수는 없습니다.
+
+로그인 실패 제한은 백엔드 프로세스 메모리에만 저장됩니다. 계정이 잠긴 상태에서 비밀번호를 재설정해도 제한은 자동으로 지워지지 않으며, 잠금 시간이 끝나거나 서버가 재시작되면 풀립니다. 보안상 꼭 필요한 경우가 아니면 서버를 재시작하기보다 잠금 시간이 끝날 때까지 기다리세요.
+
+레거시 브라우저 토큰 키를 지우는 것은 서버 세션을 폐기하지 않습니다. 이전 Bearer 세션까지 정리해야 하면 로그인한 뒤 `POST /api/auth/logout-all`을 사용하세요.
