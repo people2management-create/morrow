@@ -4,7 +4,7 @@ import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "re
 import { ArrowRight, ArrowUp, Brain, CalendarDays, Check, Code2, Image, LockKeyhole, MessageSquareText, Paperclip, Plus, Search, Settings2, Sparkles, X, type LucideIcon } from "lucide-react";
 import AgentWorkspace from "./AgentWorkspace";
 import {
-  API_BASE, api, streamApi, Approval, AuditItem, CalendarEvent, Conversation, DocumentItem, formatBytes,
+  API_BASE, api, streamApi, Approval, AuditItem, CalendarEvent, ClearEvent, Conversation, DocumentItem, formatBytes,
   formatDate, GeneratedImage, ImageModelInfo, ImageModelList, imageModelLabel, IMAGE_MODEL_STORAGE_KEY, Integration, Memory, Message, OrchestratorAgentId, OrchestratorRun, User,
 } from "@/lib/api";
 
@@ -295,6 +295,9 @@ export default function Home() {
           setMessages(prev => [...prev, { id: streamId, role: "assistant", content: "", sources: data.sources || [], status: "streaming", created_at: new Date().toISOString(), tool_events: [] }]);
         } else if (name === "delta") {
           setMessages(prev => prev.map(item => item.id === streamId ? { ...item, content: item.content + data.text } : item));
+        } else if (name === "clear") {
+          const clearEvent = data as ClearEvent;
+          if (clearEvent.reason === "tool_round") setMessages(prev => prev.map(item => item.id === streamId ? { ...item, content: "" } : item));
         } else if (name === "tool_call") {
           const event = { id: data.id || `tool-${Date.now()}`, name: data.name || "unknown_tool", args_summary: data.args_summary, status: "running" };
           streamToolEvents = [...streamToolEvents.filter(item => item.id !== event.id), event];

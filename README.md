@@ -10,7 +10,7 @@
 
 ## 현재 기능
 
-- **채팅과 기록** — 대화별 메시지 기록, `POST /api/chat/stream` SSE(`meta` / `delta` / `done`). 비스트리밍 `POST /api/chat/send`도 유지합니다.
+- **채팅과 기록** — 대화별 메시지 기록, `POST /api/chat/stream` SSE(`meta` / `delta` / `clear` / `done`). 비스트리밍 `POST /api/chat/send`도 유지합니다.
 - **웹 검색** — 기본 `SEARCH_PROVIDER=searxng,duckduckgo`로 동시에 조회하고 URL 기준으로 합칩니다. `AGENT_MODE=off`에서는 “검색”, “찾아”, “최신”, “출처” 같은 키워드가 있을 때 검색합니다. 출처 카드와 `[n]` 인용.
 - **문서** — PDF, TXT, Markdown, CSV, JSON, DOCX, 이미지(PNG/JPG/WEBP/GIF) 업로드(최대 10MB). 긴 텍스트 문서는 한국어를 고려한 청크로 색인해 질문과 관련된 부분만 찾고, PDF는 페이지 출처를 표시합니다. 임베딩 서버가 없거나 실패해도 SQLite FTS5/BM25 검색은 계속 동작합니다.
 - **기억** — 사용자가 직접 추가·수정·삭제. 사용 on/off. 현재는 최근 수정 항목을 문맥에 넣습니다.
@@ -89,6 +89,14 @@ export OPENAI_TIMEOUT="120"
 | `AGENT_TOOL_TIMEOUT` | `30` | 도구당 초(1–180). |
 
 `auto`에서 도구가 없는 성공 응답은 첫 모델 답변을 그대로 사용합니다. 응답이 비었거나 provider가 tools를 지원하지 않을 때만 기존 경로로 폴백합니다.
+
+### 에이전트 루프 후속 (Track B)
+
+| 변수 | 기본값 | 설명 |
+|---|---|---|
+| `AGENT_MAX_TOOL_CALLS` | `12` | 한 턴에서 실행할 도구 호출 수 상한(1–40). 잘못된 값은 12로 처리합니다. 상한 이후의 다음 모델 요청에는 도구 목록을 보내지 않습니다. |
+
+스트리밍 에이전트가 도구 라운드 전에 임시 본문을 이미 보냈다면, `clear` 이벤트(`{"step": n, "reason": "tool_round"}`)로 그 본문을 지우라고 구독자에게 알립니다. 도구가 없는 턴에는 이 이벤트가 없습니다.
 
 ### 웹 검색
 

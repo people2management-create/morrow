@@ -43,6 +43,11 @@ def agent_max_steps() -> int:
         return 6
 
 
+# --- Track B: per-turn tool-call cap ---
+def agent_max_tool_calls() -> int:
+    return _bounded_int("AGENT_MAX_TOOL_CALLS", 12, 1, 40)
+
+
 def agent_tool_timeout() -> float:
     try:
         return min(180.0, max(1.0, float(os.getenv("AGENT_TOOL_TIMEOUT", "30"))))
