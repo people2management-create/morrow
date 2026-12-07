@@ -285,3 +285,10 @@ def approval_ttl_minutes() -> int:
     if value < 0:
         return 1440
     return min(10080, value)
+
+
+# --- agent verify (J2: configuration only; no runtime code reads this yet) ---
+def agent_verify_mode() -> str:
+    """Return the opt-in verifier rollout mode; unknown values fail closed."""
+    value = os.getenv("AGENT_VERIFY", "off").strip().lower()
+    return value if value in {"off", "shadow", "on"} else "off"
