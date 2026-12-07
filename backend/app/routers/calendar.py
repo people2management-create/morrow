@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 from app.shared import *
+from app.services.memory_index import index_memory
 
 router = APIRouter()
 
@@ -61,6 +62,8 @@ def list_approvals(user: dict[str, Any] = Depends(current_user)) -> list[dict[st
 @router.post("/api/approvals/{approval_id}/approve")
 def approve_action(approval_id: str, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
     image_request: dict[str, Any] | None = None
+    memory_to_index: str | None = None
+    memory_response: dict[str, Any] | None = None
     with get_db() as conn:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT * FROM approvals WHERE id=? AND user_id=?", (approval_id, user["id"])).fetchone()
@@ -81,15 +84,14 @@ def approve_action(approval_id: str, user: dict[str, Any] = Depends(current_user
             result = {"memory_id": memory_id, "message": "승인한 기억을 저장했습니다."}
             conn.execute("UPDATE approvals SET status='approved',result_json=?,updated_at=? WHERE id=?", (json.dumps(result, ensure_ascii=False), now, approval_id))
             audit(conn, user["id"], "approval.executed", {"approval_id": approval_id, "kind": row["kind"], "memory_id": memory_id})
-            return {"id": approval_id, "status": "approved", "result": result, "idempotent_replay": False}
-        if row["kind"] == "image.generate":
+            memory_to_index = memory_id
+            memory_response = {"id": approval_id, "status": "approved", "result": result, "idempotent_replay": False}
+        elif row["kind"] == "image.generate":
             image_request = json.loads(row["payload_json"])
             # Reserve the one-shot approval before calling a billable provider. Concurrent
             # retries cannot submit a second image request while the first one is running.
             conn.execute("UPDATE approvals SET status='processing',result_json=?,updated_at=? WHERE id=?", (json.dumps({"message": "이미지 생성 처리 중"}, ensure_ascii=False), iso_now(), approval_id))
-        elif row["kind"] != "calendar.create":
-            raise HTTPException(status_code=400, detail="지원하지 않는 승인 작업입니다.")
-        if row["kind"] == "calendar.create":
+        elif row["kind"] == "calendar.create":
             event = json.loads(row["payload_json"])
             provider = event.get("provider", "demo-calendar")
             require_calendar(conn, user["id"], provider)
@@ -112,7 +114,12 @@ def approve_action(approval_id: str, user: dict[str, Any] = Depends(current_user
             conn.execute("UPDATE approvals SET status='approved',result_json=?,updated_at=? WHERE id=?", (json.dumps(result, ensure_ascii=False), iso_now(), approval_id))
             audit(conn, user["id"], "approval.executed", {"approval_id": approval_id, "kind": row["kind"], "event_id": result["event_id"]})
             return {"id": approval_id, "status": "approved", "result": result, "idempotent_replay": False}
+        else:
+            raise HTTPException(status_code=400, detail="지원하지 않는 승인 작업입니다.")
 
+    if memory_to_index:
+        index_memory(memory_to_index, str(user["id"]))
+        return memory_response or {"id": approval_id, "status": "approved", "result": {}, "idempotent_replay": False}
     if image_request is not None:
         from app.routers import system as system_routes
 

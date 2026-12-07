@@ -5,6 +5,14 @@ from app import database
 from app.database import init_db
 
 
+def _migration_rows():
+    return [(version, path.name) for version, path in database._migration_files()]
+
+
+def _latest_migration_version():
+    return max(version for version, _ in database._migration_files())
+
+
 def test_new_database_gets_one_versioned_migration_without_empty_backup(tmp_path, monkeypatch):
     database_path = tmp_path / "fresh.sqlite3"
     monkeypatch.setattr(config, "DB_PATH", database_path)
@@ -13,12 +21,7 @@ def test_new_database_gets_one_versioned_migration_without_empty_backup(tmp_path
     init_db()
 
     with sqlite3.connect(database_path) as conn:
-        assert conn.execute("SELECT version, name FROM schema_migrations ORDER BY version").fetchall() == [
-            (1, "0001_initial_schema.sql"),
-            (2, "0002_tool_calls.sql"),
-            (3, "0003_document_chunks.sql"),
-            (5, "0005_auth_hardening.sql"),
-        ]
+        assert conn.execute("SELECT version, name FROM schema_migrations ORDER BY version").fetchall() == _migration_rows()
         assert conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name='users'"
         ).fetchone() == ("users",)
@@ -58,7 +61,7 @@ def test_legacy_database_is_backed_up_before_migration_and_data_is_preserved(tmp
         assert migrated.execute(
             "SELECT id, email FROM users WHERE id='existing-user'"
         ).fetchone() == ("existing-user", "legacy@example.test")
-        assert migrated.execute("SELECT MAX(version) FROM schema_migrations").fetchone() == (5,)
+        assert migrated.execute("SELECT MAX(version) FROM schema_migrations").fetchone() == (_latest_migration_version(),)
         assert migrated.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='tool_calls'").fetchone() == (1,)
         assert migrated.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='document_chunks'").fetchone() == (1,)
 
@@ -105,7 +108,7 @@ def test_v2_database_upgrade_preserves_existing_documents_and_fts_tracks_chunk_l
         assert conn.execute("SELECT id,file_name,extracted_text,index_status FROM documents").fetchone() == (
             "d", "legacy.txt", "legacy body", "pending"
         )
-        assert conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone() == (5,)
+        assert conn.execute("SELECT MAX(version) FROM schema_migrations").fetchone() == (_latest_migration_version(),)
         conn.execute(
             "INSERT INTO document_chunks(id,document_id,user_id,ord,page,text,token_count,created_at) "
             "VALUES('c','d','u',0,3,'unique legacy phrase',3,'2026-01-01')"

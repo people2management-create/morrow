@@ -8,6 +8,7 @@ from app.shared import *
 from app import config
 from app.services.embeddings import circuit_state
 from app.services.rag import delete_user_vectors, vector_store_available
+from app.services.memory_index import delete_user_memory_vectors
 
 router = APIRouter()
 
@@ -163,7 +164,7 @@ def export_user_data(user: dict[str, Any] = Depends(current_user)) -> dict[str, 
         conversations = [dict(row) for row in conn.execute("SELECT id,title,created_at,updated_at FROM conversations WHERE user_id=?", (user["id"],)).fetchall()]; ids = [x["id"] for x in conversations]; messages = []
         if ids:
             marks = ",".join("?" for _ in ids); messages = [dict(row) for row in conn.execute(f"SELECT conversation_id,role,content,sources_json,created_at FROM messages WHERE conversation_id IN ({marks}) ORDER BY created_at", ids).fetchall()]
-        memories = [dict(row) for row in conn.execute("SELECT id,content,source,created_at,updated_at FROM memories WHERE user_id=?", (user["id"],)).fetchall()]; documents = [dict(row) for row in conn.execute("SELECT id,file_name,mime_type,size_bytes,extracted_text,created_at FROM documents WHERE user_id=?", (user["id"],)).fetchall()]; events = [dict(row) for row in conn.execute("SELECT id,title,starts_at,ends_at,notes,created_at FROM calendar_events WHERE user_id=?", (user["id"],)).fetchall()]; approvals = [dict(row) for row in conn.execute("SELECT id,kind,payload_json,status,result_json,created_at FROM approvals WHERE user_id=?", (user["id"],)).fetchall()]
+        memories = [dict(row) for row in conn.execute("SELECT id,content,source,created_at,updated_at,kind,status,source_message_id,last_used_at,use_count FROM memories WHERE user_id=?", (user["id"],)).fetchall()]; documents = [dict(row) for row in conn.execute("SELECT id,file_name,mime_type,size_bytes,extracted_text,created_at FROM documents WHERE user_id=?", (user["id"],)).fetchall()]; events = [dict(row) for row in conn.execute("SELECT id,title,starts_at,ends_at,notes,created_at FROM calendar_events WHERE user_id=?", (user["id"],)).fetchall()]; approvals = [dict(row) for row in conn.execute("SELECT id,kind,payload_json,status,result_json,created_at FROM approvals WHERE user_id=?", (user["id"],)).fetchall()]
     for m in messages: m["sources"] = json.loads(m.pop("sources_json"))
     for a in approvals: a["payload"] = json.loads(a.pop("payload_json")); a["result"] = json.loads(a.pop("result_json"))
     return {"exported_at": iso_now(), "account": {"email": user["email"]}, "conversations": conversations, "messages": messages, "documents": documents, "memories": memories, "calendar_events": events, "approvals": approvals}
@@ -172,6 +173,7 @@ def delete_account(user: dict[str, Any] = Depends(current_user)) -> dict[str, st
     with get_db() as conn:
         paths = [r["stored_path"] for r in conn.execute("SELECT stored_path FROM documents WHERE user_id=?", (user["id"],)).fetchall()] + [r["stored_path"] for r in conn.execute("SELECT stored_path FROM generated_images WHERE user_id=?", (user["id"],)).fetchall()]
         delete_user_vectors(conn, str(user["id"]))
+        delete_user_memory_vectors(conn, str(user["id"]))
         conn.execute("DELETE FROM users WHERE id=?", (user["id"],))
     for stored in paths: Path(stored).unlink(missing_ok=True)
     return {"status": "deleted"}
