@@ -281,6 +281,32 @@ def test_embedding_failure_falls_back_to_string_dedup(tmp_path, monkeypatch):
     client.close()
 
 
+def test_embedding_failure_runs_legacy_string_search_fallback(tmp_path, monkeypatch):
+    client, user_id, conversation_id, source_id = _client_and_user(tmp_path, monkeypatch)
+    candidate = "이번 주말 산책 코스를 알아보는 것을 좋아합니다"
+    legacy_match = "동네 산책 코스를 자주 찾아보는 것을 좋아합니다"
+    search_calls = []
+    monkeypatch.setenv("EMBEDDINGS_API_BASE", "https://embeddings.invalid/v1")
+    monkeypatch.setattr(embeddings, "circuit_state", lambda: "closed")
+    monkeypatch.setattr(embeddings, "embed_texts", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(
+        memory_propose,
+        "search_memories",
+        lambda user, query, top_k: search_calls.append((user, query, top_k))
+        or [{"content": legacy_match}],
+    )
+    monkeypatch.setattr(
+        memory_propose,
+        "_similar",
+        lambda left, right: left == candidate and right == legacy_match,
+    )
+    _run_candidates(user_id, conversation_id, source_id, monkeypatch, [candidate])
+
+    assert search_calls == [(user_id, candidate, 5)]
+    assert _proposal_count(user_id) == 0
+    client.close()
+
+
 def test_zero_distance_keeps_existing_search_and_makes_no_new_embedding_call(tmp_path, monkeypatch):
     client, user_id, conversation_id, source_id = _client_and_user(tmp_path, monkeypatch)
     candidate = "기존 검색 결과와 문장 유사도로 제외되는 후보입니다"

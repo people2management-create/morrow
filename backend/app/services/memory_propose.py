@@ -222,25 +222,27 @@ def _semantic_duplicate_targets(
     *,
     threshold: float,
     deadline: float,
-) -> dict[int, set[str]]:
+) -> dict[int, set[str]] | None:
     """Compare candidate vectors to active vectors and a bounded proposal sample."""
-    if threshold <= 0 or not candidate_texts or not config.embeddings_api_base():
+    if threshold <= 0 or not config.embeddings_api_base():
+        return None
+    if not candidate_texts:
         return {}
     if embeddings.circuit_state() == "open":
-        return {}
+        return None
     remaining = deadline - time.monotonic()
     query_timeout = config.embeddings_query_timeout()
     if remaining <= 0 or query_timeout > remaining:
-        return {}
+        return None
 
     texts = [*candidate_texts, *(target["content"] for target in proposal_targets)]
     try:
         vectors = embeddings.embed_texts(texts, purpose="query")
     except Exception as exc:
         logger.warning("memory proposal dedup embedding failed (%s)", type(exc).__name__)
-        return {}
+        return None
     if not vectors or len(vectors) != len(texts) or time.monotonic() >= deadline:
-        return {}
+        return None
 
     candidate_vectors = vectors[:len(candidate_texts)]
     target_vectors = vectors[len(candidate_texts):]
@@ -277,7 +279,7 @@ def _semantic_duplicate_targets(
                     earlier_candidates.append(vector)
     except Exception as exc:
         logger.warning("memory proposal vector comparison failed (%s)", type(exc).__name__)
-        return {}
+        return None
     return matches
 
 
@@ -329,14 +331,6 @@ def _process_task(task: ProposalTask) -> None:
         text = candidate["content"]
         if _is_sensitive(text) or any(_similar(text, old) for old in existing_texts):
             continue
-        if dedup_distance == 0:
-            try:
-                similar_rows = search_memories(task.user_id, text, top_k=5)
-            except Exception:
-                logger.warning("memory proposal duplicate search failed")
-                raise
-            if any(_similar(text, str(row.get("content", ""))) for row in similar_rows):
-                continue
         string_candidates.append(candidate)
     duplicate_targets = _semantic_duplicate_targets(
         task.user_id,
@@ -345,6 +339,30 @@ def _process_task(task: ProposalTask) -> None:
         threshold=dedup_distance,
         deadline=deadline,
     )
+    if duplicate_targets is None:
+        # Preserve the pre-semantic string search when embeddings are unavailable.
+        # Do not spend time beyond this proposal's existing deadline on a retry.
+        fallback_candidates = []
+        for candidate in string_candidates:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or config.embeddings_query_timeout() > remaining:
+                fallback_candidates.append(candidate)
+                continue
+            try:
+                similar_rows = search_memories(
+                    task.user_id, candidate["content"], top_k=5
+                )
+            except Exception:
+                logger.warning("memory proposal duplicate search failed open")
+                similar_rows = []
+            if any(
+                _similar(candidate["content"], str(row.get("content", "")))
+                for row in similar_rows
+            ):
+                continue
+            fallback_candidates.append(candidate)
+        string_candidates = fallback_candidates
+        duplicate_targets = {}
     _audit_semantic_dedup(task, duplicate_targets)
 
     for candidate_index, candidate in enumerate(string_candidates):
