@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import json
 import logging
+import math
+import os
 import threading
 import time
 from contextlib import contextmanager
@@ -9,10 +12,18 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from app import config
-from app import _configure_morrow_logging
+from app import _configure_morrow_logging, config, database
 from app.routers import system as system_routes
 from app.services import embeddings, rag
+
+
+def _require_sqlite_vec():
+    try:
+        import sqlite_vec  # noqa: F401
+    except ImportError:
+        if os.getenv("REQUIRE_SQLITE_VEC") == "1":
+            pytest.fail("REQUIRE_SQLITE_VEC=1 but sqlite-vec could not be imported")
+        pytest.skip("sqlite-vec is optional outside strict CI")
 
 
 @pytest.fixture(autouse=True)
@@ -284,6 +295,79 @@ def test_distance_threshold_default_aliases_and_invalid_fallback(monkeypatch, ca
             assert config.rag_vector_max_distance() == 1.0
     warnings = [record for record in caplog.records if "invalid RAG_VECTOR_MAX_DISTANCE" in record.message]
     assert len(warnings) == 1
+
+
+def test_default_distance_one_filters_orthogonal_and_keeps_boundary_vector(tmp_path, monkeypatch):
+    _require_sqlite_vec()
+    monkeypatch.delenv("RAG_VECTOR_MAX_DISTANCE", raising=False)
+    monkeypatch.setattr(config, "DB_PATH", tmp_path / "distance-default.sqlite3")
+    monkeypatch.setattr(config, "UPLOAD_DIR", tmp_path / "uploads")
+    monkeypatch.setattr(config, "embeddings_dim", lambda: 3)
+    database.init_db()
+
+    user_id = "distance-default-user"
+    created_at = "2026-12-07T00:00:00+00:00"
+    candidates = [
+        ("within-doc", "within-chunk", "within.txt", "candidate within the distance bound"),
+        ("orthogonal-doc", "orthogonal-chunk", "orthogonal.txt", "orthogonal distractor candidate"),
+    ]
+    with database.get_db() as conn:
+        conn.execute(
+            "INSERT INTO users(id,email,password_hash,created_at) VALUES(?,?,?,?)",
+            (user_id, "distance-default@example.test", "fake-hash", created_at),
+        )
+        for document_id, chunk_id, file_name, text in candidates:
+            conn.execute(
+                "INSERT INTO documents(id,user_id,file_name,mime_type,size_bytes,stored_path,extracted_text,pages_json,created_at) "
+                "VALUES(?,?,?,?,?,?,?,?,?)",
+                (
+                    document_id,
+                    user_id,
+                    file_name,
+                    "text/plain",
+                    len(text.encode()),
+                    str(config.UPLOAD_DIR / file_name),
+                    text,
+                    "[]",
+                    created_at,
+                ),
+            )
+            conn.execute(
+                "INSERT INTO document_chunks(id,document_id,user_id,ord,page,text,token_count,created_at) "
+                "VALUES(?,?,?,?,?,?,?,?)",
+                (chunk_id, document_id, user_id, 0, None, text, 3, created_at),
+            )
+        assert rag._load_vector_store(conn, create=True)
+        conn.executemany(
+            "INSERT INTO document_chunk_vectors(embedding,chunk_id) VALUES(?,?)",
+            [
+                (json.dumps([0.5, math.sqrt(3) / 2, 0.0]), "within-chunk"),
+                (json.dumps([0.0, 1.0, 0.0]), "orthogonal-chunk"),
+            ],
+        )
+
+    query_vector = json.dumps([1.0, 0.0, 0.0])
+    with database.get_db() as conn:
+        assert rag._load_vector_store(conn)
+        distances = {
+            str(row["chunk_id"]): float(row["distance"])
+            for row in conn.execute(
+                "SELECT chunk_id,distance FROM document_chunk_vectors "
+                "WHERE embedding MATCH ? AND k = ? ORDER BY distance",
+                (query_vector, 2),
+            ).fetchall()
+        }
+    assert distances["within-chunk"] == pytest.approx(1.0, abs=1e-5)
+    assert distances["orthogonal-chunk"] == pytest.approx(math.sqrt(2), abs=1e-5)
+
+    monkeypatch.setattr(
+        rag,
+        "embed_texts",
+        lambda _texts, *, purpose="query": [[1.0, 0.0, 0.0]],
+    )
+    assert config.rag_vector_max_distance() == 1.0
+    results = rag.search_documents("query-only-no-match", user_id, top_k=2)
+    assert [item["document_id"] for item in results] == ["within-doc"]
 
 
 def _run_fake_vector_search(monkeypatch, candidates, allowed_ids, *, top_k):

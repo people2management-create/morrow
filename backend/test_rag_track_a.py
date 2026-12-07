@@ -188,10 +188,12 @@ def test_adaptive_vector_k_reaches_owned_chunk_behind_300_other_user_vectors(tmp
             )
 
     monkeypatch.setattr(rag, "embed_texts", lambda texts, *, purpose="query": [[1.0, 0.0, 0.0]])
+    # This fixture's target is orthogonal; disable the cutoff only for this adaptive-K test.
+    monkeypatch.setenv("RAG_VECTOR_MAX_DISTANCE", "off")
     hits = rag.search_documents("vector-only-query-phrase", owner_id, top_k=1)
     assert hits and hits[0]["document_id"] == "owner-vector-doc"
 
-    # The optional distance floor is honored, but remains disabled by default.
+    # A stricter explicit distance cutoff is still honored.
     monkeypatch.setenv("RAG_VECTOR_MAX_DISTANCE", "0.5")
     assert rag.search_documents("vector-only-query-phrase", owner_id, top_k=1) == []
 
