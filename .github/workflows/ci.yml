@@ -47,6 +47,9 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
         working-directory: frontend
+      - name: Test Markdown rendering
+        run: npm run test:markdown-rendering
+        working-directory: frontend
       - name: Build
         run: npm run build
         working-directory: frontend
