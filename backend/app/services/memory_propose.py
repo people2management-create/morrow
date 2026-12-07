@@ -8,6 +8,7 @@ import secrets
 import sqlite3
 import threading
 import unicodedata
+from datetime import timedelta
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from typing import Any, Callable
@@ -16,6 +17,7 @@ import httpx
 
 from app import config
 from app.database import get_db
+from app.services.embeddings import embed_texts
 from app.services.memory_search import search_memories
 from app.shared import _model_request, audit, model_configured, utc_now
 
@@ -184,6 +186,62 @@ def _daily_start() -> str:
     return utc_now().replace(hour=0, minute=0, second=0, microsecond=0).isoformat(timespec="seconds")
 
 
+def _semantic_duplicate(user_id: str, text: str) -> tuple[bool, dict[str, int]]:
+    """Compare active vectors and unindexed proposals; embedding failures fail open."""
+    threshold = config.memory_propose_dedup_distance()
+    if threshold <= 0:
+        return False, {}
+    try:
+        with get_db() as conn:
+            has_vectors = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_vectors'"
+            ).fetchone()
+            active_count = int(conn.execute(
+                "SELECT COUNT(*) FROM memories WHERE user_id=? AND status='active'", (user_id,)
+            ).fetchone()[0])
+            max_compare = config.memory_propose_dedup_compare_max()
+            proposal_rows = conn.execute(
+                "SELECT status,content FROM memories WHERE user_id=? "
+                "AND (status='proposed' OR (status='archived' AND created_at>=?)) "
+                "ORDER BY created_at DESC,id LIMIT ?",
+                (user_id, (utc_now() - timedelta(days=30)).isoformat(timespec="seconds"), max_compare),
+            ).fetchall() if max_compare else []
+        query_vector = embed_texts([text], purpose="query")
+        if not query_vector:
+            return False, {}
+        if has_vectors and active_count:
+            with get_db() as conn:
+                row = conn.execute(
+                    "SELECT v.distance FROM memory_vectors v JOIN memories m ON m.id=v.memory_id "
+                    "WHERE v.embedding MATCH ? AND v.k=? AND m.user_id=? AND m.status='active' "
+                    "ORDER BY v.distance LIMIT 1",
+                    (json.dumps(query_vector[0], separators=(",", ":")), active_count, user_id),
+                ).fetchone()
+            if row is not None and float(row["distance"]) <= threshold:
+                return True, {"active": 1}
+        if proposal_rows:
+            vectors = embed_texts([str(row["content"]) for row in proposal_rows], purpose="query")
+            if vectors:
+                for row, vector in zip(proposal_rows, vectors):
+                    distance = sum((float(a) - float(b)) ** 2 for a, b in zip(query_vector[0], vector)) ** 0.5
+                    if distance <= threshold:
+                        return True, {str(row["status"]): 1}
+        return False, {}
+    except Exception as exc:
+        logger.warning("semantic memory dedup failed open (%s)", type(exc).__name__)
+        return False, {}
+
+
+def _audit_dedup(user_id: str, counts: dict[str, int]) -> None:
+    if not counts:
+        return
+    try:
+        with get_db() as conn:
+            audit(conn, user_id, "memory.propose_deduped", {"counts": counts})
+    except Exception:
+        logger.warning("could not audit semantic memory dedup")
+
+
 def _process_task(task: ProposalTask) -> None:
     if not config.memory_auto_propose_enabled() or _is_sensitive(task.user_message):
         return
@@ -218,6 +276,11 @@ def _process_task(task: ProposalTask) -> None:
             logger.warning("memory proposal duplicate search failed")
             raise
         if any(_similar(text, str(row.get("content", ""))) for row in similar_rows):
+            continue
+
+        duplicate, compared = _semantic_duplicate(task.user_id, text)
+        if duplicate:
+            _audit_dedup(task.user_id, compared)
             continue
 
         memory_id = secrets.token_hex(16)

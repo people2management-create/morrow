@@ -215,6 +215,14 @@ def memory_propose_daily_max() -> int:
     return _bounded_int("MEMORY_PROPOSE_DAILY_MAX", 10, 0, 100)
 
 
+def memory_propose_dedup_compare_max() -> int:
+    return _bounded_int("MEMORY_PROPOSE_DEDUP_COMPARE_MAX", 20, 0, 100)
+
+
+def memory_propose_dedup_distance() -> float:
+    return _bounded_float("MEMORY_PROPOSE_DEDUP_DISTANCE", 0.25, 0.0, 2.0)
+
+
 # --- conversation search ---
 def conversation_search_default_limit() -> int:
     return 8
