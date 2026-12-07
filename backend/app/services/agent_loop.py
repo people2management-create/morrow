@@ -119,11 +119,54 @@ def _audit(user_id: str, action: str, details: dict[str, Any]) -> None:
         logger.warning("could not write agent audit entry: %s", type(exc).__name__)
 
 
-def _stream_response_events(response: httpx.Response) -> Iterator[dict[str, Any]]:
+def _metric_token_count(usage: Any, key: str) -> int | None:
+    value = usage.get(key) if isinstance(usage, dict) else None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def _record_llm_metrics(
+    *,
+    model: str,
+    purpose: str,
+    messages: list[dict[str, Any]],
+    started_at: float,
+    status: str,
+    error: str | None = None,
+    usage: Any = None,
+    ttft_ms: int | None = None,
+    completion: Any = None,
+) -> None:
+    try:
+        from app.services.metrics import record_llm_call
+
+        record_llm_call(
+            model=model,
+            purpose=purpose,
+            prompt_tokens=_metric_token_count(usage, "prompt_tokens"),
+            completion_tokens=_metric_token_count(usage, "completion_tokens"),
+            ttft_ms=ttft_ms,
+            total_ms=max(0, int((time.monotonic() - started_at) * 1000)),
+            status=status,
+            error=error,
+            prompt=messages,
+            completion=completion,
+        )
+    except Exception as exc:  # metrics are best-effort and must not break a turn
+        logger.warning("agent model metric dispatch failed (%s)", type(exc).__name__)
+
+
+def _stream_response_events(
+    response: httpx.Response, *, started_at: float | None = None
+) -> Iterator[dict[str, Any]]:
     content_parts: list[str] = []
     calls: dict[int, dict[str, Any]] = {}
     pending_prefix = ""
     streaming_content = False
+    started_at = started_at if started_at is not None else time.monotonic()
+    ttft_ms: int | None = None
+    usage: dict[str, Any] | None = None
     for line in response.iter_lines():
         if not line.startswith("data:"):
             continue
@@ -131,10 +174,25 @@ def _stream_response_events(response: httpx.Response) -> Iterator[dict[str, Any]
         if raw == "[DONE]":
             break
         try:
-            choice = (json.loads(raw).get("choices") or [{}])[0]
+            payload = json.loads(raw)
         except (ValueError, TypeError, AttributeError):
             continue
+        if not isinstance(payload, dict):
+            continue
+        chunk_usage = payload.get("usage")
+        if isinstance(chunk_usage, dict):
+            usage = chunk_usage
+        try:
+            choice = (payload.get("choices") or [{}])[0]
+        except (TypeError, IndexError):
+            continue
+        if not isinstance(choice, dict):
+            continue
         delta = choice.get("delta") or {}
+        if not isinstance(delta, dict):
+            continue
+        if ttft_ms is None and (delta.get("content") or delta.get("tool_calls")):
+            ttft_ms = max(0, int((time.monotonic() - started_at) * 1000))
         for fragment in delta.get("tool_calls") or []:
             if not isinstance(fragment, dict):
                 continue
@@ -169,13 +227,17 @@ def _stream_response_events(response: httpx.Response) -> Iterator[dict[str, Any]
             "content": "".join(content_parts),
             "content_chunks": content_parts,
             "tool_calls": [calls[index] for index in sorted(calls)],
+            "usage": usage,
+            "ttft_ms": ttft_ms,
         },
     }
 
 
-def _parse_stream_response(response: httpx.Response) -> dict[str, Any]:
+def _parse_stream_response(
+    response: httpx.Response, *, started_at: float | None = None
+) -> dict[str, Any]:
     parsed: dict[str, Any] = {}
-    for event in _stream_response_events(response):
+    for event in _stream_response_events(response, started_at=started_at):
         if event.get("event") == "complete":
             parsed = event["response"]
     return parsed
@@ -190,28 +252,60 @@ def _request_completion(
     allow_tools: bool = True,
     image_paths: list[Path] | None = None,
 ) -> dict[str, Any]:
-    endpoint, headers, body = _model_request(messages, image_paths)
-    if allow_tools:
-        body["tools"] = registry.openai_tools()
-        body["tool_choice"] = "auto"
-    else:
-        body.pop("tools", None)
-        body.pop("tool_choice", None)
-    body["stream"] = stream
-    if stream:
-        with client.stream("POST", endpoint, headers=headers, json=body) as response:
-            response.raise_for_status()
-            return _parse_stream_response(response)
-    response = client.post(endpoint, headers=headers, json=body)
-    response.raise_for_status()
-    payload = response.json()
-    choice = (payload.get("choices") or [{}])[0]
-    message = choice.get("message") or {}
-    return {
-        "content": message.get("content") or "",
-        "content_chunks": [],
-        "tool_calls": message.get("tool_calls") or [],
-    }
+    started_at = time.monotonic()
+    model = "unknown"
+    status = "error"
+    error_type = None
+    usage: Any = None
+    ttft_ms: int | None = None
+    completion: Any = None
+    try:
+        endpoint, headers, body = _model_request(messages, image_paths)
+        model = str(body.get("model") or "unknown")
+        if allow_tools:
+            body["tools"] = registry.openai_tools()
+            body["tool_choice"] = "auto"
+        else:
+            body.pop("tools", None)
+            body.pop("tool_choice", None)
+        body["stream"] = stream
+        if stream:
+            with client.stream("POST", endpoint, headers=headers, json=body) as response:
+                response.raise_for_status()
+                parsed = _parse_stream_response(response, started_at=started_at)
+            usage = parsed.pop("usage", None)
+            ttft_ms = parsed.pop("ttft_ms", None)
+            completion = parsed.get("content") or parsed.get("tool_calls")
+            status = "ok"
+            return parsed
+        response = client.post(endpoint, headers=headers, json=body)
+        response.raise_for_status()
+        payload = response.json()
+        usage = payload.get("usage") if isinstance(payload, dict) else None
+        choice = (payload.get("choices") or [{}])[0]
+        message = choice.get("message") or {}
+        completion = message.get("content") or message.get("tool_calls")
+        status = "ok"
+        return {
+            "content": message.get("content") or "",
+            "content_chunks": [],
+            "tool_calls": message.get("tool_calls") or [],
+        }
+    except Exception as exc:
+        error_type = type(exc).__name__
+        raise
+    finally:
+        _record_llm_metrics(
+            model=model,
+            purpose="agent",
+            messages=messages,
+            started_at=started_at,
+            status=status,
+            error=error_type,
+            usage=usage,
+            ttft_ms=ttft_ms,
+            completion=completion,
+        )
 
 
 def _request_stream_completion(
@@ -222,17 +316,48 @@ def _request_stream_completion(
     allow_tools: bool = True,
     image_paths: list[Path] | None = None,
 ) -> Iterator[dict[str, Any]]:
-    endpoint, headers, body = _model_request(messages, image_paths)
-    if allow_tools:
-        body["tools"] = registry.openai_tools()
-        body["tool_choice"] = "auto"
-    else:
-        body.pop("tools", None)
-        body.pop("tool_choice", None)
-    body["stream"] = True
-    with client.stream("POST", endpoint, headers=headers, json=body) as response:
-        response.raise_for_status()
-        yield from _stream_response_events(response)
+    started_at = time.monotonic()
+    model = "unknown"
+    status = "error"
+    error_type = None
+    usage: Any = None
+    ttft_ms: int | None = None
+    completion: Any = None
+    try:
+        endpoint, headers, body = _model_request(messages, image_paths)
+        model = str(body.get("model") or "unknown")
+        if allow_tools:
+            body["tools"] = registry.openai_tools()
+            body["tool_choice"] = "auto"
+        else:
+            body.pop("tools", None)
+            body.pop("tool_choice", None)
+        body["stream"] = True
+        with client.stream("POST", endpoint, headers=headers, json=body) as response:
+            response.raise_for_status()
+            for event in _stream_response_events(response, started_at=started_at):
+                if event.get("event") == "complete":
+                    completed = event.get("response") or {}
+                    usage = completed.get("usage")
+                    ttft_ms = completed.get("ttft_ms")
+                    completion = completed.get("content") or completed.get("tool_calls")
+                yield event
+        status = "ok"
+    except Exception as exc:
+        error_type = type(exc).__name__
+        raise
+    finally:
+        _record_llm_metrics(
+            model=model,
+            purpose="agent",
+            messages=messages,
+            started_at=started_at,
+            status=status,
+            error=error_type,
+            usage=usage,
+            ttft_ms=ttft_ms,
+            completion=completion,
+        )
 
 
 def _decode_text_tool_call(content: str, registry: ToolRegistry) -> list[dict[str, Any]]:

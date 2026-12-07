@@ -10,6 +10,7 @@ import os
 import re
 import secrets
 import sqlite3
+import time
 import zipfile
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
@@ -302,12 +303,38 @@ def call_model(messages: list[dict[str, Any]], image_paths: list[Path] | None = 
     if not model_configured():
         return None
     endpoint = "(unknown)"
+    started = time.monotonic()
     try:
         endpoint, headers, body = _model_request(messages, image_paths)
         response = httpx.post(endpoint, headers=headers, json=body, timeout=model_timeout())
         response.raise_for_status()
-        return response.json()["choices"][0]["message"]["content"]
+        payload = response.json()
+        content = payload["choices"][0]["message"]["content"]
+        usage = payload.get("usage")
+        usage = usage if isinstance(usage, dict) else {}
+        try:
+            from app.services.metrics import record_llm_call
+
+            record_llm_call(
+                model=str(body.get("model", "unknown")),
+                purpose="chat",
+                prompt_tokens=usage.get("prompt_tokens"),
+                completion_tokens=usage.get("completion_tokens"),
+                total_ms=int((time.monotonic() - started) * 1000),
+                status="ok",
+                prompt=messages,
+                completion=content,
+            )
+        except Exception as metrics_exc:
+            logger.warning("model metric dispatch failed (%s)", type(metrics_exc).__name__)
+        return content
     except Exception as exc:
+        try:
+            from app.services.metrics import record_llm_call
+            record_llm_call(model=os.getenv("OPENAI_MODEL", "unknown"), purpose="chat",
+                            total_ms=int((time.monotonic() - started) * 1000), status="error", error=type(exc).__name__, prompt=messages)
+        except Exception:
+            pass
         logger.warning("model call to %s failed: %s: %s", endpoint, type(exc).__name__, exc)
         return None
 
@@ -336,23 +363,70 @@ def _model_request(messages: list[dict[str, Any]], image_paths: list[Path] | Non
 def stream_model(messages: list[dict[str, Any]], image_paths: list[Path] | None = None):
     if not model_configured():
         raise RuntimeError("model is not configured")
-    endpoint, headers, body = _model_request(messages, image_paths, stream=True)
-    timeout = httpx.Timeout(connect=10.0, read=model_timeout(), write=30.0, pool=10.0)
-    with httpx.stream("POST", endpoint, headers=headers, json=body, timeout=timeout) as response:
-        response.raise_for_status()
-        for line in response.iter_lines():
-            if not line.startswith("data:"):
-                continue
-            data = line[5:].strip()
-            if data == "[DONE]":
-                return
-            try:
-                choice = (json.loads(data).get("choices") or [{}])[0]
-            except (ValueError, TypeError):
-                continue
-            delta = (choice.get("delta") or {}).get("content")
-            if delta:
-                yield delta
+    started = time.monotonic()
+    endpoint = "(unknown)"
+    model = os.getenv("OPENAI_MODEL", "unknown")
+    status = "error"
+    error_type = None
+    usage: dict[str, Any] | None = None
+    ttft_ms: int | None = None
+    completion_parts: list[str] = []
+    try:
+        endpoint, headers, body = _model_request(messages, image_paths, stream=True)
+        model = str(body.get("model") or "unknown")
+        timeout = httpx.Timeout(connect=10.0, read=model_timeout(), write=30.0, pool=10.0)
+        with httpx.stream("POST", endpoint, headers=headers, json=body, timeout=timeout) as response:
+            response.raise_for_status()
+            for line in response.iter_lines():
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    status = "ok"
+                    return
+                try:
+                    payload = json.loads(data)
+                except (ValueError, TypeError):
+                    continue
+                if not isinstance(payload, dict):
+                    continue
+                chunk_usage = payload.get("usage")
+                if isinstance(chunk_usage, dict):
+                    usage = chunk_usage
+                choices = payload.get("choices") or [{}]
+                if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+                    continue
+                delta_payload = choices[0].get("delta") or {}
+                if not isinstance(delta_payload, dict):
+                    continue
+                delta = delta_payload.get("content")
+                if delta:
+                    if ttft_ms is None:
+                        ttft_ms = max(0, int((time.monotonic() - started) * 1000))
+                    completion_parts.append(delta)
+                    yield delta
+        status = "ok"
+    except Exception as exc:
+        error_type = type(exc).__name__
+        raise
+    finally:
+        try:
+            from app.services.metrics import record_llm_call
+
+            record_llm_call(
+                model=model,
+                purpose="chat",
+                prompt_tokens=usage.get("prompt_tokens") if usage else None,
+                completion_tokens=usage.get("completion_tokens") if usage else None,
+                ttft_ms=ttft_ms,
+                total_ms=max(0, int((time.monotonic() - started) * 1000)),
+                status=status,
+                error=error_type,
+                prompt=messages,
+                completion="".join(completion_parts),
+            )
+        except Exception as metrics_exc:  # streaming metrics must not break a response
+            logger.warning("stream model metric dispatch failed (%s)", type(metrics_exc).__name__)
 
 
 def sse(event: str, data: dict[str, Any]) -> str:

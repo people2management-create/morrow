@@ -53,6 +53,8 @@ def test_health_adds_only_safe_rag_state_and_does_not_call_provider(monkeypatch)
     monkeypatch.setenv("EMBEDDINGS_API_KEY", "not-for-health")
     monkeypatch.delenv("MODEL_PROVIDER_NAME", raising=False)
     monkeypatch.setattr(system_routes, "vector_store_available", lambda: True)
+    monkeypatch.setattr(system_routes, "model_configured", lambda: True)
+    monkeypatch.setattr(system_routes.search_providers, "selected_providers", lambda: [])
     monkeypatch.setattr(system_routes, "circuit_state", lambda: "half_open")
 
     def unexpected_provider_call(*args, **kwargs):
@@ -61,13 +63,15 @@ def test_health_adds_only_safe_rag_state_and_does_not_call_provider(monkeypatch)
     monkeypatch.setattr(embeddings.httpx, "post", unexpected_provider_call)
     payload = system_routes.health()
 
-    assert payload["vector_store"] == {"available": True}
-    assert payload["embeddings"] == {"configured": True, "circuit": "half_open"}
+    assert payload == {
+        "model_reachable": True,
+        "search_reachable": False,
+        "embeddings_reachable": True,
+        "vector_store_available": True,
+    }
     assert endpoint not in repr(payload)
     assert "not-for-health" not in repr(payload)
-    assert not {"url", "model_path", "document_count", "chunk_count"} & set(payload)
-    assert set(payload["vector_store"]) == {"available"}
-    assert set(payload["embeddings"]) == {"configured", "circuit"}
+    assert all(isinstance(value, bool) for value in payload.values())
 
 
 def test_unconfigured_embedding_state_is_disabled(monkeypatch):

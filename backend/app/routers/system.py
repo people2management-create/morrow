@@ -9,19 +9,18 @@ from app import config
 from app.services.embeddings import circuit_state
 from app.services.rag import delete_user_vectors, vector_store_available
 from app.services.memory_index import delete_user_memory_vectors
+import search_providers
 
 router = APIRouter()
 
 @router.get("/api/health")
 def health() -> dict[str, Any]:
-    is_mock = os.getenv("MODEL_PROVIDER_MOCK", "").lower() in {"1", "true", "yes"}
-    configured = model_configured()
-    embeddings_configured = bool(config.embeddings_api_base())
-    google_configured = all(os.getenv(name) for name in ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REDIRECT_URI", "GOOGLE_TOKEN_ENCRYPTION_KEY"))
-    return {"status": "ok", "service": "personal-agent-mvp", "model_configured": configured, "google_calendar_configured": google_configured,
-            "image_generation_configured": bool(os.getenv("IMAGE_API_KEY")), "provider_name": os.getenv("MODEL_PROVIDER_NAME", "로컬 모의 API" if is_mock else "OpenAI 호환 API" if configured else "내장 데모 응답"), "is_mock": is_mock,
-            "vector_store": {"available": vector_store_available()},
-            "embeddings": {"configured": embeddings_configured, "circuit": circuit_state()}}
+    return {
+        "model_reachable": bool(model_configured()),
+        "search_reachable": bool(search_providers.selected_providers()),
+        "embeddings_reachable": bool(config.embeddings_api_base()) and circuit_state() not in {"open", "disabled"},
+        "vector_store_available": bool(vector_store_available()),
+    }
 
 @router.post("/api/orchestrator/run")
 def orchestrate_task(payload: OrchestratorInput, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
