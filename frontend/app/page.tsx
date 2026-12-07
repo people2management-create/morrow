@@ -3,6 +3,7 @@
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, ArrowUp, Brain, CalendarDays, Check, Code2, Image, LockKeyhole, MessageSquareText, Paperclip, Plus, Search, Settings2, Sparkles, X, type LucideIcon } from "lucide-react";
 import AgentWorkspace from "./AgentWorkspace";
+import CodeApprovalPreview from "./CodeApprovalPreview";
 import {
   api, fetchImage, streamApi, Approval, AuditItem, CalendarEvent, ClearEvent, Conversation, ConversationSearchResult, DocumentItem, formatBytes,
   formatDate, GeneratedImage, ImageModelInfo, ImageModelList, imageModelLabel, IMAGE_MODEL_STORAGE_KEY, Integration, Memory, Message, OrchestratorAgentId, OrchestratorRun, User,
@@ -143,6 +144,7 @@ function ApprovalCard({ item, onDecision }: { item: Approval; onDecision: (id: s
       {item.kind === "image.generate" && payload.model && <div><span>모델</span><strong>{payload.model}</strong></div>}
       {item.kind === "image.generate" && payload.size && <div><span>크기</span><strong>{payload.size}</strong></div>}
     </div>
+    {item.kind === "code.run" && <CodeApprovalPreview preview={payload as { language?: string; code_hash?: string; code_preview?: string; limits?: { timeout_s?: number; memory?: string; network?: string }; influenced_by_untrusted?: boolean }} />}
     <div className="approval-boundary"><span className="info-mark">i</span><span>승인 ID: <code>{item.id}</code>{payload.destination && <> · 전달처: {payload.destination}</>} {payload.reversible !== undefined && <>· 되돌릴 수 있음: {payload.reversible ? "예" : "아니오"}</>}</span></div>
     {item.influenced_by_untrusted && <div className="approval-boundary"><span className="info-mark">!</span><span><strong>외부 콘텐츠의 영향 가능성</strong> · 외부에서 가져온 내용이 이 요청에 영향을 줬을 수 있습니다. 승인 전에 내용을 한 번 더 확인해 주세요.</span></div>}
     {displayStatus === "pending" && <p className="approval-state-note">남은 시간: {remainingLabel}{item.expires_at && <> · 만료 시각 {formatDate(item.expires_at, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</>}</p>}

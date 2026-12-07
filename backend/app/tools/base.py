@@ -6,7 +6,7 @@ from typing import Any, Callable, Literal, Type
 
 from pydantic import BaseModel
 
-ToolRisk = Literal["read", "write", "external"]
+ToolRisk = Literal["read", "write", "external", "execute"]
 ToolHandler = Callable[["ToolContext", dict[str, Any]], "ToolResult"]
 
 
@@ -59,7 +59,7 @@ class ToolRegistry:
             raise ValueError("도구 이름 형식이 올바르지 않습니다.")
         if tool.name in self._tools:
             raise ValueError(f"중복된 도구입니다: {tool.name}")
-        if tool.risk not in {"read", "write", "external"}:
+        if tool.risk not in {"read", "write", "external", "execute"}:
             raise ValueError("도구 위험 등급이 올바르지 않습니다.")
         schema = tool.parameters
         if not isinstance(schema, dict) or schema.get("type") != "object":

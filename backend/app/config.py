@@ -310,3 +310,49 @@ def agent_verify_mode() -> str:
     """Answer verification is opt-in; unknown settings fail closed."""
     value = os.getenv("AGENT_VERIFY", "off").strip().lower()
     return value if value in {"off", "shadow", "on"} else "off"
+
+
+# --- Track P1-7: code execution sandbox ---
+def sandbox_enabled() -> bool:
+    return os.getenv("SANDBOX_ENABLED", "false").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def sandbox_auto_run() -> bool:
+    return os.getenv("SANDBOX_AUTO_RUN", "false").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def sandbox_network() -> str:
+    return os.getenv("SANDBOX_NETWORK", "none").strip().lower() or "none"
+
+
+def sandbox_image(language: str) -> str:
+    key = "SANDBOX_IMAGE_NODE" if language == "javascript" else "SANDBOX_IMAGE"
+    return os.getenv(key, "node:22-slim" if language == "javascript" else "python:3.12-slim").strip()
+
+
+def sandbox_memory() -> str:
+    return os.getenv("SANDBOX_MEMORY", "512m").strip() or "512m"
+
+
+def sandbox_cpus() -> str:
+    return os.getenv("SANDBOX_CPUS", "1").strip() or "1"
+
+
+def sandbox_pids_limit() -> int:
+    return _bounded_int("SANDBOX_PIDS_LIMIT", 128, 16, 1024)
+
+
+def sandbox_timeout() -> float:
+    return _bounded_float("SANDBOX_TIMEOUT", 30.0, 0.1, 60.0)
+
+
+def sandbox_output_bytes() -> int:
+    return _bounded_int("SANDBOX_OUTPUT_BYTES", 1024 * 1024, 1024, 8 * 1024 * 1024)
+
+
+def sandbox_max_concurrent() -> int:
+    return _bounded_int("SANDBOX_MAX_CONCURRENT", 1, 1, 8)
+
+
+def sandbox_pull() -> bool:
+    return os.getenv("SANDBOX_PULL", "false").strip().lower() in {"1", "true", "yes", "on"}
