@@ -17,6 +17,7 @@ from app.shared import *
 from app.services.agent_loop import run_agent_loop
 from app.services.memory_search import record_memory_usage, recent_active_memories, search_memories
 from app.services.rag import search_documents
+from app.services.untrusted import detect as detect_untrusted
 from app.services.untrusted import wrap as wrap_untrusted
 from app.tools.base import ToolContext
 
@@ -110,6 +111,50 @@ def _document_context(items: list[dict[str, Any]]) -> str:
     return "\n\n".join(parts)
 
 
+def _audit_chat_injections(
+    user_id: str,
+    conversation_id: str,
+    sources: list[dict[str, Any]],
+    document_items: list[dict[str, Any]],
+    audited_kinds: set[str],
+) -> None:
+    findings: dict[str, list[str]] = {}
+
+    def inspect(source_kind: str, source: dict[str, Any], text: str) -> None:
+        patterns = detect_untrusted(text)
+        if not patterns:
+            return
+        source["suspected_injection"] = True
+        names = findings.setdefault(source_kind, [])
+        names.extend(pattern for pattern in patterns if pattern not in names)
+
+    for source in sources:
+        if source.get("kind") == "web":
+            snippet = source.get("snippet")
+            if isinstance(snippet, str):
+                inspect("web", source, snippet)
+    for item in document_items:
+        source = item.get("source")
+        text = item.get("content")
+        if isinstance(source, dict) and source.get("kind") == "document" and isinstance(text, str):
+            inspect("document", source, text)
+
+    for source_kind, patterns in findings.items():
+        if source_kind in audited_kinds:
+            continue
+        audited_kinds.add(source_kind)
+        try:
+            with get_db() as conn:
+                audit(conn, user_id, "injection_suspected", {
+                    "conversation_id": conversation_id,
+                    "source_kind": source_kind,
+                    "patterns": patterns,
+                    "path": "chat",
+                })
+        except Exception as exc:  # audit failures must not interrupt a chat turn
+            logger.warning("could not write chat injection audit entry: %s", type(exc).__name__)
+
+
 def prepare_chat(payload: ChatInput, user: dict[str, Any], *, legacy_search: bool = True) -> dict[str, Any]:
     conversation_id = payload.conversation_id or secrets.token_hex(16)
     docs: list[sqlite3.Row] = []
@@ -135,6 +180,8 @@ def prepare_chat(payload: ChatInput, user: dict[str, Any], *, legacy_search: boo
     sources = [*web_sources, *doc_sources]
     for index, source in enumerate(sources, 1):
         source["index"] = index
+    injection_audited_kinds: set[str] = set()
+    _audit_chat_injections(str(user["id"]), conversation_id, sources, doc_items, injection_audited_kinds)
 
     memory_context = ""
     memory_ids: list[str] = []
@@ -158,7 +205,7 @@ def prepare_chat(payload: ChatInput, user: dict[str, Any], *, legacy_search: boo
         "search_results": search_results, "document_hits": document_hits, "document_items": doc_items,
         "memory_context": memory_context, "memory_ids": memory_ids, "raw_content": payload.content,
         "user_id": str(user["id"]), "messages": messages, "untrusted_seen": bool(source_context or doc_context),
-        "source_message_id": source_message_id,
+        "source_message_id": source_message_id, "_injection_audited_kinds": injection_audited_kinds,
     }
 
 
@@ -174,6 +221,10 @@ def prepare_legacy_fallback(ctx: dict[str, Any], payload: ChatInput) -> None:
     ctx["sources"] = [*web_sources, *doc_sources]
     for index, source in enumerate(ctx["sources"], 1):
         source["index"] = index
+    _audit_chat_injections(
+        ctx["user_id"], ctx["conversation_id"], ctx["sources"], doc_items,
+        ctx.setdefault("_injection_audited_kinds", set()),
+    )
     source_context = _wrapped_source_context(ctx["sources"])
     doc_context = _document_context(doc_items)
     user_message = ctx["raw_content"]
