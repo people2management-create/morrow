@@ -143,6 +143,9 @@ def embed_texts(
         connect=min(1.0, timeout_seconds),
         read=timeout_seconds,
     )
+    started = time.monotonic()
+    status = "error"
+    error = None
     try:
         response = httpx.post(
             endpoint,
@@ -164,8 +167,23 @@ def embed_texts(
                 raise ValueError("embedding 차원 또는 값이 올바르지 않습니다")
             normalized.append(values)
         _breaker.record_success()
+        status = "ok"
         return normalized
     except Exception as exc:
         _breaker.record_failure()
+        error = type(exc).__name__
         logger.warning("embedding provider unavailable; using FTS5 only (%s)", type(exc).__name__)
         return None
+    finally:
+        try:
+            from app.services.metrics import record_embedding_call
+
+            record_embedding_call(
+                model=config.embeddings_model(),
+                purpose=purpose,
+                total_ms=int((time.monotonic() - started) * 1000),
+                status=status,
+                error=error,
+            )
+        except Exception as exc:
+            logger.warning("observability metric dispatch failed (%s)", type(exc).__name__)

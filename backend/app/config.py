@@ -285,3 +285,9 @@ def approval_ttl_minutes() -> int:
     if value < 0:
         return 1440
     return min(10080, value)
+
+
+# --- observability ---
+def observability_enabled() -> bool:
+    """Best-effort aggregate telemetry is enabled unless explicitly disabled."""
+    return os.getenv("OBSERVABILITY_ENABLED", "1").strip().lower() not in {"0", "false", "no", "off"}

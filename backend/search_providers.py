@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from typing import Any, Callable
 from urllib.parse import unquote, urlencode, urlsplit
@@ -167,6 +168,32 @@ def merge_results(per_provider: list[list[Result]], limit: int) -> list[Result]:
     return merged
 
 
+def _run_provider_timed(name: str, query: str, limit: int, timeout: float) -> list[Result]:
+    started = time.monotonic()
+    status = "error"
+    error = None
+    try:
+        provider = _instant if name == "instant" else PROVIDERS[name]
+        results = provider(query, limit, timeout)
+        status = "ok"
+        return results
+    except Exception as exc:
+        error = type(exc).__name__
+        raise
+    finally:
+        try:
+            from app.services.metrics import record_search_provider
+
+            record_search_provider(
+                provider=name,
+                total_ms=int((time.monotonic() - started) * 1000),
+                status=status,
+                error=error,
+            )
+        except Exception as exc:
+            logger.warning("search metric dispatch failed (%s)", type(exc).__name__)
+
+
 def search(query: str) -> list[Result]:
     query = query.strip()
     if not query:
@@ -176,7 +203,7 @@ def search(query: str) -> list[Result]:
     per_provider: list[list[Result]] = []
     if names:
         pool = ThreadPoolExecutor(max_workers=len(names), thread_name_prefix="search")
-        futures = {name: pool.submit(PROVIDERS[name], query, limit, timeout) for name in names}
+        futures = {name: pool.submit(_run_provider_timed, name, query, limit, timeout) for name in names}
         for name, future in futures.items():
             try:
                 per_provider.append(future.result(timeout=timeout + 2))
@@ -188,7 +215,7 @@ def search(query: str) -> list[Result]:
     merged = merge_results(per_provider, limit)
     if not merged and "instant" not in names:
         try:
-            merged = _instant(query, limit, timeout)
+            merged = _run_provider_timed("instant", query, limit, timeout)
         except Exception as exc:
             logger.warning("instant-answer fallback failed: %s: %s", type(exc).__name__, exc)
     return merged

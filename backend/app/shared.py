@@ -10,6 +10,7 @@ import os
 import re
 import secrets
 import sqlite3
+import time
 import zipfile
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
@@ -298,18 +299,57 @@ def is_search_request(text: str) -> bool:
 def search_web(query: str) -> list[dict[str, str]]:
     return search_providers.search(query)
 
-def call_model(messages: list[dict[str, Any]], image_paths: list[Path] | None = None) -> str | None:
+def call_model(
+    messages: list[dict[str, Any]],
+    image_paths: list[Path] | None = None,
+    *,
+    purpose: str = "chat",
+    user_id: str | None = None,
+    conversation_id: str | None = None,
+) -> str | None:
     if not model_configured():
         return None
     endpoint = "(unknown)"
+    started = time.monotonic()
+    status = "error"
+    error = None
+    prompt_tokens = completion_tokens = None
+    model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
     try:
         endpoint, headers, body = _model_request(messages, image_paths)
+        model = str(body.get("model") or model)
         response = httpx.post(endpoint, headers=headers, json=body, timeout=model_timeout())
         response.raise_for_status()
-        return response.json()["choices"][0]["message"]["content"]
+        payload = response.json()
+        usage = payload.get("usage") if isinstance(payload, dict) else None
+        if isinstance(usage, dict):
+            prompt_tokens = usage.get("prompt_tokens")
+            completion_tokens = usage.get("completion_tokens")
+        answer = payload["choices"][0]["message"]["content"]
+        status = "ok"
+        return answer
     except Exception as exc:
         logger.warning("model call to %s failed: %s: %s", endpoint, type(exc).__name__, exc)
+        error = type(exc).__name__
         return None
+    finally:
+        try:
+            from app.services.metrics import record_llm_call
+
+            record_llm_call(
+                model=model,
+                purpose=purpose,
+                messages=messages,
+                user_id=user_id,
+                conversation_id=conversation_id,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                total_ms=int((time.monotonic() - started) * 1000),
+                status=status,
+                error=error,
+            )
+        except Exception as exc:
+            logger.warning("observability metric dispatch failed (%s)", type(exc).__name__)
 
 
 def _model_request(messages: list[dict[str, Any]], image_paths: list[Path] | None = None, stream: bool = False) -> tuple[str, dict[str, str], dict[str, Any]]:
@@ -333,26 +373,74 @@ def _model_request(messages: list[dict[str, Any]], image_paths: list[Path] | Non
     return endpoint, headers, body
 
 
-def stream_model(messages: list[dict[str, Any]], image_paths: list[Path] | None = None):
+def stream_model(
+    messages: list[dict[str, Any]],
+    image_paths: list[Path] | None = None,
+    *,
+    purpose: str = "chat",
+    user_id: str | None = None,
+    conversation_id: str | None = None,
+):
     if not model_configured():
         raise RuntimeError("model is not configured")
-    endpoint, headers, body = _model_request(messages, image_paths, stream=True)
-    timeout = httpx.Timeout(connect=10.0, read=model_timeout(), write=30.0, pool=10.0)
-    with httpx.stream("POST", endpoint, headers=headers, json=body, timeout=timeout) as response:
-        response.raise_for_status()
-        for line in response.iter_lines():
-            if not line.startswith("data:"):
-                continue
-            data = line[5:].strip()
-            if data == "[DONE]":
-                return
-            try:
-                choice = (json.loads(data).get("choices") or [{}])[0]
-            except (ValueError, TypeError):
-                continue
-            delta = (choice.get("delta") or {}).get("content")
-            if delta:
-                yield delta
+    started = time.monotonic()
+    ttft_ms = None
+    status = "error"
+    error = None
+    prompt_tokens = completion_tokens = None
+    model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+    try:
+        endpoint, headers, body = _model_request(messages, image_paths, stream=True)
+        model = str(body.get("model") or model)
+        timeout = httpx.Timeout(connect=10.0, read=model_timeout(), write=30.0, pool=10.0)
+        with httpx.stream("POST", endpoint, headers=headers, json=body, timeout=timeout) as response:
+            response.raise_for_status()
+            for line in response.iter_lines():
+                if not line.startswith("data:"):
+                    continue
+                data = line[5:].strip()
+                if data == "[DONE]":
+                    break
+                try:
+                    payload = json.loads(data)
+                except (ValueError, TypeError):
+                    continue
+                usage = payload.get("usage") if isinstance(payload, dict) else None
+                if isinstance(usage, dict):
+                    prompt_tokens = usage.get("prompt_tokens", prompt_tokens)
+                    completion_tokens = usage.get("completion_tokens", completion_tokens)
+                choice = (payload.get("choices") or [{}])[0]
+                delta = (choice.get("delta") or {}).get("content")
+                if delta:
+                    if ttft_ms is None:
+                        ttft_ms = int((time.monotonic() - started) * 1000)
+                    yield delta
+        status = "ok"
+    except GeneratorExit:
+        status = "cancelled"
+        raise
+    except Exception as exc:
+        error = type(exc).__name__
+        raise
+    finally:
+        try:
+            from app.services.metrics import record_llm_call
+
+            record_llm_call(
+                model=model,
+                purpose=purpose,
+                messages=messages,
+                user_id=user_id,
+                conversation_id=conversation_id,
+                prompt_tokens=prompt_tokens,
+                completion_tokens=completion_tokens,
+                ttft_ms=ttft_ms,
+                total_ms=int((time.monotonic() - started) * 1000),
+                status=status,
+                error=error,
+            )
+        except Exception as exc:
+            logger.warning("observability metric dispatch failed (%s)", type(exc).__name__)
 
 
 def sse(event: str, data: dict[str, Any]) -> str:

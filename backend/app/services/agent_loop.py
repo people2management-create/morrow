@@ -15,6 +15,7 @@ import httpx
 from app import config
 from app.shared import _model_request, audit
 from app.database import get_db
+from app.services.metrics import record_llm_call
 from app.services.untrusted import detect as detect_injection
 from app.services.untrusted import source_for_tool, source_kind_for_tool, text_leaves, wrap_value
 from app.tools.base import ToolContext, ToolRegistry, ToolResult
@@ -122,6 +123,7 @@ def _audit(user_id: str, action: str, details: dict[str, Any]) -> None:
 def _stream_response_events(response: httpx.Response) -> Iterator[dict[str, Any]]:
     content_parts: list[str] = []
     calls: dict[int, dict[str, Any]] = {}
+    usage: dict[str, Any] | None = None
     pending_prefix = ""
     streaming_content = False
     for line in response.iter_lines():
@@ -131,7 +133,10 @@ def _stream_response_events(response: httpx.Response) -> Iterator[dict[str, Any]
         if raw == "[DONE]":
             break
         try:
-            choice = (json.loads(raw).get("choices") or [{}])[0]
+            payload = json.loads(raw)
+            if isinstance(payload.get("usage"), dict):
+                usage = payload["usage"]
+            choice = (payload.get("choices") or [{}])[0]
         except (ValueError, TypeError, AttributeError):
             continue
         delta = choice.get("delta") or {}
@@ -169,6 +174,7 @@ def _stream_response_events(response: httpx.Response) -> Iterator[dict[str, Any]
             "content": "".join(content_parts),
             "content_chunks": content_parts,
             "tool_calls": [calls[index] for index in sorted(calls)],
+            "usage": usage,
         },
     }
 
@@ -189,29 +195,64 @@ def _request_completion(
     stream: bool,
     allow_tools: bool = True,
     image_paths: list[Path] | None = None,
+    purpose: str = "agent",
+    user_id: str | None = None,
+    conversation_id: str | None = None,
 ) -> dict[str, Any]:
-    endpoint, headers, body = _model_request(messages, image_paths)
-    if allow_tools:
-        body["tools"] = registry.openai_tools()
-        body["tool_choice"] = "auto"
-    else:
-        body.pop("tools", None)
-        body.pop("tool_choice", None)
-    body["stream"] = stream
-    if stream:
-        with client.stream("POST", endpoint, headers=headers, json=body) as response:
+    started = time.monotonic()
+    status = "error"
+    error = None
+    prompt_tokens = completion_tokens = None
+    model = "unknown"
+    try:
+        endpoint, headers, body = _model_request(messages, image_paths)
+        model = str(body.get("model") or model)
+        if allow_tools:
+            body["tools"] = registry.openai_tools()
+            body["tool_choice"] = "auto"
+        else:
+            body.pop("tools", None)
+            body.pop("tool_choice", None)
+        body["stream"] = stream
+        if stream:
+            with client.stream("POST", endpoint, headers=headers, json=body) as response:
+                response.raise_for_status()
+                result = _parse_stream_response(response)
+        else:
+            response = client.post(endpoint, headers=headers, json=body)
             response.raise_for_status()
-            return _parse_stream_response(response)
-    response = client.post(endpoint, headers=headers, json=body)
-    response.raise_for_status()
-    payload = response.json()
-    choice = (payload.get("choices") or [{}])[0]
-    message = choice.get("message") or {}
-    return {
-        "content": message.get("content") or "",
-        "content_chunks": [],
-        "tool_calls": message.get("tool_calls") or [],
-    }
+            payload = response.json()
+            choice = (payload.get("choices") or [{}])[0]
+            message = choice.get("message") or {}
+            usage = payload.get("usage") if isinstance(payload, dict) else None
+            result = {
+                "content": message.get("content") or "",
+                "content_chunks": [],
+                "tool_calls": message.get("tool_calls") or [],
+                "usage": usage if isinstance(usage, dict) else None,
+            }
+        usage = result.get("usage")
+        if isinstance(usage, dict):
+            prompt_tokens = usage.get("prompt_tokens")
+            completion_tokens = usage.get("completion_tokens")
+        status = "ok"
+        return result
+    except Exception as exc:
+        error = type(exc).__name__
+        raise
+    finally:
+        record_llm_call(
+            model=model,
+            purpose=purpose,
+            messages=messages,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            total_ms=int((time.monotonic() - started) * 1000),
+            status=status,
+            error=error,
+        )
 
 
 def _request_stream_completion(
@@ -221,18 +262,58 @@ def _request_stream_completion(
     *,
     allow_tools: bool = True,
     image_paths: list[Path] | None = None,
+    purpose: str = "agent",
+    user_id: str | None = None,
+    conversation_id: str | None = None,
 ) -> Iterator[dict[str, Any]]:
-    endpoint, headers, body = _model_request(messages, image_paths)
-    if allow_tools:
-        body["tools"] = registry.openai_tools()
-        body["tool_choice"] = "auto"
-    else:
-        body.pop("tools", None)
-        body.pop("tool_choice", None)
-    body["stream"] = True
-    with client.stream("POST", endpoint, headers=headers, json=body) as response:
-        response.raise_for_status()
-        yield from _stream_response_events(response)
+    started = time.monotonic()
+    ttft_ms = None
+    status = "error"
+    error = None
+    prompt_tokens = completion_tokens = None
+    model = "unknown"
+    try:
+        endpoint, headers, body = _model_request(messages, image_paths)
+        model = str(body.get("model") or model)
+        if allow_tools:
+            body["tools"] = registry.openai_tools()
+            body["tool_choice"] = "auto"
+        else:
+            body.pop("tools", None)
+            body.pop("tool_choice", None)
+        body["stream"] = True
+        with client.stream("POST", endpoint, headers=headers, json=body) as response:
+            response.raise_for_status()
+            for event in _stream_response_events(response):
+                if event.get("event") == "delta" and ttft_ms is None:
+                    ttft_ms = int((time.monotonic() - started) * 1000)
+                elif event.get("event") == "complete":
+                    usage = (event.get("response") or {}).get("usage")
+                    if isinstance(usage, dict):
+                        prompt_tokens = usage.get("prompt_tokens")
+                        completion_tokens = usage.get("completion_tokens")
+                yield event
+        status = "ok"
+    except GeneratorExit:
+        status = "cancelled"
+        raise
+    except Exception as exc:
+        error = type(exc).__name__
+        raise
+    finally:
+        record_llm_call(
+            model=model,
+            purpose=purpose,
+            messages=messages,
+            user_id=user_id,
+            conversation_id=conversation_id,
+            prompt_tokens=prompt_tokens,
+            completion_tokens=completion_tokens,
+            ttft_ms=ttft_ms,
+            total_ms=int((time.monotonic() - started) * 1000),
+            status=status,
+            error=error,
+        )
 
 
 def _decode_text_tool_call(content: str, registry: ToolRegistry) -> list[dict[str, Any]]:
@@ -374,6 +455,9 @@ def run_agent_loop(
                             selected_registry,
                             allow_tools=allow_tools,
                             image_paths=image_paths if tool_steps == 0 else None,
+                            purpose="agent",
+                            user_id=ctx.user_id,
+                            conversation_id=ctx.conversation_id,
                         ):
                             if stream_event.get("event") == "delta":
                                 round_emitted_delta = True
@@ -388,6 +472,9 @@ def run_agent_loop(
                             stream=False,
                             allow_tools=allow_tools,
                             image_paths=image_paths if tool_steps == 0 else None,
+                            purpose="agent",
+                            user_id=ctx.user_id,
+                            conversation_id=ctx.conversation_id,
                         )
                 except Exception as exc:
                     logger.warning("native tool calling failed: %s", type(exc).__name__)
@@ -430,6 +517,9 @@ def run_agent_loop(
                                 selected_registry,
                                 stream=False,
                                 allow_tools=False,
+                                purpose="agent_final_retry",
+                                user_id=ctx.user_id,
+                                conversation_id=ctx.conversation_id,
                             )
                             retry_content = retry_response.get("content")
                             answer = strip_tool_call_markup(retry_content if isinstance(retry_content, str) else "")

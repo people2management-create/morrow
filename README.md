@@ -261,6 +261,17 @@ export GOOGLE_TOKEN_ENCRYPTION_KEY="$(.venv/bin/python -c 'from cryptography.fer
 
 회로가 열린 동안 하이브리드 검색 대신 FTS5만 쓰는 것은 의도된 B9 동작입니다. 운영자는 `EMBEDDINGS_BREAKER_SECONDS`(기본 60초)와 `EMBEDDINGS_BREAKER_FAILURES`(기본 2회)로 회로 설정을 조정할 수 있습니다.
 
+### P1-5: 관측·평가
+
+`OBSERVABILITY_ENABLED=1`(기본값)은 모델·임베딩·검색 제공자의 지연과 성공/실패, 토큰 사용량, 기존 `tool_calls`의 성공률을 기록합니다. `GET /api/health`는 모델·검색·임베딩·벡터 저장소의 도달 가능 여부만 boolean으로 반환하며, 관리자 전용 `GET /api/admin/metrics?range=7d`는 `1d`, `7d`, `30d` 기간의 집계만 제공합니다. 지표 기록 실패는 요청을 중단하지 않습니다. 프롬프트·검색 질의 원문은 저장하지 않으며, 모델 입력은 해시와 문자 수만 기록합니다.
+
+합성 한국어 골든셋(일정·검색·문서 QA·기억·인젝션 거부, 50개)은 외부 데이터나 개인 정보를 포함하지 않습니다. 수동 평가를 실행하면 설정된 OpenAI 호환 모델 API에 케이스별 요청을 보내므로 제공자 비용과 사용 정책을 확인하세요. 백엔드 디렉터리에서 실행하며 요약과 항목별 CSV는 `evals/out/`에 저장됩니다.
+
+```bash
+cd backend
+python -m evals.run --model "$OPENAI_MODEL" --csv evals/out/p1-5-results.csv
+```
+
 ### Memory 2.0 (G1)
 
 채팅은 질문과 관련된 활성 기억을 최대 `MEMORY_TOP_K`개(기본 5개)만 문맥에 넣습니다. FTS5와 선택적 벡터 검색을 RRF로 결합하며, 검색 결과가 없을 때 최근 활성 기억 폴백은 기본적으로 꺼져 있습니다(`MEMORY_FALLBACK_RECENT=0`, 범위 0–100). 임베딩이 꺼져 FTS5만 사용하는 환경에서는 검색 결과가 비기 쉬우므로, 최근 기억 폴백이 필요하면 `MEMORY_FALLBACK_RECENT=3`–`5`를 고려하세요. `proposed`와 `archived` 상태의 기억은 채팅 주입과 읽기 도구 검색에서 제외됩니다. 임베딩 endpoint가 없거나 서킷이 열려 있으면 외부 호출 없이 FTS5를 사용합니다. 누락된 활성 기억 벡터는 `MEMORY_BACKFILL_LIMIT`(기본 200개)씩 채웁니다.
