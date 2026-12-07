@@ -97,7 +97,7 @@ function ToolActivity({ events }: { events?: Message["tool_events"] }) {
   return <details className="tool-activity">
     <summary><span className="tool-activity-title">도구 사용</span><span className="tool-activity-count">{events.length}개</span></summary>
     <div className="tool-event-list">{events.map(event => <div className="tool-event" key={event.id}>
-      <div className="tool-event-heading"><strong>{toolLabel(event.name)}</strong><span className={`tool-event-status ${event.status === "approval_pending" ? "pending" : event.ok === false ? "error" : ""}`}>{event.status === "approval_pending" ? "승인 대기" : event.ok === false ? "확인 필요" : event.status === "running" ? "진행 중" : "완료"}</span></div>
+      <div className="tool-event-heading"><strong>{toolLabel(event.name)}</strong>{event.suspected_injection && <span className="tool-event-warning" role="status">외부 내용에 지시문 의심</span>}<span className={`tool-event-status ${event.status === "approval_pending" ? "pending" : event.ok === false ? "error" : ""}`}>{event.status === "approval_pending" ? "승인 대기" : event.ok === false ? "확인 필요" : event.status === "running" ? "진행 중" : "완료"}</span></div>
       {event.args_summary && <small>{event.args_summary}</small>}{event.summary && <p>{event.summary}</p>}
       {event.approval && <div className="tool-approval-safe"><span>승인 ID</span><code>{event.approval.approval_id}</code>{event.approval.kind && <span>종류: {event.approval.kind}</span>}</div>}
     </div>)}</div>

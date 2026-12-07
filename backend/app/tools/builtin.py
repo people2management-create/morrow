@@ -77,8 +77,14 @@ def _schema(model: type[BaseModel]) -> dict[str, Any]:
     return schema
 
 
-def _ok(content: Any, summary: str, sources: list[dict[str, Any]] | None = None) -> ToolResult:
-    return ToolResult(ok=True, content=content, summary=summary, sources=sources or [])
+def _ok(
+    content: Any,
+    summary: str,
+    sources: list[dict[str, Any]] | None = None,
+    *,
+    untrusted: bool = False,
+) -> ToolResult:
+    return ToolResult(ok=True, content=content, summary=summary, sources=sources or [], untrusted=untrusted)
 
 
 def _error(message: str, *, content: Any | None = None) -> ToolResult:
@@ -192,7 +198,7 @@ def _run_web_search(_: ToolContext, args: dict[str, Any]) -> ToolResult:
     results = search_web(str(args["query"]).strip())
     sources = [{"kind": "web", "title": row["title"], "url": row["url"], "snippet": row.get("snippet", "")} for row in results]
     content = [{"index": idx, **source} for idx, source in enumerate(sources, 1)]
-    return _ok(content, f"웹 검색 결과 {len(sources)}개를 찾았습니다." if sources else "웹 검색 결과가 없습니다.", sources)
+    return _ok(content, f"웹 검색 결과 {len(sources)}개를 찾았습니다." if sources else "웹 검색 결과가 없습니다.", sources, untrusted=True)
 
 
 def _run_read_document(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
@@ -225,13 +231,13 @@ def _run_read_document(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         if hits:
             return _ok(
                 {"document_id": row["id"], "file_name": row["file_name"], "mode": "matches", "matches": hits},
-                f"{row['file_name']}에서 관련 문단 {len(hits)}개를 찾았습니다.", sources,
+                f"{row['file_name']}에서 관련 문단 {len(hits)}개를 찾았습니다.", sources, untrusted=True,
             )
         state = str(row["index_status"] or "pending")
         note = "문서 색인이 아직 준비되지 않았습니다." if state in {"pending", "failed"} else "질문과 일치하는 문서 청크를 찾지 못했습니다."
         return _ok(
             {"document_id": row["id"], "file_name": row["file_name"], "mode": "matches", "matches": [], "index_status": state, "message": note},
-            note,
+            note, untrusted=True,
         )
 
     if len(text) <= config.rag_fulltext_max_chars():
@@ -244,7 +250,7 @@ def _run_read_document(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
             page_sources = [{"kind": "document", "index": 1, "document_id": row["id"], "title": row["file_name"], "page": None, "snippet": text[:700]}]
         return _ok(
             {"document_id": row["id"], "file_name": row["file_name"], "mode": "full_text", "text": text},
-            f"{row['file_name']} 문서 전문을 읽었습니다.", page_sources,
+            f"{row['file_name']} 문서 전문을 읽었습니다.", page_sources, untrusted=True,
         )
 
     try:
@@ -256,6 +262,7 @@ def _run_read_document(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         {"document_id": row["id"], "file_name": row["file_name"], "mode": "preview", "page_count": page_count, "preview": preview, "index_status": row["index_status"], "hint": "필요한 내용은 search_documents로 검색하거나 query를 지정해 다시 읽으세요."},
         f"{row['file_name']}은 긴 문서라 미리보기만 제공했습니다. 필요한 내용을 검색해 주세요.",
         [{"kind": "document", "index": 1, "document_id": row["id"], "title": row["file_name"], "page": None, "snippet": preview}],
+        untrusted=True,
     )
 
 
@@ -270,7 +277,7 @@ def _run_search_documents(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
             "kind": "document", "index": index, "document_id": hit["document_id"], "title": hit["title"],
             "page": hit["page"], "chunk_number": hit["chunk_number"], "snippet": hit["snippet"],
         })
-    return _ok(hits, f"문서에서 관련 청크 {len(hits)}개를 찾았습니다." if hits else "관련 문서 청크를 찾지 못했습니다.", sources)
+    return _ok(hits, f"문서에서 관련 청크 {len(hits)}개를 찾았습니다." if hits else "관련 문서 청크를 찾지 못했습니다.", sources, untrusted=True)
 
 
 def _run_list_memories(ctx: ToolContext, _: dict[str, Any]) -> ToolResult:
@@ -371,7 +378,7 @@ def _run_calendar_list(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     except (HTTPException, httpx.HTTPError, ValueError) as exc:
         detail = exc.detail if isinstance(exc, HTTPException) else "캘린더에 연결할 수 없습니다."
         return _error(str(detail))
-    return _ok(events, f"{len(events)}개 일정을 조회했습니다.")
+    return _ok(events, f"{len(events)}개 일정을 조회했습니다.", untrusted=True)
 
 
 def _run_current_time(_: ToolContext, __: dict[str, Any]) -> ToolResult:
