@@ -545,10 +545,6 @@ def test_r1_09_sse_order_and_tool_events_survive_message_reload(monkeypatch, tmp
     assert assistant["tool_events"][0]["status"] == "ok"
 
 
-@pytest.mark.xfail(
-    strict=False,
-    reason="알려진 결함: DELETE /api/conversations/{id}는 tool_calls를 남기고 approvals.conversation_id도 정리하지 않음. 별도 대화 삭제/보존 정책 PR에서 수정해야 함.",
-)
 def test_r1_10_deleting_conversation_cleans_tool_calls_and_approvals(monkeypatch, tmp_path):
     client = make_client(tmp_path, monkeypatch)
     headers = signup(client)

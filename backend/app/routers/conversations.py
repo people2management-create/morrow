@@ -68,6 +68,16 @@ def get_messages(conversation_id: str, user: dict[str, Any] = Depends(current_us
 def delete_conversation(conversation_id: str, user: dict[str, Any] = Depends(current_user)) -> dict[str, str]:
     with get_db() as conn:
         owned_conversation(conn, conversation_id, user["id"])
+        conn.execute("DELETE FROM tool_calls WHERE conversation_id=? AND user_id=?", (conversation_id, user["id"]))
+        conn.execute(
+            "DELETE FROM approvals WHERE conversation_id=? AND user_id=? "
+            "AND status IN ('pending','expired','rejected','failed')",
+            (conversation_id, user["id"]),
+        )
+        conn.execute(
+            "UPDATE approvals SET conversation_id=NULL WHERE conversation_id=? AND user_id=?",
+            (conversation_id, user["id"]),
+        )
         conn.execute("DELETE FROM conversations WHERE id=? AND user_id=?", (conversation_id, user["id"]))
         audit(conn, user["id"], "conversation.deleted", {"conversation_id": conversation_id})
     return {"status": "deleted"}
