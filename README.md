@@ -136,9 +136,16 @@ export OPENAI_TIMEOUT="120"
 | `AUTH_RATE_LIMIT_FAILURES` | `5` | IP + 정규화 이메일별 허용할 실패 횟수. |
 | `AUTH_RATE_LIMIT_WINDOW_SECONDS` | `600` | 슬라이딩 윈도 길이(초). |
 | `AUTH_LOCKOUT_SECONDS` | `900` | 제한 후 잠금 시간(초). |
-| `AUTH_TRUST_PROXY` | `0` | 기본은 직접 연결 IP만 사용합니다. 신뢰하는 프록시 뒤에서만 `1`로 설정하면 `X-Forwarded-For`의 첫 주소를 사용합니다. 프록시를 우회해 백엔드에 직접 연결할 수 없는지와 실제 전달 헤더를 먼저 확인하세요. |
+| `AUTH_TRUST_PROXY` | `0` | 기본은 직접 연결 IP만 사용합니다. 신뢰 프록시 뒤에서만 `1`로 설정하며, 전달 주소 선택은 아래 B13-ip 절을 따릅니다. |
+| `AUTH_TRUSTED_PROXY_HOPS` | `1` | `X-Forwarded-For`에서 오른쪽부터 선택할 신뢰 홉 수(1–5). 헤더가 없거나 홉 수보다 짧으면 직접 연결 주소를 씁니다. |
 | `SIGNUP_MODE` | `open` | `open`(기존 호환), `invite`(유효한 초대 필요), `closed`(가입 차단). 다른 값은 호환을 위해 `open`으로 처리합니다. |
 | `AUTH_ALLOW_BEARER` | `1` | 기존 Bearer 클라이언트 호환을 유지합니다. 쿠키 인증이 별도 검증되기 전에는 `1`을 유지하세요. |
+
+### Track B13-ip: 신뢰 프록시의 클라이언트 IP
+
+`AUTH_TRUST_PROXY=0`이면 기존처럼 직접 연결 주소만 사용합니다. `1`일 때만 `X-Forwarded-For`를 읽고, `AUTH_TRUSTED_PROXY_HOPS`번째 주소를 오른쪽에서 선택합니다(기본 1, 범위 1–5). 헤더가 없거나 체인이 설정한 홉 수보다 짧거나 선택된 값이 유효한 IP 형식이 아니면 직접 연결 주소로 되돌아갑니다. 키 형식은 계속 `ip|정규화 이메일`입니다.
+
+운영에서 신뢰를 켜기 전에는 활성 Caddy `reverse_proxy` 경로가 요청자가 보낸 `X-Forwarded-For` 값을 그대로 통과시키지 않고 신뢰할 수 있는 경로로 덮어쓰거나 정리하는지 확인하고, 백엔드에 프록시를 우회해 직접 접근할 수 없는지도 점검하세요. 위조된 선행 주소를 포함한 시험 요청으로 실제 전달 체인과 오른쪽부터의 홉 수가 예상과 일치하는지 확인합니다. 홉 수를 확신할 수 없으면 `AUTH_TRUST_PROXY=0`을 유지하세요. 이 설정 확인·활성화는 운영자가 수행합니다.
 
 `SIGNUP_MODE=invite`에서는 관리자만 `POST /api/admin/invites`로 초대를 만들 수 있습니다. 요청 본문은 `{}` 또는 `{"expires_in_seconds": 604800}`이며, 만료 시간은 60초부터 90일까지입니다. 반환된 코드는 한 번만 표시되고 DB에는 SHA-256 해시만 저장됩니다. 가입 요청은 `invite_code`를 포함하며, 만료·재사용된 코드는 거부됩니다. `POST /api/auth/password`는 `current_password`와 `new_password`(최소 8자)를 받고 현재 세션을 유지하면서 다른 세션을 폐기합니다. `POST /api/auth/logout-all`은 현재 세션을 포함한 모든 세션을 폐기합니다. 성공 및 비밀번호 변경 실패는 감사 로그에 기록됩니다.
 

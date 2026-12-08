@@ -16,6 +16,7 @@ from app.config import (
     auth_rate_limit_failures,
     auth_rate_limit_window_seconds,
     auth_trust_proxy,
+    auth_trusted_proxy_hops,
     signup_mode,
 )
 from app.shared import *
@@ -115,12 +116,17 @@ def _client_ip(request: Request) -> str:
     candidate = direct
     if auth_trust_proxy():
         forwarded = request.headers.get("x-forwarded-for", "")
-        if forwarded.strip():
-            candidate = forwarded.split(",", 1)[0].strip()
+        chain = [value.strip() for value in forwarded.split(",") if value.strip()]
+        trusted_hops = auth_trusted_proxy_hops()
+        if len(chain) >= trusted_hops:
+            candidate = chain[-trusted_hops]
     try:
         return ipaddress.ip_address(candidate).compressed
     except ValueError:
-        return (candidate or "unknown").strip().lower()[:128]
+        try:
+            return ipaddress.ip_address(direct).compressed
+        except ValueError:
+            return (direct or "unknown").strip().lower()[:128]
 
 
 def _rate_key(request: Request, email: str) -> str:

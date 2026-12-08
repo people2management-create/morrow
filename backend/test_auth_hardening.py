@@ -111,6 +111,7 @@ def test_rate_limiter_is_keyed_by_ip_and_normalized_email_and_uses_only_trusted_
     assert direct_key == "192.0.2.10|user@example.com"
 
     monkeypatch.setenv("AUTH_TRUST_PROXY", "1")
+    monkeypatch.setenv("AUTH_TRUSTED_PROXY_HOPS", "2")
     proxy_key = auth_routes._rate_key(request, "User@Example.com")
     assert proxy_key == "198.51.100.20|user@example.com"
     assert proxy_key != auth_routes._rate_key(request, "other@example.com")
