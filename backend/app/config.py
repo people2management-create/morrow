@@ -545,6 +545,14 @@ def sqlite_commit_retry_delay_ms() -> int:
     return _bounded_int("SQLITE_COMMIT_RETRY_DELAY_MS", 50, 1, 2000)
 
 
+def premigration_backup_keep() -> int:
+    """Number of agent pre-migration backups to retain; non-positive disables pruning."""
+    try:
+        return int(os.getenv("PREMIGRATION_BACKUP_KEEP", "2"))
+    except ValueError:
+        return 2
+
+
 # --- Track J3: RAG relatedness judge (shadow-only) ---
 def rag_judge_mode() -> str:
     """J3 never enforces judgments; an enforce request is downgraded to shadow."""
