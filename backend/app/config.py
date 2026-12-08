@@ -433,3 +433,28 @@ def scheduler_run_timeout_seconds() -> int:
 
 def scheduler_daily_max_runs() -> int:
     return _bounded_int("SCHEDULER_DAILY_MAX_RUNS", 20, 1, 1000)
+
+
+# --- Track J3: RAG relatedness judge (shadow-only) ---
+def rag_judge_mode() -> str:
+    """J3 never enforces judgments; an enforce request is downgraded to shadow."""
+    value = os.getenv("RAG_JUDGE_MODE", "off").strip().lower()
+    return "shadow" if value in {"shadow", "enforce"} else "off"
+
+
+def rag_judge_url() -> str | None:
+    value = os.getenv("RAG_JUDGE_URL", "").strip()
+    return value or None
+
+
+def rag_judge_model() -> str:
+    return os.getenv("RAG_JUDGE_MODEL", "clef-flash").strip() or "clef-flash"
+
+
+def rag_judge_api_key() -> str | None:
+    value = os.getenv("RAG_JUDGE_API_KEY", "").strip()
+    return value or None
+
+
+def rag_judge_timeout() -> float:
+    return _bounded_float("RAG_JUDGE_TIMEOUT", 5.0, 0.1, 30.0)

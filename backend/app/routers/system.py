@@ -15,12 +15,17 @@ router = APIRouter()
 
 @router.get("/api/health")
 def health() -> dict[str, Any]:
-    return {
+    summary: dict[str, Any] = {
         "model_reachable": bool(model_configured()),
         "search_reachable": bool(search_providers.selected_providers()),
         "embeddings_reachable": bool(config.embeddings_api_base()) and circuit_state() not in {"open", "disabled"},
         "vector_store_available": bool(vector_store_available()),
     }
+    judge_mode = config.rag_judge_mode()
+    judge_configured = bool(config.rag_judge_url())
+    if judge_mode != "off" or judge_configured:
+        summary["rag_judge"] = {"mode": judge_mode, "configured": judge_configured}
+    return summary
 
 @router.post("/api/orchestrator/run")
 def orchestrate_task(payload: OrchestratorInput, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
