@@ -292,6 +292,7 @@ class MemoryBrowserDriver:
         self.typed: list[tuple[str, str]] = []
         self.filled: list[tuple[str, str]] = []
         self.secret_refs: set[str] = set()
+        self.password_secret_refs: set[str] = set()
         self.screenshots = 0
         self.closed = False
 
@@ -369,13 +370,14 @@ class MemoryBrowserDriver:
     def fill_secret(self, ref: str, value: str) -> None:
         element = self._element(ref)
         self.filled.append((ref, value))
+        self.secret_refs.add(ref)
         if str(element.get("input_type") or "").lower() == "password":
-            self.secret_refs.add(ref)
+            self.password_secret_refs.add(ref)
 
     def revealed_secret_refs(self) -> list[str]:
-        """Secret fields whose ``input_type`` is no longer ``password``."""
+        """Password secret fields whose ``input_type`` is no longer ``password``."""
         revealed: list[str] = []
-        for ref in sorted(self.secret_refs):
+        for ref in sorted(self.password_secret_refs):
             try:
                 element = self._element(ref)
             except BrowserError:
