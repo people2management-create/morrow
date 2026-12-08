@@ -168,6 +168,13 @@
   "/api/orchestrator/run": [
     "post"
   ],
+  "/api/push/config": [
+    "get"
+  ],
+  "/api/push/subscribe": [
+    "delete",
+    "post"
+  ],
   "/api/schedules": [
     "get",
     "post"
