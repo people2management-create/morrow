@@ -195,10 +195,28 @@ def _enclosing_function_name(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> 
 
 
 def test_every_playwright_screenshot_call_is_inside_the_masking_helper():
-    app_root = Path(__file__).parent / "app"
+    paths = sorted((Path(__file__).parent / "app").rglob("*.py"))
+    assert paths, "app sources must be found"
+    capture_calls, delegated_calls, violations = _screenshot_audit(paths)
+    assert not violations, "\n".join(violations)
+    assert delegated_calls == 1
+    assert capture_calls == 1
+
+
+_CAPTURE_METHODS = {"screenshot", "pdf"}
+
+
+def _screenshot_audit(paths: list[Path]) -> tuple[int, int, list[str]]:
+    """Flag every way to reach a Playwright screenshot/PDF outside the masking helper.
+
+    Besides direct ``x.screenshot(...)`` calls this also catches a bound method stored
+    for later (``shoot = page.screenshot``) and ``getattr(page, "screenshot")``, and it
+    requires the capture to pass ``mask=[...]`` built from the helper's yielded locator.
+    """
     capture_calls = 0
     delegated_calls = 0
-    for path in app_root.rglob("*.py"):
+    violations: list[str] = []
+    for path in paths:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         parents = {
             child: parent
@@ -206,22 +224,66 @@ def test_every_playwright_screenshot_call_is_inside_the_masking_helper():
             for child in ast.iter_child_nodes(parent)
         }
         for node in ast.walk(tree):
-            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+            where = f"{path}:{getattr(node, 'lineno', '?')}"
+            if isinstance(node, ast.Attribute) and node.attr in _CAPTURE_METHODS:
+                parent = parents.get(node)
+                if not (isinstance(parent, ast.Call) and parent.func is node):
+                    violations.append(f"capture method referenced but not called directly: {where}")
+                    continue
+                call = parent
+                receiver = node.value
+            elif (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "getattr"
+                and len(node.args) >= 2
+                and isinstance(node.args[1], ast.Constant)
+                and node.args[1].value in _CAPTURE_METHODS
+            ):
+                violations.append(f"getattr capture: {where}")
                 continue
-            if node.func.attr != "screenshot":
+            else:
                 continue
-            receiver = node.func.value
             # The session manager only delegates to the driver; the actual Playwright
             # capture must be in a lexical mask-helper context below.
-            if isinstance(receiver, ast.Attribute) and receiver.attr == "driver":
+            if isinstance(receiver, ast.Attribute) and receiver.attr == "driver" and node.attr == "screenshot":
                 assert path.name == "browser_session.py"
                 assert _enclosing_function_name(node, parents) == "screenshot"
                 delegated_calls += 1
                 continue
-            assert _inside_capture_mask_context(node, parents), f"unmasked screenshot call: {path}:{node.lineno}"
+            if not _inside_capture_mask_context(call, parents):
+                violations.append(f"unmasked capture call: {where}")
+                continue
+            mask_kw = next((kw.value for kw in call.keywords if kw.arg == "mask"), None)
+            if not (isinstance(mask_kw, ast.List) and any(isinstance(el, ast.Name) and el.id == "mask" for el in mask_kw.elts)):
+                violations.append(f"capture without mask=[mask]: {where}")
+                continue
             capture_calls += 1
-    assert delegated_calls == 1
-    assert capture_calls == 1
+    return capture_calls, delegated_calls, violations
+
+
+def test_screenshot_audit_catches_bypasses(tmp_path):
+    cases = {
+        "direct": "def f(page):\n    return page.screenshot()\n",
+        "inside_no_mask": "def f(page):\n    with mask_sensitive_fields_for_capture(page) as mask:\n        return page.screenshot()\n",
+        "inside_other_mask": "def f(page):\n    with mask_sensitive_fields_for_capture(page) as mask:\n        return page.screenshot(mask=[])\n",
+        "alias": "def f(page):\n    with mask_sensitive_fields_for_capture(page) as mask:\n        shoot = page.screenshot\n        return shoot(mask=[mask])\n",
+        "getattr": "def f(page):\n    with mask_sensitive_fields_for_capture(page) as mask:\n        return getattr(page, 'screenshot')(mask=[mask])\n",
+        "pdf": "def f(page):\n    return page.pdf()\n",
+        "locator": "def f(loc):\n    return loc.screenshot()\n",
+    }
+    for name, source in cases.items():
+        path = tmp_path / f"{name}.py"
+        path.write_text(source, encoding="utf-8")
+        _, _, violations = _screenshot_audit([path])
+        assert violations, name
+    ok = tmp_path / "ok.py"
+    ok.write_text(
+        "def f(page):\n    with mask_sensitive_fields_for_capture(page) as mask:\n        return page.screenshot(type='png', mask=[mask])\n",
+        encoding="utf-8",
+    )
+    capture_calls, _, violations = _screenshot_audit([ok])
+    assert capture_calls == 1 and not violations
 
 
 def test_playwright_capture_uses_the_masking_context():
