@@ -420,6 +420,12 @@ python -m app.cli list-users
 
 API는 `GET/POST/PATCH/DELETE /api/schedules`, `POST /api/schedules/{id}/run-now`, `GET /api/notifications`, `POST /api/notifications/{id}/read`입니다. `run-now`의 `request_id`를 재사용하면 재시도도 같은 실행 결과를 돌려받습니다. 예약·실행·알림은 사용자 계정별로 분리되며, 예약 삭제 시 활성 기본 worker를 종료하고 연결된 실행·알림 기록을 정리합니다. 이미 생성된 대화는 별도로 삭제하지 않습니다. 스키마는 마이그레이션 `0014_schedules.sql`이 추가합니다. 테스트는 가짜 시계·실행기를 사용하며, worker 종료 검증은 잠자는 테스트 프로세스만 사용하고 실제 예약 작업은 실행하지 않습니다.
 
+### Track P1-3a — 웹 푸시 백엔드 (기본 off)
+
+웹 푸시는 기본적으로 꺼져 있습니다(`PUSH_ENABLED=0`). `GET /api/push/config`는 활성 여부와 공개 VAPID 키만 돌려주며, 인증된 계정만 `POST`/`DELETE /api/push/subscribe`로 자신의 브라우저 구독을 등록·해제할 수 있습니다. 같은 endpoint의 재등록은 갱신되고, 다른 계정에 이미 연결된 endpoint는 거부됩니다. 구독 키는 암호화해 저장하고, VAPID 키를 교체하면 브라우저 구독을 다시 등록해야 합니다.
+
+운영자가 키를 준비할 때 `cd backend && python scripts/generate_vapid_keys.py`를 실행하면 VAPID 키가 **표준 출력에만** 표시됩니다. 개인 키는 저장소나 로그에 넣지 말고 백엔드 프로세스 환경에만 설정하세요. `VAPID_SUBJECT`에는 운영자가 관리하는 `mailto:` 또는 HTTPS 연락처 URI를 사용합니다. 예약 알림 푸시 payload에는 제목만 들어가며 본문은 포함되지 않습니다. 전송 오류는 예약 실행을 실패시키지 않습니다. 실제 키 설정, 푸시 활성화, HTTPS 및 iOS/Android 실기기 확인은 운영자가 별도로 진행하며, 이 단계에서는 켜지 않습니다. 전송 의존성 `pywebpush`는 MPL-2.0 라이선스입니다.
+
 ### Track P1-1-fix — MCP 동기 어댑터
 MCP SDK의 비동기 세션은 별도 백그라운드 이벤트 루프에서 호출하며, 요청마다 연결·초기화·도구 실행·정리를 수행합니다. `MCP_CALL_TIMEOUT`은 요청 전체 제한 시간으로 기본 15초(0.1–300초)입니다. 시간 초과·연결·프로토콜 오류는 비밀 값이나 URL 세부 정보를 노출하지 않는 한국어 메시지로 변환됩니다. MCP 기능은 기존처럼 기본적으로 꺼져 있습니다(`MCP_ENABLED=0`).
 

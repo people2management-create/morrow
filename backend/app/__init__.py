@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import config, database
-from app.routers import admin, auth, calendar, chat, conversations, documents, integrations, memories, mcp, schedules, system
+from app.routers import admin, auth, calendar, chat, conversations, documents, integrations, memories, mcp, push, schedules, system
 
 
 class SecurityHeadersMiddleware:
@@ -132,6 +132,7 @@ def create_app() -> FastAPI:
         integrations,
         memories,
         mcp,
+        push,
         schedules,
         system,
     ):
