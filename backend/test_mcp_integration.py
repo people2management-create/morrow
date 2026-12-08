@@ -4,11 +4,13 @@ import asyncio
 import os
 import shlex
 import socket
+import ssl
 import subprocess
 import sys
 import time
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi import HTTPException
 
@@ -44,6 +46,21 @@ def _stdio_server(
         env_encrypted=None,
         enabled=True,
         allowed_tools=allowed_tools,
+        confirmed=False,
+    )
+
+
+def _http_server(url: str) -> mcp_manager.MCPServer:
+    return mcp_manager.MCPServer(
+        id="synthetic-http-server",
+        user_id="u1",
+        name="HTTP Stub",
+        transport="streamable_http",
+        command=None,
+        url=url,
+        env_encrypted=None,
+        enabled=True,
+        allowed_tools=(),
         confirmed=False,
     )
 
@@ -143,6 +160,27 @@ def test_tool_error_and_connection_error_are_safe_korean(monkeypatch, tmp_path):
     assert str(secret_path) not in str(connection_error.value)
 
 
+def test_stdio_child_exit_is_reported_immediately(monkeypatch):
+    monkeypatch.setenv("MCP_STDIO_ALLOWED", "1")
+    monkeypatch.setenv("MCP_CALL_TIMEOUT", "15")
+    server = _stdio_server()
+    server = mcp_manager.MCPServer(
+        **{
+            **server.__dict__,
+            "command": shlex.join(
+                [sys.executable, "-c", "raise SystemExit(7)"]
+            ),
+        }
+    )
+
+    started = time.monotonic()
+    with pytest.raises(mcp_manager.MCPConnectionError) as error:
+        mcp_manager.MCPClient().list_tools(server)
+
+    assert time.monotonic() - started < 2.0
+    assert str(error.value) == "MCP 서버에 연결하지 못했습니다."
+
+
 def test_sync_adapter_works_inside_an_already_running_event_loop(monkeypatch):
     monkeypatch.setenv("MCP_STDIO_ALLOWED", "1")
     monkeypatch.setenv("MCP_CALL_TIMEOUT", "5")
@@ -186,7 +224,21 @@ def test_approval_executes_stdio_tool_and_tool_result_is_untrusted(tmp_path, mon
 
 def test_mcp_timeout_config_defaults_to_fifteen_seconds(monkeypatch):
     monkeypatch.delenv("MCP_CALL_TIMEOUT", raising=False)
+    monkeypatch.delenv("MCP_CONNECT_TIMEOUT", raising=False)
     assert config.mcp_call_timeout() == 15.0
+    assert config.mcp_connect_timeout() == 3.0
+
+
+def test_mcp_http_client_factory_separates_connect_timeout(monkeypatch):
+    monkeypatch.setenv("MCP_CONNECT_TIMEOUT", "0.4")
+    client = mcp_manager.MCPClient._httpx_client_factory(
+        timeout=httpx.Timeout(15.0, read=9.0)
+    )
+    try:
+        assert client.timeout.connect == 0.4
+        assert client.timeout.read == 9.0
+    finally:
+        asyncio.run(client.aclose())
 
 
 def _unused_local_port() -> int:
@@ -195,8 +247,79 @@ def _unused_local_port() -> int:
         return int(listener.getsockname()[1])
 
 
+def test_streamable_http_refused_connection_fails_fast(monkeypatch):
+    monkeypatch.setenv("MCP_CALL_TIMEOUT", "15")
+    monkeypatch.setenv("MCP_CONNECT_TIMEOUT", "3")
+    server = _http_server(
+        f"http://127.0.0.1:{_unused_local_port()}/mcp?token=query-marker"
+    )
+
+    started = time.monotonic()
+    with pytest.raises(mcp_manager.MCPConnectionError) as error:
+        mcp_manager.MCPClient().list_tools(server)
+
+    assert time.monotonic() - started < 2.0
+    assert str(error.value) == "MCP 서버 연결이 거부되었습니다."
+    assert "query-marker" not in str(error.value)
+
+
+class _SyntheticDNSFailureTransport(httpx.AsyncBaseTransport):
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        cause = socket.gaierror(socket.EAI_NONAME, "synthetic lookup failure")
+        raise httpx.ConnectError("synthetic lookup failure", request=request) from cause
+
+    async def aclose(self) -> None:
+        return None
+
+
+def test_reserved_domain_dns_failure_is_safe_without_real_dns(monkeypatch):
+    header_marker = "synthetic-header-marker"
+
+    def fake_client_factory(headers=None, timeout=None, auth=None):
+        combined_headers = dict(headers or {})
+        combined_headers["X-Synthetic-Header"] = header_marker
+        return httpx.AsyncClient(
+            transport=_SyntheticDNSFailureTransport(),
+            headers=combined_headers,
+            timeout=timeout,
+            auth=auth,
+        )
+
+    monkeypatch.setattr(
+        mcp_manager.MCPClient,
+        "_httpx_client_factory",
+        staticmethod(fake_client_factory),
+    )
+    server = _http_server(
+        "http://mcp-failfast.invalid/mcp?token=query-marker"
+    )
+
+    with pytest.raises(mcp_manager.MCPConnectionError) as error:
+        mcp_manager.MCPClient().list_tools(server)
+
+    assert str(error.value) == "MCP 서버 이름 해석에 실패했습니다."
+    assert ".invalid" not in str(error.value)
+    assert "query-marker" not in str(error.value)
+    assert header_marker not in str(error.value)
+
+
+def test_nested_tls_and_connect_timeout_errors_are_cause_specific():
+    tls_error = ExceptionGroup(
+        "synthetic SDK transport group",
+        [ExceptionGroup("synthetic TLS group", [ssl.SSLError("private TLS detail")])],
+    )
+    connect_timeout = ExceptionGroup(
+        "synthetic SDK transport group",
+        [httpx.ConnectTimeout("private connect detail")],
+    )
+
+    assert mcp_manager._safe_connection_message(tls_error) == "MCP 서버 TLS 연결에 실패했습니다."
+    assert mcp_manager._safe_connection_message(connect_timeout) == "MCP 서버 연결 시간이 초과되었습니다."
+
+
 def test_streamable_http_uses_the_real_sdk_protocol(monkeypatch):
     monkeypatch.setenv("MCP_CALL_TIMEOUT", "5")
+    monkeypatch.setenv("MCP_CONNECT_TIMEOUT", "3")
     port = _unused_local_port()
     process = subprocess.Popen(
         [sys.executable, str(STUB), "--transport", "streamable-http", "--port", str(port)],
@@ -234,6 +357,13 @@ def test_streamable_http_uses_the_real_sdk_protocol(monkeypatch):
         tools = client.list_tools(server)
         assert len(tools) == 3
         assert client.call(server, "echo", {"text": "local HTTP response"}) == "local HTTP response"
+
+        monkeypatch.setenv("MCP_CALL_TIMEOUT", "0.3")
+        started = time.monotonic()
+        with pytest.raises(mcp_manager.MCPTimeoutError) as error:
+            client.call(server, "slow", {})
+        assert str(error.value) == "MCP 요청 시간이 초과되었습니다."
+        assert 0.25 <= time.monotonic() - started < 2.0
     finally:
         process.terminate()
         try:
