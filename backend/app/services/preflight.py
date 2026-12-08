@@ -18,7 +18,7 @@ import socket
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable, Literal
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -27,11 +27,15 @@ from app import config
 
 logger = logging.getLogger("morrow.preflight")
 
+# Injectable transport seam for deterministic tests. Production leaves this as None.
+PROBE_TRANSPORT: httpx.BaseTransport | None = None
+
 _DEFAULT_STATUS = range(200, 300)
 _MAX_URL_CHARS = 2048
 _MAX_FIELD_CHARS = 120
 _STATE_DIGEST_CHARS = 32
 _BLOCKED_HOSTNAMES = {"localhost", "localhost.localdomain", "metadata.google.internal"}
+_PRIVATE_TARGET_MESSAGE = "프리플라이트가 사설·루프백 주소를 가리킵니다. 운영자가 허용해야 실행됩니다."
 
 
 class PreflightSpec(BaseModel):
@@ -120,28 +124,71 @@ def _is_private_host(hostname: str) -> bool:
     return _is_non_public_address(address)
 
 
-def _resolves_to_private(hostname: str) -> bool:
-    """Resolve the name and reject it if any address is non-public (or unresolvable)."""
+def _resolve_addresses(hostname: str, port: int | None) -> list[str]:
+    """Resolve a hostname once and return every address it answers with."""
     try:
-        infos = socket.getaddrinfo(hostname, None, proto=socket.IPPROTO_TCP)
-    except (OSError, UnicodeError):
-        return True
+        infos = socket.getaddrinfo(hostname, port, proto=socket.IPPROTO_TCP)
+    except (OSError, UnicodeError) as exc:
+        raise ValueError("프리플라이트 대상 호스트 이름을 확인할 수 없습니다.") from exc
+    addresses: list[str] = []
     for info in infos:
         try:
             address = ipaddress.ip_address(str(info[4][0]).split("%", 1)[0])
-        except ValueError:
-            return True
-        if _is_non_public_address(address):
-            return True
-    return not infos
+        except (ValueError, IndexError, TypeError) as exc:
+            raise ValueError("프리플라이트 대상 주소를 해석할 수 없습니다.") from exc
+        addresses.append(str(address))
+    if not addresses:
+        raise ValueError("프리플라이트 대상 호스트 이름을 확인할 수 없습니다.")
+    return addresses
+
+
+def _pinned_requests(url: str) -> list[tuple[str, dict[str, str], dict[str, Any]]]:
+    """Return one pinned request per validated address, in the resolver's order.
+
+    The policy check and the connection share a single DNS answer, so a name cannot
+    validate as public and then resolve to a private address for the real request
+    (DNS rebinding). Each request goes to an IP literal while ``Host`` keeps the
+    original name, and ``sni_hostname`` makes TLS send and verify that name as well, so
+    certificate validation still targets the URL's host rather than the IP. Every
+    address in the answer was validated, so trying the next one keeps the reachability
+    the previous multi-address connect had.
+    """
+    parts = urlsplit(url)
+    hostname = parts.hostname or ""
+    if not hostname:
+        raise ValueError("프리플라이트 URL에 호스트 이름이 없습니다.")
+    if parts.username or parts.password:
+        raise ValueError("프리플라이트 URL에는 자격 증명을 넣을 수 없습니다.")
+    allow_private = config.scheduler_preflight_allow_private()
+    if not allow_private and _is_private_host(hostname):
+        raise ValueError(_PRIVATE_TARGET_MESSAGE)
+    try:
+        ipaddress.ip_address(hostname.split("%", 1)[0])
+    except ValueError:
+        pass
+    else:
+        # An address literal is already pinned; nothing resolves and nothing can change.
+        return [(url, {}, {})]
+
+    addresses = _resolve_addresses(hostname, parts.port)
+    if not allow_private:
+        for address in addresses:
+            if _is_non_public_address(ipaddress.ip_address(address)):
+                raise ValueError(_PRIVATE_TARGET_MESSAGE)
+    extensions: dict[str, Any] = {"sni_hostname": hostname} if parts.scheme == "https" else {}
+    pinned: list[tuple[str, dict[str, str], dict[str, Any]]] = []
+    for target in addresses:
+        netloc = f"[{target}]" if ":" in target else target
+        if parts.port is not None:
+            netloc = f"{netloc}:{parts.port}"
+        pinned_url = urlunsplit((parts.scheme, netloc, parts.path or "/", parts.query, ""))
+        pinned.append((pinned_url, {"Host": parts.netloc}, dict(extensions)))
+    return pinned
 
 
 def _ensure_target_allowed(url: str) -> None:
-    hostname = urlsplit(url).hostname or ""
-    if config.scheduler_preflight_allow_private():
-        return
-    if not hostname or _is_private_host(hostname) or _resolves_to_private(hostname):
-        raise ValueError("프리플라이트가 사설·루프백 주소를 가리킵니다. 운영자가 허용해야 실행됩니다.")
+    """Reject a probe target that is not a validated public address."""
+    _pinned_requests(url)
 
 
 def _json_value(payload: Any, path: str) -> str:
@@ -172,9 +219,30 @@ def _digest(status_code: int, value: str) -> str:
     return hashlib.sha256(material).hexdigest()[:_STATE_DIGEST_CHARS]
 
 
+def _observation(response: httpx.Response, spec: PreflightSpec, max_bytes: int) -> PreflightObservation:
+    """Read one probe response within the configured bounds."""
+    status_code = response.status_code
+    if spec.method == "HEAD" or (spec.json_field is None and spec.body_contains is None):
+        return PreflightObservation(status_code=status_code, value="")
+    chunks: list[bytes] = []
+    size = 0
+    for chunk in response.iter_bytes():
+        if not chunk:
+            continue
+        remaining = max_bytes - size
+        chunks.append(chunk[:remaining])
+        size += len(chunks[-1])
+        if size >= max_bytes:
+            break
+    body = b"".join(chunks).decode(response.encoding or "utf-8", errors="replace")
+    if spec.json_field is not None:
+        return PreflightObservation(status_code=status_code, value=_json_value(json.loads(body), spec.json_field))
+    return PreflightObservation(status_code=status_code, value=body)
+
+
 def _observe(spec: PreflightSpec) -> PreflightObservation:
     """Fetch the probe target with hard bounds; the body is never logged or stored."""
-    _ensure_target_allowed(spec.url)
+    targets = _pinned_requests(spec.url)
     timeout = min(
         float(spec.timeout_seconds or config.scheduler_preflight_timeout()),
         float(config.scheduler_preflight_timeout()),
@@ -182,25 +250,17 @@ def _observe(spec: PreflightSpec) -> PreflightObservation:
     max_bytes = config.scheduler_preflight_max_bytes()
     # Redirects are not followed: each hop would need the same target check, so a
     # 3xx is reported as its status and judged by ``expect_status``.
-    with httpx.Client(timeout=timeout, follow_redirects=False) as client:
-        with client.stream(spec.method, spec.url) as response:
-            status_code = response.status_code
-            if spec.method == "HEAD" or (spec.json_field is None and spec.body_contains is None):
-                return PreflightObservation(status_code=status_code, value="")
-            chunks: list[bytes] = []
-            size = 0
-            for chunk in response.iter_bytes():
-                if not chunk:
-                    continue
-                remaining = max_bytes - size
-                chunks.append(chunk[:remaining])
-                size += len(chunks[-1])
-                if size >= max_bytes:
-                    break
-            body = b"".join(chunks).decode(response.encoding or "utf-8", errors="replace")
-    if spec.json_field is not None:
-        return PreflightObservation(status_code=status_code, value=_json_value(json.loads(body), spec.json_field))
-    return PreflightObservation(status_code=status_code, value=body)
+    with httpx.Client(timeout=timeout, follow_redirects=False, transport=PROBE_TRANSPORT) as client:
+        last_error: Exception | None = None
+        for pinned_url, headers, extensions in targets:
+            try:
+                with client.stream(spec.method, pinned_url, headers=headers, extensions=extensions) as response:
+                    return _observation(response, spec, max_bytes)
+            except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                # The answer validated every address, so the next one is equally safe to try.
+                last_error = exc
+        assert last_error is not None
+        raise last_error
 
 
 def evaluate(
