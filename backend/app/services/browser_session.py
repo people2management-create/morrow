@@ -113,6 +113,7 @@ def _is_blocked_ip(raw: str) -> bool:
         or address.is_multicast
         or address.is_reserved
         or address.is_unspecified
+        or not address.is_global
     ):
         return True
     if address.version == 4:
@@ -541,7 +542,15 @@ class BrowserSessionManager:
             host = host_of(url)
             if not host:
                 raise BrowserError("현재 페이지 주소를 확인할 수 없습니다.")
-            self._element_metadata(session, clean)
+            element = self._element_metadata(session, clean)
+            tag = str(element.get("tag") or "").lower()
+            input_type = str(element.get("input_type") or "").lower()
+            if tag != "input":
+                raise BrowserError("비밀 값은 입력(input) 요소에만 넣을 수 있습니다.")
+            if field == "password" and input_type != "password":
+                raise BrowserError("비밀번호는 type=password 입력란에만 넣을 수 있습니다.")
+            if field == "totp" and input_type not in {"", "text", "tel", "number", "password"}:
+                raise BrowserError("TOTP 코드를 넣을 수 없는 입력란입니다.")
             try:
                 secret = vault.secret_for_fill(user_id, login_id, field, expected_site=host)
             except HTTPException as exc:

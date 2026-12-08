@@ -652,11 +652,22 @@ def _browser_fill_secret_handler(conn: sqlite3.Connection, row: sqlite3.Row, use
         raise HTTPException(status_code=400, detail="금고 값 입력 승인 요청의 필드가 올바르지 않습니다.")
     from app.services import browser_session
 
+    expected = {
+        "name": str(payload.get("element_name") or ""),
+        "tag": str(payload.get("element_tag") or ""),
+    }
+
+    def act() -> dict[str, Any]:
+        # Same page-change check as click/type: the approved ref must still be the field
+        # shown on the card, otherwise the secret could land in a different input.
+        browser_session.SESSIONS.ensure_element_unchanged(str(user["id"]), str(payload["session_id"]), ref, expected)
+        return browser_session.SESSIONS.fill_secret(
+            str(user["id"]), str(payload["session_id"]), login_id=login_id, field=str(field), ref=ref,
+        )
+
     return _browser_action(
         conn, row, user,
-        lambda: browser_session.SESSIONS.fill_secret(
-            str(user["id"]), str(payload["session_id"]), login_id=login_id, field=str(field), ref=ref,
-        ),
+        act,
         "승인된 금고 값을 페이지에 입력 중입니다.",
         "승인한 금고 값을 페이지에 입력했습니다.",
     )

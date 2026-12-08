@@ -296,6 +296,8 @@ def _request_fill_secret(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         "username": metadata["username"],
         "url": _display_url(origin["url"]),
         "element_name": element.get("name", ""),
+        "element_tag": element.get("tag", ""),
+        "element_input_type": element.get("input_type", ""),
     }
     try:
         approval_id = _insert_approval(ctx, "browser.fill_secret", payload)

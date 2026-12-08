@@ -4,13 +4,21 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.services import vault
 from app.shared import current_user
 
-router = APIRouter()
+def _require_configured() -> None:
+    """Without VAULT_ENCRYPTION_KEY the vault does not exist: no metadata, no writes."""
+    from app import config
+
+    if config.vault_encryption_key() is None:
+        raise HTTPException(status_code=404, detail="비밀 금고가 설정되어 있지 않습니다.")
+
+
+router = APIRouter(dependencies=[Depends(_require_configured)])
 
 
 class LoginInput(BaseModel):

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 import pytest
+from fastapi import HTTPException
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 
@@ -163,10 +164,17 @@ def test_vault_without_a_key_fails_closed(enabled_client, monkeypatch):
     response = client.post(
         "/api/vault/logins", json={"site": "example.com", "username": "me", "password": "pw"}, headers=headers,
     )
-    assert response.status_code == 503
-    assert "VAULT_ENCRYPTION_KEY" in response.text
-    status = client.get("/api/vault/status", headers=headers).json()
-    assert status["configured"] is False
+    # Without a key the vault does not exist at all (no metadata either).
+    assert response.status_code == 404
+    assert client.get("/api/vault/status", headers=headers).status_code == 404
+    assert client.get("/api/vault/logins", headers=headers).status_code == 404
+    assert client.get("/api/vault/cards", headers=headers).status_code == 404
+    # The service layer still fails closed if called directly without a key.
+    from app.services import vault as vault_service
+
+    with pytest.raises(HTTPException) as excinfo:
+        vault_service.add_login("nobody", site="example.com", username="me", password="pw")
+    assert excinfo.value.status_code == 503
 
 
 def test_card_api_validates_and_returns_metadata(enabled_client):

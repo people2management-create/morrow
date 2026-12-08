@@ -36,7 +36,13 @@ _SNAPSHOT_JS = """
     if (rect.width <= 0 || rect.height <= 0 || style.visibility === 'hidden' || style.display === 'none') continue;
     const ref = 'e' + (result.length + 1);
     el.setAttribute('data-morrow-ref', ref);
-    const label = (el.innerText || el.value || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('title') || '');
+    // Never read a field's value: after a vault fill it is the plaintext secret, and
+    // this label goes to the model. Only button-like inputs expose their caption value.
+    const kind = (el.getAttribute('type') || '').toLowerCase();
+    const isButtonInput = el.tagName === 'INPUT' && ['submit', 'button', 'reset'].includes(kind);
+    const fieldLike = ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) && !isButtonInput;
+    const caption = fieldLike ? '' : (el.innerText || (isButtonInput ? el.value : '') || '');
+    const label = (caption || el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('title') || '');
     result.push({
       ref,
       tag: el.tagName.toLowerCase(),
@@ -76,6 +82,9 @@ class PlaywrightDriver:
                 accept_downloads=False,
                 java_script_enabled=True,
                 ignore_https_errors=False,
+                # Service-worker fetches bypass context.route; block them so every
+                # request the page makes passes the URL policy below.
+                service_workers="block",
                 viewport={"width": 1280, "height": 900},
             )
             self._context.route("**/*", self._guard_request)
@@ -103,13 +112,16 @@ class PlaywrightDriver:
             pass
 
     def _guard_request(self, route: Any) -> None:
-        """Abort document navigations that fail the URL policy (redirects included)."""
+        """Abort any request (navigation, redirect hop, frame, fetch/XHR, subresource)
+        whose URL fails the policy, so page script cannot reach loopback, private,
+        tailnet, or metadata addresses from this host. data:/blob: stay in-page."""
         try:
             request = route.request
-            if request.resource_type != "document":
+            url = str(request.url or "")
+            if url.startswith(("data:", "blob:")) and request.resource_type != "document":
                 route.continue_()
                 return
-            validate_url(request.url)
+            validate_url(url)
         except Exception:
             try:
                 route.abort()
