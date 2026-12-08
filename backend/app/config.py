@@ -340,6 +340,10 @@ def auth_trust_proxy() -> bool:
     return os.getenv("AUTH_TRUST_PROXY", "0").strip().lower() in {"1", "true", "yes", "on"}
 
 
+def auth_trusted_proxy_hops() -> int:
+    return _bounded_int("AUTH_TRUSTED_PROXY_HOPS", 1, 1, 5)
+
+
 def auth_allow_bearer() -> bool:
     return os.getenv("AUTH_ALLOW_BEARER", "1").strip().lower() not in {"0", "false", "no", "off"}
 
