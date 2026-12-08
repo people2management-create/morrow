@@ -9,6 +9,7 @@ from typing import Any
 from app import config
 from app.database import get_db
 from app.services.embeddings import embed_texts
+from app.services.ko_morph import has_shared_content_stem
 from app.services.memory_index import ensure_memory_vector_store
 from app.shared import iso_now
 
@@ -83,10 +84,20 @@ def _memory_vector_distance_allowed(
     max_distance: float | None,
     agree_distance: float | None,
     fts_hit: bool,
+    stem_hit: bool = False,
+    sure_distance: float | None = None,
 ) -> bool:
-    if max_distance is None or distance <= max_distance:
+    if max_distance is None:
         return True
-    return bool(fts_hit and agree_distance is not None and distance <= agree_distance)
+    if sure_distance is None:
+        if distance <= max_distance:
+            return True
+        return bool(fts_hit and agree_distance is not None and distance <= agree_distance)
+    if distance <= sure_distance:
+        return True
+    if agree_distance is None:
+        return bool((fts_hit or stem_hit) and distance <= max_distance)
+    return bool((fts_hit or stem_hit) and distance <= agree_distance)
 
 
 def search_memories(user_id: str, query: str, top_k: int | None = None) -> list[dict[str, Any]]:
@@ -118,6 +129,7 @@ def search_memories(user_id: str, query: str, top_k: int | None = None) -> list[
                 k = min(max(100, limit * 20), max_k)
                 max_distance = config.memory_vector_max_distance()
                 agree_distance = config.memory_vector_agree_distance()
+                sure_distance = config.memory_vector_sure_distance()
                 distance_ceiling = max(
                     max_distance if max_distance is not None else 0.0,
                     agree_distance if agree_distance is not None else 0.0,
@@ -144,19 +156,34 @@ def search_memories(user_id: str, query: str, top_k: int | None = None) -> list[
                         )
                     ]
                     allowed = _memory_filter(conn, eligible_ids, user_id)
+                    agreement_floor = sure_distance if sure_distance is not None else max_distance
+                    agreement_ceiling = (
+                        agree_distance if agree_distance is not None else max_distance
+                    )
+                    boundary_ids = [
+                        str(row["memory_id"])
+                        for row in candidates
+                        if max_distance is not None
+                        and agreement_floor is not None
+                        and agreement_ceiling is not None
+                        and float(row["distance"]) > agreement_floor
+                        and float(row["distance"]) <= agreement_ceiling
+                    ]
                     agreement_ids = _memory_fts_match_ids(
                         conn,
-                        [
-                            str(row["memory_id"])
-                            for row in candidates
-                            if max_distance is not None
-                            and float(row["distance"]) > max_distance
-                            and agree_distance is not None
-                            and float(row["distance"]) <= agree_distance
-                        ],
+                        boundary_ids,
                         user_id,
                         fts_match,
                     )
+                    boundary_id_set = set(boundary_ids)
+                    stem_ids = {
+                        memory_id
+                        for memory_id in boundary_id_set
+                        if memory_id in allowed
+                        and has_shared_content_stem(
+                            cleaned, str(allowed[memory_id]["content"])
+                        )
+                    }
                     vector_rows = [
                         (str(row["memory_id"]), float(row["distance"]))
                         for row in candidates
@@ -166,6 +193,8 @@ def search_memories(user_id: str, query: str, top_k: int | None = None) -> list[
                             max_distance,
                             agree_distance,
                             str(row["memory_id"]) in agreement_ids,
+                            str(row["memory_id"]) in stem_ids,
+                            sure_distance,
                         )
                     ]
                     if (

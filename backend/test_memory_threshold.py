@@ -40,7 +40,7 @@ RELATED_QUERIES = [
     ("업무 보고서 작성 방식은?", "active-style"),
 ]
 BOUNDARY_SEEDS = [
-    ("active-car", "차 연식은 2022년식 아이오닉 5다"),
+    ("active-car", "차는 2022년식 아이오닉 5다"),
     ("active-birthday", "내 생일이 1990년 5월 12일이다"),
     ("active-kyoto", "내가 교토에서 묵을 숙소는 조용한 곳을 선호한다"),
     ("active-coffee", "내가 좋아하는 커피는 아이스 아메리카노다"),
@@ -49,7 +49,7 @@ BOUNDARY_SEEDS = [
     ("active-vehicle", "차량 보험은 7월에 갱신한다"),
 ]
 BOUNDARY_RELATED_QUERIES = [
-    ("내 차 연식 알려줘", "active-car"),
+    ("내 차 연식이 어떻게 돼?", "active-car"),
     ("내 생일이 언제야", "active-birthday"),
     ("교토에서 선호하는 숙소가 뭐야?", "active-kyoto"),
     ("좋아하는 커피가 뭐야?", "active-coffee"),
@@ -244,6 +244,7 @@ def _prepare_boundary_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.setattr(config, "embeddings_dim", lambda: 14)
     monkeypatch.setenv("MEMORY_VECTOR_MAX_DISTANCE", "0.9")
     monkeypatch.setenv("MEMORY_VECTOR_AGREE_DISTANCE", "0.95")
+    monkeypatch.setenv("MEMORY_VECTOR_SURE_DISTANCE", "0.85")
     monkeypatch.setenv("EMBEDDINGS_API_BASE", "http://fake-memory-embeddings.test/v1")
 
     import main as api
@@ -277,6 +278,9 @@ def _prepare_boundary_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
                 index = target_ids[str(text)]
                 distance = 0.903 if index == 0 else 0.7
                 vector[index] = 1.0 - distance
+            elif str(text) == "오늘 날씨 어때":
+                # Its nearest memory lands just inside the old 0.9 ceiling.
+                vector[0] = 0.996
             else:
                 vector[query_ids[str(text)]] = 1.0
             vectors.append(vector)
@@ -327,7 +331,7 @@ def test_synthetic_seven_related_seven_unrelated_boundary_regression(tmp_path, m
     assert sum(expected in proposed_hits[query] for query, expected in BOUNDARY_RELATED_QUERIES) == 7
     assert sum(bool(rows) for rows in proposed_unrelated) == 0
 
-    car_hit = search_memories(user_id, "내 차 연식 알려줘", top_k=10)
+    car_hit = search_memories(user_id, "내 차 연식이 어떻게 돼?", top_k=10)
     assert next(row for row in car_hit if row["id"] == "active-car")["vector_distance"] == pytest.approx(0.903)
     assert search_memories(user_id, "내 사륜차 알려줘", top_k=10) == []
 
@@ -348,9 +352,16 @@ def test_memory_distance_probe_prints_recall_leakage_and_gap_table(
 
     output = capfd.readouterr().out
     assert "관련 정답 최대\t무관 최근접 최소\t간격" in output
-    assert "0.903\t1.005\t+0.102" in output
-    assert "현행(거리 상한)\t6/7\t0/7" in output
-    assert "제안(거리+동일 기억 FTS 합의)\t7/7\t0/7" in output
+    assert "0.903\t0.899\t-0.004" in output
+    assert "현행(거리 상한)\t6/7\t1/7" in output
+    assert "I1-tune(거리+FTS 합의)\t6/7\t1/7" in output
+    assert "I1-ko(두 구간+FTS/어간)\t7/7\t0/7" in output
+    assert "거리 구간\t관련 질문\t무관 질문" in output
+    assert "0.85–0.90\t0\t1" in output
+    assert "0.90–0.95\t1\t0" in output
+    assert all(query not in output for query, _ in BOUNDARY_RELATED_QUERIES)
+    assert all(query not in output for query in BOUNDARY_UNRELATED_QUERIES)
+    assert all(memory_id not in output for memory_id, _ in BOUNDARY_SEEDS)
 
 
 def test_fts_agreement_recovers_a_boundary_memory_outside_fts_top_k(tmp_path, monkeypatch):
@@ -374,11 +385,11 @@ def test_fts_agreement_recovers_a_boundary_memory_outside_fts_top_k(tmp_path, mo
         )
 
     monkeypatch.setenv("MEMORY_VECTOR_AGREE_DISTANCE", "off")
-    current = search_memories(user_id, "내 차 연식 알려줘", top_k=5)
+    current = search_memories(user_id, "내 차 연식이 어떻게 돼?", top_k=5)
     assert "active-car" not in {row["id"] for row in current}
 
     monkeypatch.setenv("MEMORY_VECTOR_AGREE_DISTANCE", "0.95")
-    proposed = search_memories(user_id, "내 차 연식 알려줘", top_k=5)
+    proposed = search_memories(user_id, "내 차 연식이 어떻게 돼?", top_k=5)
     car = next((row for row in proposed if row["id"] == "active-car"), None)
     assert car is not None
     assert car["vector_distance"] == pytest.approx(0.903)
@@ -403,6 +414,7 @@ def test_memory_threshold_filters_irrelevant_short_memories_and_preserves_relate
         assert 0.6 <= hit["vector_distance"] <= 0.8
 
     # The explicit opt-outs preserve the previous, looser vector behavior.
+    monkeypatch.setenv("MEMORY_VECTOR_SURE_DISTANCE", "off")
     monkeypatch.setenv("MEMORY_VECTOR_MAX_DISTANCE", "off")
     assert search_memories(user_id, "오늘 날씨 어때", top_k=5)
     monkeypatch.setenv("MEMORY_VECTOR_MAX_DISTANCE", "1.0")

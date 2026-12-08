@@ -22,6 +22,7 @@ from app.services.memory_search import (  # noqa: E402
     _memory_fts_match_ids,
     _memory_vector_distance_allowed,
 )
+from app.services.ko_morph import has_shared_content_stem  # noqa: E402
 
 DEFAULT_SEEDS = [
     ("active-car", "차 연식은 2022년식 아이오닉 5다"),
@@ -149,37 +150,69 @@ def _print_table(
             fts_ids = _memory_fts_match_ids(conn, seed_ids, user_id, _fts_query(query))
             max_distance = config.memory_vector_max_distance()
             agree_distance = config.memory_vector_agree_distance()
+            sure_distance = config.memory_vector_sure_distance()
+            stem_ids = {
+                memory_id
+                for memory_id, content in seed_by_id.items()
+                if has_shared_content_stem(query, content)
+            }
             current_ids = {
                 memory_id for memory_id, distance in distances.items()
                 if max_distance is None or distance <= max_distance
             }
-            proposed_ids = {
+            legacy_ids = {
                 memory_id for memory_id, distance in distances.items()
                 if _memory_vector_distance_allowed(
                     distance, max_distance, agree_distance, memory_id in fts_ids
                 )
             }
+            proposed_ids = {
+                memory_id for memory_id, distance in distances.items()
+                if _memory_vector_distance_allowed(
+                    distance,
+                    max_distance,
+                    agree_distance,
+                    memory_id in fts_ids,
+                    memory_id in stem_ids,
+                    sure_distance,
+                )
+            }
             results.append({
                 "label": label,
-                "query": query,
+                "query_index": len(results) + 1,
                 "expected_id": expected_id,
                 "distances": distances,
                 "fts_ids": fts_ids,
+                "stem_ids": stem_ids,
                 "current_ids": current_ids,
+                "legacy_ids": legacy_ids,
                 "proposed_ids": proposed_ids,
                 "nearest": rows[:top_k],
             })
 
-    print("종류\t질문\t기대 기억\t최근접 기억=거리\tFTS 일치")
+    print("종류\t질문 번호\t기대 기억 거리\t최근접 후보 거리\tFTS/어간 일치")
     for result in results:
+        kind = (
+            "관련" if result["expected_id"] else
+            "무관" if _is_unrelated(result["label"], result["expected_id"]) else
+            "기타"
+        )
         nearest = ", ".join(
-            f"{row['memory_id']}={float(row['distance']):.3f}"
-            for row in result["nearest"]
+            f"{rank}위={float(row['distance']):.3f}"
+            for rank, row in enumerate(result["nearest"], 1)
         ) or "결과 없음"
+        expected_distance = result["distances"].get(result["expected_id"])
+        lexical = []
+        if result["expected_id"] in result["fts_ids"]:
+            lexical.append("FTS")
+        if result["expected_id"] in result["stem_ids"]:
+            lexical.append("어간")
+        expected_display = (
+            f"{expected_distance:.3f}" if expected_distance is not None else "-"
+        )
         print(
-            f"{result['label']}\t{result['query']}\t"
-            f"{result['expected_id'] or '-'}\t{nearest}\t"
-            f"{', '.join(sorted(result['fts_ids'])) or '-'}"
+            f"{kind}\t{result['query_index']}\t"
+            f"{expected_display}\t{nearest}\t{'+'.join(lexical) or '-'}"
         )
 
     related = [result for result in results if result["expected_id"]]
@@ -208,6 +241,43 @@ def _print_table(
     def leakage(rule: str) -> int:
         return sum(bool(result[f"{rule}_ids"]) for result in unrelated)
 
+    sure = sure_distance if sure_distance is not None else 0.85
+    ceiling = max_distance if max_distance is not None else 0.9
+    agree = agree_distance if agree_distance is not None else 0.95
+
+    def representative_distance(result: dict[str, Any]) -> float | None:
+        expected = result["expected_id"]
+        if expected:
+            value = result["distances"].get(expected)
+            return float(value) if value is not None else None
+        return min(result["distances"].values()) if result["distances"] else None
+
+    def bucket_index(distance: float | None) -> int:
+        if distance is None or distance > agree:
+            return 3
+        if distance <= sure:
+            return 0
+        if distance <= ceiling:
+            return 1
+        return 2
+
+    related_buckets = [0, 0, 0, 0]
+    unrelated_buckets = [0, 0, 0, 0]
+    for result in related:
+        related_buckets[bucket_index(representative_distance(result))] += 1
+    for result in unrelated:
+        unrelated_buckets[bucket_index(representative_distance(result))] += 1
+
+    print("\n거리 구간\t관련 질문\t무관 질문")
+    bucket_labels = (
+        f"≤{sure:.2f}",
+        f"{sure:.2f}–{ceiling:.2f}",
+        f"{ceiling:.2f}–{agree:.2f}",
+        f">{agree:.2f}/없음",
+    )
+    for index, label in enumerate(bucket_labels):
+        print(f"{label}\t{related_buckets[index]}\t{unrelated_buckets[index]}")
+
     print("\n거리 분리")
     print("관련 정답 최대\t무관 최근접 최소\t간격(무관 최소-관련 최대)")
     print(gap_row)
@@ -217,7 +287,11 @@ def _print_table(
         f"{_format_ratio(leakage('current'), len(unrelated))}"
     )
     print(
-        f"제안(거리+동일 기억 FTS 합의)\t{_format_ratio(recall('proposed'), len(related))}\t"
+        f"I1-tune(거리+FTS 합의)\t{_format_ratio(recall('legacy'), len(related))}\t"
+        f"{_format_ratio(leakage('legacy'), len(unrelated))}"
+    )
+    print(
+        f"I1-ko(두 구간+FTS/어간)\t{_format_ratio(recall('proposed'), len(related))}\t"
         f"{_format_ratio(leakage('proposed'), len(unrelated))}"
     )
 
@@ -238,8 +312,8 @@ def run(args: argparse.Namespace) -> int:
         seed_ids = {memory_id for memory_id, _ in seeds}
         if any(expected_id and expected_id not in seed_ids for _, _, expected_id in queries):
             raise ValueError("expected_memory_id는 입력 시드의 id와 일치해야 합니다")
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
-        print(f"입력 파일 오류: {exc}", file=sys.stderr)
+    except (OSError, ValueError, json.JSONDecodeError):
+        print("입력 파일 오류: 제공된 합성 JSON을 확인하세요.", file=sys.stderr)
         return 2
 
     with tempfile.TemporaryDirectory(prefix="morrow-memory-distance-") as scratch:
@@ -276,8 +350,9 @@ def run(args: argparse.Namespace) -> int:
         print("I1 기억 거리 프로브 — 합성 시드·임시 DB; 기존 임베딩 endpoint만 호출")
         print(f"임베딩 서버의 쓰기·설정 변경 없음; 시드 {len(seeds)}개, 질문 {len(queries)}개, 상위 {args.top_k}개")
         print(
-            f"현행 상한={config.memory_vector_max_distance()} / "
-            f"제안 합의 상한={config.memory_vector_agree_distance()}"
+            f"최대 거리={config.memory_vector_max_distance()} / "
+            f"확실 거리={config.memory_vector_sure_distance()} / "
+            f"경계 합의 거리={config.memory_vector_agree_distance()}"
         )
         _print_table(queries, query_vectors, dict(seeds), user_id, args.top_k)
     return 0
