@@ -117,12 +117,20 @@ def _embedder(vectors_by_text: dict[str, list[float]], calls: list[tuple[list[st
 
 def test_config_defaults_and_bounds(monkeypatch):
     monkeypatch.delenv("MEMORY_PROPOSE_DEDUP_DISTANCE", raising=False)
+    monkeypatch.delenv("MEMORY_PROPOSE_DEDUP_SOFT_DISTANCE", raising=False)
+    monkeypatch.delenv("MEMORY_PROPOSE_DEDUP_TEXT_MIN", raising=False)
     monkeypatch.delenv("MEMORY_PROPOSE_DEDUP_COMPARE_MAX", raising=False)
     assert config.memory_propose_dedup_distance() == pytest.approx(0.18)
+    assert config.memory_propose_dedup_soft_distance() == pytest.approx(0.32)
+    assert config.memory_propose_dedup_text_min() == pytest.approx(0.45)
     assert config.memory_propose_dedup_compare_max() == 20
     monkeypatch.setenv("MEMORY_PROPOSE_DEDUP_DISTANCE", "0")
+    monkeypatch.setenv("MEMORY_PROPOSE_DEDUP_SOFT_DISTANCE", "9")
+    monkeypatch.setenv("MEMORY_PROPOSE_DEDUP_TEXT_MIN", "-1")
     monkeypatch.setenv("MEMORY_PROPOSE_DEDUP_COMPARE_MAX", "500")
     assert config.memory_propose_dedup_distance() == 0
+    assert config.memory_propose_dedup_soft_distance() == 2.0
+    assert config.memory_propose_dedup_text_min() == 0.0
     assert config.memory_propose_dedup_compare_max() == 100
     monkeypatch.setenv("MEMORY_PROPOSE_DEDUP_DISTANCE", "not-a-number")
     assert config.memory_propose_dedup_distance() == pytest.approx(0.18)
@@ -370,8 +378,9 @@ def test_open_embedding_circuit_skips_provider_request_and_fails_open(tmp_path, 
 def test_probe_has_twenty_synthetic_pairs_and_skips_without_embedding_env(monkeypatch, capsys):
     from scripts import memory_dedup_probe
 
-    assert len(memory_dedup_probe.PARAPHRASE_PAIRS) == 20
-    assert len(memory_dedup_probe.NON_DUPLICATE_PAIRS) == 20
+    pairs = memory_dedup_probe._load_pairs()
+    assert sum(pair["label"] == "duplicate" for pair in pairs) >= 20
+    assert sum(pair["label"] == "non_duplicate" for pair in pairs) >= 20
     monkeypatch.delenv("EMBEDDINGS_API_BASE", raising=False)
     assert memory_dedup_probe.main() == 0
     assert "건너뜀" in capsys.readouterr().out
@@ -433,9 +442,105 @@ def test_active_vector_distance_is_scoped_before_evaluation_with_many_other_user
         [candidate],
         [],
         threshold=0.18,
+        soft_threshold=0.32,
+        text_min=0.45,
         deadline=time.monotonic() + 20,
     )
 
     assert matches == {0: {"active"}}
     assert len(distance_evaluations) == 1
     client.close()
+
+
+def test_normalized_character_bigram_dice_strips_spacing_punctuation_and_boilerplate():
+    import unicodedata
+
+    left = "사용자는 디카페인 오트 라떼를 좋아합니다."
+    right = "디카페인 오트라떼 좋아함!"
+    assert memory_propose._normalize_dedup_text(left) == memory_propose._normalize_dedup_text(right)
+    assert memory_propose._dedup_text_similarity(left, right) == pytest.approx(1.0)
+    decomposed = unicodedata.normalize("NFD", right)
+    assert memory_propose._normalize_dedup_text(decomposed) == memory_propose._normalize_dedup_text(right)
+
+
+def test_semantic_duplicate_uses_hard_or_soft_distance_and_text_signal():
+    similar_left = "아침에 디카페인 오트라떼를 마심"
+    similar_right = "아침엔 디카페인 오트 라떼만 마심"
+    unrelated = "주말에는 도자기 접시를 만들고 정리합니다"
+    options = {"hard_threshold": 0.18, "soft_threshold": 0.32, "text_min": 0.45}
+
+    assert memory_propose._is_semantic_duplicate(0.10, similar_left, unrelated, **options)
+    assert memory_propose._is_semantic_duplicate(0.25, similar_left, similar_right, **options)
+    assert not memory_propose._is_semantic_duplicate(0.25, similar_left, unrelated, **options)
+    assert not memory_propose._is_semantic_duplicate(0.40, similar_left, similar_right, **options)
+
+
+def test_paraphrases_at_wave4_distances_are_filtered_but_distinct_proposal_survives(tmp_path, monkeypatch):
+    _client, user_id, conversation_id, source_id = _client_and_user(tmp_path, monkeypatch)
+    targets = [
+        "아침에 디카페인 오트라떼를 마심",
+        "평일 아침에 간단한 메모를 선호함",
+        "한국어로 짧은 답변을 선호함",
+        "주말에는 도자기 접시를 만드는 편",
+    ]
+    candidates = [
+        "아침엔 디카페인 오트 라떼만 마심",
+        "평일 아침에는 간단한 메모를 선호함",
+        "한국어의 짧은 답변을 선호함",
+        "아침마다 허브 화분에 물을 줌",
+    ]
+    for index, target in enumerate(targets):
+        _insert_memory(
+            user_id,
+            f"paraphrase-target-{index}",
+            target,
+            status="proposed",
+            source="AI 자동 제안",
+        )
+
+    def vector_at_distance(distance: float) -> list[float]:
+        cosine = 1.0 - distance
+        return [cosine, (1.0 - cosine * cosine) ** 0.5]
+
+    vectors = {target: [1.0, 0.0] for target in targets}
+    vectors.update({
+        candidates[0]: vector_at_distance(0.22),
+        candidates[1]: vector_at_distance(0.26),
+        candidates[2]: vector_at_distance(0.29),
+        candidates[3]: vector_at_distance(0.25),
+    })
+    monkeypatch.setenv("EMBEDDINGS_API_BASE", "https://embeddings.invalid/v1")
+    monkeypatch.setattr(embeddings, "circuit_state", lambda: "closed")
+    monkeypatch.setattr(embeddings, "embed_texts", _embedder(vectors, []))
+    _run_candidates(user_id, conversation_id, source_id, monkeypatch, candidates)
+
+    with get_db() as conn:
+        saved = [str(row[0]) for row in conn.execute(
+            "SELECT content FROM memories WHERE user_id=? AND source='AI 자동 제안' "
+            "AND status='proposed' AND id NOT LIKE 'paraphrase-target-%' ORDER BY content",
+            (user_id,),
+        ).fetchall()]
+    assert saved == [candidates[3]]
+    assert _proposal_count(user_id) == 5
+
+
+def test_probe_prints_threshold_grid_with_mocked_embeddings(monkeypatch, capsys):
+    from scripts import memory_dedup_probe
+
+    monkeypatch.setattr(config, "embeddings_api_base", lambda: "https://embeddings.invalid/v1")
+    monkeypatch.setattr(config, "memory_propose_dedup_distance", lambda: 0.18)
+
+    def mock_embed_texts(texts: list[str], *, purpose: str):
+        assert purpose == "query"
+        vectors = []
+        for index in range(0, len(texts), 2):
+            pair = memory_dedup_probe._load_pairs()[index // 2]
+            vectors.extend(([1.0, 0.0], [1.0, 0.0] if pair["label"] == "duplicate" else [0.0, 1.0]))
+        return vectors
+
+    monkeypatch.setattr(memory_dedup_probe, "embed_texts", mock_embed_texts)
+    assert memory_dedup_probe.main() == 0
+    output = capsys.readouterr().out
+    assert "소프트 거리 × 문자 바이그램 Dice 격자" in output
+    assert "| 0.32 |" in output
+    assert "20/20 · FP 0/20" in output

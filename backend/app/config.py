@@ -273,6 +273,16 @@ def memory_propose_dedup_distance() -> float:
     return _bounded_float("MEMORY_PROPOSE_DEDUP_DISTANCE", 0.18, 0.0, 2.0)
 
 
+def memory_propose_dedup_soft_distance() -> float:
+    """Upper distance for text-confirmed paraphrase deduplication."""
+    return _bounded_float("MEMORY_PROPOSE_DEDUP_SOFT_DISTANCE", 0.32, 0.0, 2.0)
+
+
+def memory_propose_dedup_text_min() -> float:
+    """Minimum normalized character-bigram Dice similarity for soft matches."""
+    return _bounded_float("MEMORY_PROPOSE_DEDUP_TEXT_MIN", 0.45, 0.0, 1.0)
+
+
 def memory_propose_dedup_compare_max() -> int:
     """Maximum pending and recently archived proposals embedded per task."""
     return _bounded_int("MEMORY_PROPOSE_DEDUP_COMPARE_MAX", 20, 1, 100)
