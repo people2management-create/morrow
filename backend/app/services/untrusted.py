@@ -10,6 +10,7 @@ _SOURCE_WEB_HOST = re.compile(r"^[A-Za-z0-9.-]{1,253}$")
 _DOCUMENT_PAGE = re.compile(r"^(.*?)\s+p\.(\d{1,6})$", re.IGNORECASE)
 _TOOL_SOURCE_KINDS = {
     "web_search": "web",
+    "read_web_page": "web",
     "read_document": "document",
     "search_documents": "document",
     "calendar_list_events": "calendar",

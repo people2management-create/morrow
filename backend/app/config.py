@@ -756,3 +756,30 @@ def vapid_private_key() -> str | None:
 def vapid_subject() -> str | None:
     value = os.getenv("VAPID_SUBJECT", "").strip()
     return value or None
+
+
+# --- web reader (read_web_page tool) ---
+def web_read_enabled() -> bool:
+    """The read_web_page agent tool is opt-in (off by default)."""
+    return os.getenv("WEB_READ_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def web_read_providers() -> list[str]:
+    """Reader order: ``jina`` (needs JINA_API_KEY) and/or ``direct`` (default ``jina,direct``)."""
+    names: list[str] = []
+    for name in os.getenv("WEB_READ_PROVIDER", "jina,direct").lower().replace(" ", "").split(","):
+        if name in {"jina", "direct"} and name not in names:
+            names.append(name)
+    return names or ["direct"]
+
+
+def web_read_timeout() -> float:
+    return _bounded_float("WEB_READ_TIMEOUT", 15.0, 3.0, 60.0)
+
+
+def web_read_max_chars() -> int:
+    return _bounded_int("WEB_READ_MAX_CHARS", 20000, 1000, 100000)
+
+
+def web_read_max_bytes() -> int:
+    return _bounded_int("WEB_READ_MAX_BYTES", 2_000_000, 100_000, 10_000_000)
