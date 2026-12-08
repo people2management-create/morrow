@@ -152,7 +152,9 @@ def _request_calendar_proposal(ctx: ToolContext, args: dict[str, Any]) -> ToolRe
         elif demo and demo["connected"]:
             provider = "demo-calendar"
         else:
-            return _error("연결된 캘린더가 없습니다. 선택 가능한 제공자: Google Calendar(연결 필요), 데모 캘린더(연결 필요). 먼저 캘린더를 연결해 주세요.")
+            message = "캘린더가 연결되어 있지 않습니다. 설정에서 캘린더를 연결한 뒤 다시 요청해 주세요."
+            summary = f"{message} 연결 가능한 제공자: Google Calendar, 데모 캘린더."
+            return _error(summary, content={"message": message, "needs_connection": True})
 
     try:
         payload = CalendarProposalInput(
