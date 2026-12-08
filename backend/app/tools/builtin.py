@@ -522,6 +522,9 @@ def build_registry(user_id: str | None = None) -> ToolRegistry:
         from app.tools.mcp_tools import build_mcp_tools
         for tool in build_mcp_tools(user_id):
             registry.register(tool)
+    # Browser tools append last so existing tool order stays stable; they are opt-in.
+    from app.tools.browser_tools import register_browser_tools
+    register_browser_tools(registry)
     return registry
 
 
@@ -540,6 +543,10 @@ def summarize_tool_args(name: str, args: dict[str, Any]) -> str:
         "search_conversations": f"대화 검색어: {str(args.get('query', ''))[:120]}",
         "create_schedule": "예약 작업 생성 제안",
     }
+    if name not in summaries:
+        from app.tools import browser_tools
+        if name in browser_tools.BROWSER_TOOL_NAMES:
+            return browser_tools.browser_arg_summaries()[name](args)
     return summaries.get(name, "도구 요청")
 
 
@@ -561,4 +568,7 @@ def sanitize_tool_args(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return {"size": str(args.get("size", "")), "model": str(args.get("model", "")), "prompt": "redacted"}
     if name == "save_memory_proposal":
         return {"content": "redacted", "content_chars": len(str(args.get("content", "")))}
+    from app.tools import browser_tools
+    if name in browser_tools.BROWSER_TOOL_NAMES:
+        return browser_tools.browser_safe_args(name, args)
     return {}
