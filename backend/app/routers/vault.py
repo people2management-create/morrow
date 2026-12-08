@@ -2,16 +2,17 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.services import vault
 from app.shared import current_user
 
 def _require_configured() -> None:
-    """Without VAULT_ENCRYPTION_KEY the vault does not exist: no metadata, no writes."""
+    """Without an encryption key the vault does not exist: no metadata, no writes."""
     from app import config
 
     if config.vault_encryption_key() is None:
@@ -40,14 +41,32 @@ class LoginUpdate(BaseModel):
 
 
 class CardInput(BaseModel):
+    """Card metadata only: the vault never receives a full number or a CVC (PCI DSS)."""
+
     model_config = ConfigDict(extra="forbid")
 
-    number: str = Field(min_length=12, max_length=32)
-    cvc: str = Field(min_length=3, max_length=4)
+    last4: str = Field(min_length=4, max_length=4, pattern=r"^[0-9]{4}$", description="카드 번호 끝 4자리")
     expiry_month: int = Field(ge=1, le=12)
     expiry_year: int = Field(ge=2000, le=2100)
+    brand: str = Field(default="", max_length=32, description="선택: visa, mastercard, amex, discover, jcb, unionpay")
     label: str = Field(default="", max_length=100)
     cardholder: str = Field(default="", max_length=100)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _refuse_secrets(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            for field in ("number", "card_number", "pan", "cvc", "cvv", "cvc2"):
+                if field in data:
+                    raise ValueError("카드 번호 전체와 CVC는 저장하지 않습니다. last4와 메타데이터만 보내 주세요.")
+        return data
+
+    @model_validator(mode="after")
+    def _refuse_pan_in_text(self) -> "CardInput":
+        for text in (self.label, self.cardholder):
+            if len(re.sub(r"[\s-]", "", text)) >= 12 and re.search(r"(?:\d[\s-]?){12,}", text):
+                raise ValueError("라벨·카드 소유자 이름에 카드 번호를 적지 마세요.")
+        return self
 
 
 @router.get("/api/vault/status")
@@ -98,10 +117,10 @@ def cards(user: dict[str, Any] = Depends(current_user)) -> list[dict[str, Any]]:
 def add_card(payload: CardInput, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
     return vault.add_card(
         str(user["id"]),
-        number=payload.number,
-        cvc=payload.cvc,
+        last4=payload.last4,
         expiry_month=payload.expiry_month,
         expiry_year=payload.expiry_year,
+        brand=payload.brand,
         label=payload.label,
         cardholder=payload.cardholder,
     )

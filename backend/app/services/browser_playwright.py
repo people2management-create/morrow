@@ -10,11 +10,19 @@ Install it with::
 Hardening choices in this adapter:
 
 * the browser runs headless by default and never accepts downloads;
-* every top-level document request is re-checked against the URL safety policy,
-  so a server-side redirect into an intranet or metadata address is aborted even
-  though the first URL already passed;
+* Chromium's own DNS is taken out of the path: the browser only talks to the loopback
+  proxy in :mod:`app.services.browser_proxy`, which resolves each host once, applies
+  the SSRF policy to that answer, and connects to exactly those addresses. A name that
+  rebinds between the check and the connect cannot move the browser to a private
+  address, and the same holds for redirects, subframes, and subresources;
+* ``--host-resolver-rules=MAP * ~NOTFOUND`` keeps a request that somehow bypasses the
+  proxy from resolving at all, and QUIC is disabled because HTTP/3 over UDP would;
+* every request URL is re-checked against the URL safety policy as well, so a server
+  side redirect into an intranet or metadata address is aborted even if it arrived;
 * JavaScript dialogs are dismissed instead of accepted;
-* no method logs, returns, or stores the value of a secret field.
+* no method logs, returns, or stores the value of a secret field, and a screenshot is
+  refused while a secret field is revealed (its ``type`` no longer ``password``).
+  While it is masked, Playwright paints over the field before capture.
 """
 
 from __future__ import annotations
@@ -22,7 +30,47 @@ from __future__ import annotations
 from typing import Any
 
 from app import config
+from app.services.browser_proxy import PinnedProxy
 from app.services.browser_session import BrowserDriver, BrowserError, validate_url
+
+# Marks a field that received a vault secret, so a later capture can tell a masked
+# field from one the page has switched to plain text.
+_MARK_SECRET_JS = """
+(el) => {
+  const type = String((el && el.getAttribute && el.getAttribute('type')) || '').toLowerCase();
+  if (el && el.dataset && type === 'password') { el.dataset.morrowSecret = '1'; }
+  return true;
+}
+"""
+
+# Refs of secret fields whose value the page now renders as plain text. An empty list
+# means every secret field is still masked (type=password).
+_REVEALED_SECRETS_JS = """
+() => {
+  const fields = Array.from(document.querySelectorAll('input'))
+    .filter((el) => el.dataset && el.dataset.morrowSecret === '1');
+  return fields
+    .filter((el) => String(el.getAttribute('type') || '').toLowerCase() !== 'password')
+    .map((el) => String(el.getAttribute('data-morrow-ref') || ''));
+}
+"""
+
+
+def chromium_launch_args(proxy_url: str | None) -> list[str]:
+    """Chromium flags that keep every connection going through the pinned proxy."""
+    args = [
+        # HTTP/3 rides UDP straight past an HTTP proxy, so it has to go.
+        "--disable-quic",
+    ]
+    if proxy_url:
+        args.append(f"--proxy-server={proxy_url}")
+        # Chromium bypasses a proxy for loopback by default; without this flag a page
+        # could still reach 127.0.0.1 without the proxy's check seeing it.
+        args.append("--proxy-bypass-list=<-loopback>")
+        # Belt and braces: if anything skips the proxy, it resolves nothing at all.
+        args.append("--host-resolver-rules=MAP * ~NOTFOUND")
+    return args
+
 
 _SNAPSHOT_JS = """
 (limit) => {
@@ -76,8 +124,21 @@ class PlaywrightDriver:
         self._context = None
         self._page = None
         self._closed = False
+        self._proxy: PinnedProxy | None = None
         try:
-            self._browser = self._playwright.chromium.launch(headless=config.browser_headless())
+            # The proxy is a precondition, not an optimization: if it cannot start, no
+            # browser is launched, because a browser without it resolves names itself.
+            try:
+                self._proxy = PinnedProxy().start()
+            except Exception as exc:
+                raise BrowserError(
+                    "브라우저 고정 프록시를 시작하지 못했습니다. 브라우저를 열지 않았습니다. "
+                    f"({type(exc).__name__})"
+                ) from exc
+            self._browser = self._playwright.chromium.launch(
+                headless=config.browser_headless(),
+                args=chromium_launch_args(self._proxy.url),
+            )
             self._context = self._browser.new_context(
                 accept_downloads=False,
                 java_script_enabled=True,
@@ -205,9 +266,39 @@ class PlaywrightDriver:
     def fill_secret(self, ref: str, value: str) -> None:
         # The value is used by the page and dropped here; never logged or returned.
         try:
-            self._locator(ref).fill(value)
+            locator = self._locator(ref)
+            locator.fill(value)
+            # Remember which fields hold a vault secret so a capture can refuse while
+            # the page shows one in plain text.
+            locator.evaluate(_MARK_SECRET_JS)
         except Exception as exc:
             raise BrowserError(f"비밀 값을 입력하지 못했습니다. ({type(exc).__name__})") from exc
+
+    def revealed_secret_refs(self) -> list[str]:
+        """Secret fields the page is currently rendering as plain text."""
+        page = self._require_page()
+        try:
+            refs = page.evaluate(_REVEALED_SECRETS_JS)
+        except Exception:
+            return []
+        return [str(ref) for ref in refs] if isinstance(refs, list) else []
+
+    def screenshot(self) -> bytes:
+        """Capture the page with every password field painted over.
+
+        A password input normally renders bullets, but a site can flip it to
+        ``type=text`` to "show password". Rather than trust the page, this refuses to
+        capture at all while a secret field is revealed, and otherwise masks each
+        password/secret field with Playwright's own ``mask`` overlays.
+        """
+        page = self._require_page()
+        if self.revealed_secret_refs():
+            raise BrowserError("비밀 값이 화면에 드러난 상태여서 캡처하지 않았습니다. 입력란을 가린 뒤 다시 시도해 주세요.")
+        try:
+            mask = [page.locator('input[type="password"], [data-morrow-secret="1"]')]
+            return page.screenshot(type="png", full_page=False, mask=mask)
+        except Exception as exc:
+            raise BrowserError(f"화면을 캡처하지 못했습니다. ({type(exc).__name__})") from exc
 
     def close(self) -> None:
         if self._closed:
@@ -223,6 +314,9 @@ class PlaywrightDriver:
             self._playwright.stop()
         except Exception:
             pass
+        proxy, self._proxy = self._proxy, None
+        if proxy is not None:
+            proxy.stop()
         self._page = None
         self._context = None
         self._browser = None

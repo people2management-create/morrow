@@ -41,6 +41,7 @@ from app.shared import audit, iso_now
 logger = logging.getLogger("morrow.browser")
 
 MAX_URL_LENGTH = 2048
+MEMORY_PNG = b"\x89PNG\r\n\x1a\n" + b"morrow-memory-driver-capture"
 _SESSION_ID = re.compile(r"^[a-f0-9]{16,64}$")
 _REF = re.compile(r"^[A-Za-z0-9_\-:.]{1,64}$")
 _HOSTNAME = re.compile(r"^[a-z0-9](?:[a-z0-9._-]{0,251}[a-z0-9])?$")
@@ -172,6 +173,11 @@ def validate_url(
 
 
 def _ensure_public_host(host: str, resolver: Callable[[str], list[str]] | None) -> None:
+    _public_addresses(host, resolver)
+
+
+def _public_addresses(host: str, resolver: Callable[[str], list[str]] | None) -> list[str]:
+    """Resolve ``host`` once and return the addresses that pass the SSRF policy."""
     if host in _BLOCKED_HOSTS or any(host.endswith(suffix) for suffix in _BLOCKED_SUFFIXES):
         raise UrlBlocked("로컬·사설 주소는 열 수 없습니다.")
     try:
@@ -181,13 +187,46 @@ def _ensure_public_host(host: str, resolver: Callable[[str], list[str]] | None) 
     if literal is not None:
         if _is_blocked_ip(host):
             raise UrlBlocked("사설망·루프백·메타데이터 주소는 열 수 없습니다.")
-        return
+        return [host]
     resolve = resolver or _resolve_host_ips
     addresses = resolve(host)
     if not addresses:
         raise UrlBlocked("주소의 호스트를 확인할 수 없습니다.")
     if any(_is_blocked_ip(address) for address in addresses):
         raise UrlBlocked("이 호스트는 사설망·루프백 주소로 연결되므로 열 수 없습니다.")
+    return addresses
+
+
+def resolve_public_ips(
+    host: str,
+    *,
+    resolver: Callable[[str], list[str]] | None = None,
+    allow_private: bool | None = None,
+) -> list[str]:
+    """Addresses a caller may connect to for ``host``, from a single lookup.
+
+    The URL guard (:func:`validate_url`) decides whether a host is allowed; this
+    function hands back the very addresses that decision was made on. A caller that
+    opens the socket itself — the browser proxy in ``browser_proxy.py`` — must connect
+    to these addresses, never re-resolve the name, so the browser cannot be pointed at
+    a different (private) address by DNS rebinding between the check and the connect.
+    """
+    normalized = (host or "").strip().strip(".").lower()
+    if not normalized:
+        raise UrlBlocked("주소에 호스트가 없습니다.")
+    if not normalized.isascii():
+        try:
+            normalized = normalized.encode("idna").decode("ascii")
+        except UnicodeError as exc:
+            raise UrlBlocked("주소의 호스트가 올바르지 않습니다.") from exc
+    if not _HOSTNAME.match(normalized) or ".." in normalized:
+        raise UrlBlocked("주소의 호스트가 올바르지 않습니다.")
+    if allow_private is None:
+        allow_private = config.browser_allow_private_networks()
+    if allow_private:
+        resolve = resolver or _resolve_host_ips
+        return resolve(normalized) or [normalized]
+    return _public_addresses(normalized, resolver)
 
 
 def host_of(url: str) -> str:
@@ -230,6 +269,8 @@ class BrowserDriver(Protocol):
 
     def fill_secret(self, ref: str, value: str) -> None: ...
 
+    def screenshot(self) -> bytes: ...
+
     def close(self) -> None: ...
 
 
@@ -250,6 +291,8 @@ class MemoryBrowserDriver:
         self.clicks: list[str] = []
         self.typed: list[tuple[str, str]] = []
         self.filled: list[tuple[str, str]] = []
+        self.secret_refs: set[str] = set()
+        self.screenshots = 0
         self.closed = False
 
     def add_page(
@@ -324,8 +367,31 @@ class MemoryBrowserDriver:
         self.typed.append((ref, text))
 
     def fill_secret(self, ref: str, value: str) -> None:
-        self._element(ref)
+        element = self._element(ref)
         self.filled.append((ref, value))
+        if str(element.get("input_type") or "").lower() == "password":
+            self.secret_refs.add(ref)
+
+    def revealed_secret_refs(self) -> list[str]:
+        """Secret fields whose ``input_type`` is no longer ``password``."""
+        revealed: list[str] = []
+        for ref in sorted(self.secret_refs):
+            try:
+                element = self._element(ref)
+            except BrowserError:
+                continue
+            if str(element.get("input_type") or "").lower() != "password":
+                revealed.append(ref)
+        return revealed
+
+    def screenshot(self) -> bytes:
+        """A stand-in capture: refuses while a secret field is revealed."""
+        if self.closed:
+            raise BrowserError("이미 닫힌 브라우저입니다.")
+        if self.revealed_secret_refs():
+            raise BrowserError("비밀 값이 화면에 드러난 상태여서 캡처하지 않았습니다. 입력란을 가린 뒤 다시 시도해 주세요.")
+        self.screenshots += 1
+        return MEMORY_PNG
 
     def close(self) -> None:
         self.closed = True
@@ -576,6 +642,35 @@ class BrowserSessionManager:
                 "field": field,
                 "username": secret.username,
                 "filled": True,
+            }
+
+    def screenshot(self, user_id: str, session_id: str) -> dict[str, Any]:
+        """Capture the page for the user, with password fields masked.
+
+        The driver refuses the capture outright while a vault-filled field is rendered
+        as plain text (a page can switch ``type=password`` to ``type=text``), so a secret
+        never reaches the image through this path.
+        """
+        with self._lock:
+            session = self._require(user_id, session_id, allow_handover=True)
+            try:
+                image = session.driver.screenshot()
+            except BrowserError:
+                raise
+            except Exception as exc:
+                raise BrowserError(self._network_error_message(exc, "화면을 캡처하지 못했습니다.")) from exc
+            self._note_page(session)
+            self._audit(user_id, "browser.screenshot", {
+                "session_id": session.id,
+                "url": _safe_url_for_log(self._current_url(session)),
+                "bytes": len(image),
+            })
+            return {
+                "session_id": session.id,
+                "mime": "image/png",
+                "bytes": len(image),
+                "password_fields_masked": True,
+                "image": image,
             }
 
     def begin_handover(self, user_id: str, session_id: str, reason: str) -> dict[str, Any]:
@@ -870,6 +965,14 @@ class BrowserSessionManager:
 
 def _payment_hint(text: str) -> bool:
     return bool(_PAYMENT_HINT.search(text or ""))
+
+
+def _safe_url_for_log(url: str) -> str:
+    """Scheme/host/path only; a query string can carry a one-time token."""
+    match = re.match(r"^(https?://[^/?#]+)([^?#]*)", url or "", re.IGNORECASE)
+    if not match:
+        return (url or "")[:120]
+    return (match.group(1) + match.group(2))[:200]
 
 
 SESSIONS = BrowserSessionManager()

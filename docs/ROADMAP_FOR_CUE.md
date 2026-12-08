@@ -1,9 +1,9 @@
 # morrow 개선 로드맵 — Cue(코딩 에이전트)용 작업 명세
 
-> 작성일: 2026-12-07 (Asia/Seoul) · 상태 갱신: 2026-12-08 밤 (Asia/Seoul, 웨이브 1–6 + #78–#82 전부 병합·운영 배포, 문서·코드 동기화 [PR #83](https://github.com/people2management-create/morrow/pull/83). **웨이브 7: 트랙 14개 계획** — W7-guard-report·W7-backup·W7-legacy-fixture·W7-llm-fallback·W7-ui-0/-tasks/-topics/-metrics·W7-vault-a/-b/-c·W7-guard-parser·W7-readiness·W7-shared-split)
+> 작성일: 2026-12-07 (Asia/Seoul) · 상태 갱신: 2026-12-08 밤 (Asia/Seoul, 웨이브 1–6 + #78–#82 전부 병합·운영 배포, 문서·코드 동기화 [PR #83](https://github.com/people2management-create/morrow/pull/83). **웨이브 7: 트랙 14개 계획(vault-a/-b/-c 3개는 PR #85로 완료 → Cue 남은 트랙 11개)** — W7-guard-report·W7-backup·W7-legacy-fixture·W7-llm-fallback·W7-ui-0/-tasks/-topics/-metrics·W7-vault-a/-b/-c·W7-guard-parser·W7-readiness·W7-shared-split)
 > 기준 코드: `main` @ [`f717e13`](https://github.com/people2management-create/morrow/commit/f717e13) (#83 병합; 코드는 `0cad235`=#82와 동일, 운영 배포 확인). 운영 마이그레이션 **0001–0023**(빈 번호 0004·0006·0011·0017·0022 — 0022는 의도된 무해한 빈 번호), `PREMIGRATION_BACKUP_KEEP=2`. 운영 플래그(사용자 설정, Cue는 확인·변경하지 않음): `AGENT_MODE=auto`, `AGENT_VERIFY=shadow`, `RAG_JUDGE_MODE=shadow`, `MEMORY_PROPOSE_DEDUP_DISTANCE=0.30`, `TOOL_GUARD_MODE` 미설정(=warn); 푸시·MCP·샌드박스·예약·자동 기억 제안·프록시 신뢰·백그라운드 작업·주제 기억·브라우저(Playwright 미설치)·금고(`VAULT_ENCRYPTION_KEY` 미설정 → `/api/vault` 404)는 off. 준비 점검의 유일한 WARN은 `AUTH_ALLOW_BEARER=1`. `SIGNUP_MODE=closed`.
 > 목적: 오픈소스 AI 비서/에이전트 프로젝트와 비교해 morrow에서 **더 발전시켜야 할 기능**을 찾고, Cue가 그대로 구현할 수 있는 **작업 단위(Task)** 로 정리한다.
-> Cue는 이 문서를 읽고 **「다음 작업 (Cue 지시서) — 병렬 작업 계획 (웨이브 7)」** 의 트랙 14개(**W7-guard-report** 가드 감사 리포트, **W7-backup** 일일 온라인 백업, **W7-legacy-fixture** 구 스키마 마이그레이션 테스트, **W7-llm-fallback** 채팅 모델 폴백, **W7-ui-0/-tasks/-topics/-metrics** 숨김형 화면, **W7-vault-a/-b/-c** #82 보안 후속, **W7-guard-parser** 가드 파서 보완, **W7-readiness** 준비 점검 확장, **W7-shared-split** 맨 마지막 분해)을 **트랙마다 별도 브랜치·PR**로, 문서의 병합 그룹(1→2→3)에 따라 병렬로 진행한다. 각 PR은 진행 현황 표에서 **자기 트랙 행만** 고친다. 트랙을 섞지 말고, 「웨이브 8 대기 항목」(enforce·메일 등)은 시작 조건이 충족될 때까지 시작하지 말 것. 아래 웨이브 6 절은 **완료 기록**이다(다시 구현하지 말 것). **운영 서버·`.env`·`.env.local`·`AGENT_MODE`·모델 바이너리·사이드카/판단 모델/리랭커/Colima/Docker 설정은 건드리지 말 것(`docker pull`/`docker run` 금지, enforce·가드 block 기본값 변경 금지).** 판단 모델 주소는 운영자가 설정한다(문서에서는 `<EVO-X2 tailnet 주소>`). 재스모크·실기기 확인·켜기·launchd 설치는 사용자 몫이다.
+> Cue는 이 문서를 읽고 **「다음 작업 (Cue 지시서) — 병렬 작업 계획 (웨이브 7)」** 의 남은 트랙 11개(원래 14개 중 vault 3개는 #85로 완료; **W7-guard-report** 가드 감사 리포트, **W7-backup** 일일 온라인 백업, **W7-legacy-fixture** 구 스키마 마이그레이션 테스트, **W7-llm-fallback** 채팅 모델 폴백, **W7-ui-0/-tasks/-topics/-metrics** 숨김형 화면, **W7-vault-a/-b/-c** #82 보안 후속(→ [PR #85](https://github.com/people2management-create/morrow/pull/85)로 완료, 제외), **W7-guard-parser** 가드 파서 보완, **W7-readiness** 준비 점검 확장, **W7-shared-split** 맨 마지막 분해)을 **트랙마다 별도 브랜치·PR**로, 문서의 병합 그룹(1→2→3)에 따라 병렬로 진행한다. 각 PR은 진행 현황 표에서 **자기 트랙 행만** 고친다. 트랙을 섞지 말고, 「웨이브 8 대기 항목」(enforce·메일 등)은 시작 조건이 충족될 때까지 시작하지 말 것. 아래 웨이브 6 절은 **완료 기록**이다(다시 구현하지 말 것). **운영 서버·`.env`·`.env.local`·`AGENT_MODE`·모델 바이너리·사이드카/판단 모델/리랭커/Colima/Docker 설정은 건드리지 말 것(`docker pull`/`docker run` 금지, enforce·가드 block 기본값 변경 금지).** 판단 모델 주소는 운영자가 설정한다(문서에서는 `<EVO-X2 tailnet 주소>`). 재스모크·실기기 확인·켜기·launchd 설치는 사용자 몫이다.
 > 근거 표기: ✅ = 해당 저장소 README/공식 문서/디렉터리에서 직접 확인함 · ❓ = 확인하지 못했거나 문서가 모호함(구현 전에 직접 확인할 것) · ❌ = 없음.
 > 모든 저장소 링크는 `…/tree/HEAD/…`(기본 브랜치) 형식이다. 스타 수·최근 푸시 시각은 2026-12-06 GitHub API 기준이다. 진행 현황은 2026-12-08 `main` @ `0cad235` 코드 대조(라우터·서비스·마이그레이션·환경 변수·테스트)와 P0-1 재스모크·P0-2 재스모크(`P0-2-rerun-20261207.md`)·P0-5 C1/C2 스모크(`P0-5-C1C2-20261207.md`)·웨이브 2 스모크(`wave2-20261207.md`)·웨이브 3 스모크(`wave3-20261208.md`)·웨이브 4 스모크(`wave4-20261208.md`)·J1 실측(`j1-20261208.md`)·웨이브 5 스모크(`wave5-20261208.md`) 보고서 기준이다.
 
@@ -48,13 +48,13 @@
 | W7-legacy-fixture (웨이브 7, G1, 규모 S) | **완료** | [PR #87](https://github.com/people2management-create/morrow/pull/87): 13개 구 스키마 테이블의 행 보존·백업 무결성·재실행 멱등성, v1/v10 재개, FTS 3종 검색, 외래 키 검사. strict 백엔드 696 passed·0 xfailed, Ruff·프런트 검증 통과; 최신 GitHub CI 4/4 성공. 소스·타 트랙 파일은 수정하지 않음. | 기능·검증 완료, G1 병합 대기. 운영 조치 없음. |
 | W7-llm-fallback (웨이브 7, G1, 규모 M) | **다음(진행 예정)** | 채팅 모델 연속 실패 시 폴백 엔드포인트로 전환하는 서킷(기본 off). 자세한 명세는 「웨이브 7」 절의 Track W7-llm-fallback. | 아직 PR 없음. 병합 그룹 G1. |
 | W7-ui-0 (웨이브 7, G1, 규모 S) | **다음(진행 예정)** | 프런트 기능 탭 레지스트리·플래그 프로브·`/api/me` role 추가(자리표시 3개). 자세한 명세는 「웨이브 7」 절의 Track W7-ui-0. | 아직 PR 없음. 병합 그룹 G1. |
-| W7-vault-a (웨이브 7, G1, 규모 M) | **다음(진행 예정)** | 카드 CVC/PAN 저장 제거(`0024`, 끝 4자리·브랜드·만료만 유지). 자세한 명세는 「웨이브 7」 절의 Track W7-vault-a. | 아직 PR 없음. 병합 그룹 G1. |
-| W7-vault-c (웨이브 7, G1, 규모 M) | **다음(진행 예정)** | Chromium 접속 IP 검증(DNS 리바인딩)과 비밀번호 필드 캡처 마스킹. 자세한 명세는 「웨이브 7」 절의 Track W7-vault-c. | 아직 PR 없음. 병합 그룹 G1. |
+| W7-vault-a (웨이브 7, G1, 규모 M) | **완료 — [PR #85](https://github.com/people2management-create/morrow/pull/85)가 대신 구현(별도 개발 AI). Cue는 이 트랙을 만들지 말 것.** | 카드 CVC/PAN 저장 제거(`0024`, 끝 4자리·브랜드·만료만 유지). 자세한 명세는 「웨이브 7」 절의 Track W7-vault-a. | #85가 `0024_vault_cards_metadata_only.sql`로 구현(트랙 명세의 `0024_vault_cards_no_secrets.sql` 이름 대신). |
+| W7-vault-c (웨이브 7, G1, 규모 M) | **완료 — [PR #85](https://github.com/people2management-create/morrow/pull/85)가 대신 구현(별도 개발 AI). Cue는 이 트랙을 만들지 말 것.** | Chromium 접속 IP 검증(DNS 리바인딩)과 비밀번호 필드 캡처 마스킹. 자세한 명세는 「웨이브 7」 절의 Track W7-vault-c. | #85가 `browser_proxy.py`(고정 프록시)·`--host-resolver-rules`·캡처 마스킹으로 구현. |
 | W7-guard-parser (웨이브 7, G1, 규모 S–M) | **진행 중** | `N일/주 뒤·후`, 이번·다음 달 말일/월말, 다음 달 N일·주차 날짜 후보를 추가했고, 금액 필드가 없는 payload의 `amount_missing` 소음을 제거했다. 기존 금액 필드의 경고·한도 검사와 guard 기본값·코드명은 유지. | [PR #86](https://github.com/people2management-create/morrow/pull/86) 열림(G1). strict backend **693 passed, 0 xfailed**, Ruff 통과; 원격 CI 대기. `block` 전환은 사용자 결정. |
 | W7-ui-tasks (웨이브 7, G2, 규모 M) | **다음(진행 예정)** | 백그라운드 작업 화면(목록·이벤트·steer·취소, 플래그 off면 숨김). 자세한 명세는 「웨이브 7」 절의 Track W7-ui-tasks. | 아직 PR 없음. 병합 그룹 G2. |
 | W7-ui-topics (웨이브 7, G2, 규모 M) | **다음(진행 예정)** | 주제·에피소드 기억 화면(보기·삭제, 플래그 off면 숨김). 자세한 명세는 「웨이브 7」 절의 Track W7-ui-topics. | 아직 PR 없음. 병합 그룹 G2. |
 | W7-ui-metrics (웨이브 7, G2, 규모 S–M) | **다음(진행 예정)** | 관리자 지표 화면(관리자만). 자세한 명세는 「웨이브 7」 절의 Track W7-ui-metrics. | 아직 PR 없음. 병합 그룹 G2. |
-| W7-vault-b (웨이브 7, G2, 규모 M) | **다음(진행 예정)** | `VAULT_ENCRYPTION_KEYS` MultiFernet 키 회전 + 재암호화 스크립트. 자세한 명세는 「웨이브 7」 절의 Track W7-vault-b. | 아직 PR 없음. 병합 그룹 G2. |
+| W7-vault-b (웨이브 7, G2, 규모 M) | **완료 — [PR #85](https://github.com/people2management-create/morrow/pull/85)가 대신 구현(별도 개발 AI). Cue는 이 트랙을 만들지 말 것.** | `VAULT_ENCRYPTION_KEYS` MultiFernet 키 회전 + 재암호화 스크립트. 자세한 명세는 「웨이브 7」 절의 Track W7-vault-b. | #85가 `VAULT_ENCRYPTION_KEYS`·MultiFernet·`scripts/rotate_vault_keys.py`로 구현. |
 | W7-readiness (웨이브 7, G2, 규모 S) | **다음(진행 예정)** | 준비 점검기(`readiness/check.py`)에 웨이브 7 플래그 점검 추가. 자세한 명세는 「웨이브 7」 절의 Track W7-readiness. | 아직 PR 없음. 병합 그룹 G2. |
 | W7-shared-split (웨이브 7, G3, 규모 M–L) | **다음(진행 예정)** | `app/shared.py` 분해·`import *` 제거·Ruff 규칙 확대(동작 불변, 맨 마지막 단독). 자세한 명세는 「웨이브 7」 절의 Track W7-shared-split. | 아직 PR 없음. 병합 그룹 G3. |
 | P2-1 음성 대화 | **미착수** | `/api/audio/*`·LiveKit 코드 없음(2026-12-08 확인). | 한국어 TTS 후보 조사부터. 우선순위 낮음. |
@@ -98,7 +98,7 @@
 | 2 | `AUTH_ALLOW_BEARER` 정책 | 결정 대기 | 사용자 | 준비 점검의 유일한 WARN. 웹은 쿠키+CSRF라 끄는 것을 권장하나 예전 Bearer 클라이언트가 깨지므로 사용자 결정. 코드 과제 없음. |
 | 3 | #82 브라우저 자동화 + 비밀 금고 켜기 | 완료(기본 off), 운영 배포됨 | 사용자 | `0cad235` 병합·배포(운영 DB `0023` 적용). 켜기 전에 순위 5의 보안 후속을 먼저 권장. 켜려면 Playwright 설치 + `BROWSER_ENABLED=1`, 금고는 `VAULT_ENCRYPTION_KEY`(Fernet) 필요. 실브라우저 스모크 뒤 결정. |
 | 4 | #81 플래그 켜기(`BACKGROUND_TASKS_ENABLED`, `MEMORY_TOPICS_ENABLED`, `MEMORY_EPISODE_AUTO_RECORD`) | 완료(기본 off) | 사용자 | 운영 스모크 뒤 켜기. 둘 다 프런트 화면이 없어 채팅 도구·API로만 쓸 수 있다(→ W7-ui). |
-| 5 | #82 보안 후속 4건 | 계획됨(웨이브 7 W7-vault-a/-b/-c) | Cue | (a) 카드 **CVC/PAN 저장 제거**(결제 실행이 없으니 저장하지 않음; 최소 메타데이터만), (b) **MultiFernet 키 회전**(키를 잃거나 바꾸면 비밀 복구 불가), (c) **Chromium DNS 리바인딩 고정**(검증한 IP로 접속 고정 — 프리플라이트와 같은 방식), (d) **스크린샷 비밀번호 마스킹**(비밀번호 필드가 화면 캡처·스냅샷에 남지 않게). 브라우저·금고를 켜기 전에 끝내야 함(W7-vault-a CVC/PAN 제거·0024, W7-vault-b MultiFernet, W7-vault-c DNS 고정·마스킹). |
+| 5 | #82 보안 후속 4건 | **구현·병합: [PR #85](https://github.com/people2management-create/morrow/pull/85)**(W7-vault-a/-b/-c 대체; 운영 배포는 사용자) | Cue | (a) 카드 **CVC/PAN 저장 제거**(결제 실행이 없으니 저장하지 않음; 최소 메타데이터만), (b) **MultiFernet 키 회전**(키를 잃거나 바꾸면 비밀 복구 불가), (c) **Chromium DNS 리바인딩 고정**(검증한 IP로 접속 고정 — 프리플라이트와 같은 방식), (d) **스크린샷 비밀번호 마스킹**(비밀번호 필드가 화면 캡처·스냅샷에 남지 않게). 브라우저·금고를 켜기 전에 끝내야 함(W7-vault-a CVC/PAN 제거·0024, W7-vault-b MultiFernet, W7-vault-c DNS 고정·마스킹). |
 | 6 | 도구 가드 `block` 전환 판단 | warn 운영 중 | Cue(근거) → 사용자 | `tool.param_guard_warning`·`approval.param_guard_warning` 감사를 모아 오탐률을 보는 **읽기 전용 리포트가 없다**(→ W7-guard-report, 오탐 줄이기는 W7-guard-parser). |
 | 7 | J3c 판단 필터 enforce | 미착수 | 대기 | shadow 1–2주 + J3b 리포트 + 사용자 승인 전에는 시작 금지(웨이브 8 대기 표). |
 | 8 | P0-0 잔여 | 부분 완료 | Cue | 구 전체 스키마 DB 픽스처 테스트 없음(W7-legacy-fixture, 웨이브 7 G1). `shared.py` 478줄·`import *` 8곳 분해와 Ruff 규칙 확대는 파일 이동이 커서 다른 웨이브 7 트랙이 병합된 뒤 단독으로(W7-shared-split; #82 병합으로 선행 조건 충족). |
@@ -117,7 +117,7 @@
 | — | P2-6 시간축 지식 그래프 | 부분(경량 대안) | 보류 | #81 주제·에피소드 기억으로 대체. 그래프는 보류 유지. |
 | — | P2-5 · `APPROVAL_POLICY=default`/`AUTO_APPROVE_TOOLS` · J1 어댑터 | 폐기 | — | P2-5는 P1-7로 승격. 자동 승인 정책은 의도적으로 지원하지 않음(`strict`만, 다른 값은 경고 후 strict). J1 어댑터는 실측 뒤 폐기. |
 
-### 웨이브 7 (Cue 병렬 트랙 14개) — 명세는 아래 「다음 작업 (Cue 지시서) — 웨이브 7」
+### 웨이브 7 (Cue 병렬 트랙 14개 중 vault 3개는 #85로 완료, 남은 11개) — 명세는 아래 「다음 작업 (Cue 지시서) — 웨이브 7」
 
 권장안이던 6개 묶음을 소유 파일이 겹치지 않도록 14개 트랙으로 쪼갰다(UI는 4개, 금고 보안 후속은 3개, 가드 파서·준비 점검 추가). 병합 그룹은 G1(8개 동시) → G2(5개) → G3(`W7-shared-split` 단독). 모두 새 기능은 기본 off, 스크립트는 읽기 전용 또는 운영자가 직접 실행한다.
 
@@ -144,7 +144,7 @@
 - **테스트:** strict 백엔드 `REQUIRE_SQLITE_VEC=1 python -m pytest -q`가 **전부 통과·xfail 0**(기존 테스트 수 이하로 줄어들면 안 됨), `ruff check --config ruff.toml .` 통과, 프런트를 건드리면 `npm run typecheck`·`npm run build`·`npm run test:auth-cookie`·`npm run test:markdown-rendering`(+ PWA 테스트) 통과. 새 테스트는 가능하면 **새 파일**에 둔다. OpenAPI 경로 스냅샷은 **가산 전용**(경로 삭제 금지).
 - 실제 외부 API·유료 API·실 임베딩/모델/판단 서버·Docker·**실 Chromium/Playwright**를 CI 테스트에서 호출하지 않는다(fake/monkeypatch/`httpx.MockTransport`/`memory` 드라이버, 시계 주입). 로컬 스텁은 `127.0.0.1`·표준 입출력만. 실서버가 필요한 확인은 **스킵 가능한 별도 스크립트**로 두고 실행은 사용자가 한다.
 - 프런트 문구·에러 메시지는 한국어, 식별자는 영어. **비밀·사설 호스트명·개인 경로·실제 HR 문서/개인 데이터를 저장소에 넣지 말 것**(합성 데이터만). 계측·감사는 실패해도 사용자 요청을 깨뜨리지 않는다(fail-open). 로그·감사에 질의·답변·비밀 **원문을 남기지 말 것**.
-- **마이그레이션 번호 예약:** **`0024` = W7-vault-a**(유일하게 확정 사용). `0025` = W7-llm-fallback이 **정말 필요할 때만**(기본 설계는 `llm_calls.model`·`audit_log`만 사용, 스키마 변경 없음). `0026` 이후는 비어 있음 — 필요하면 PR을 멈추고 번호를 요청한다. `0017` = P1-4b 메일 예약, `0011` = P1-7이 필요할 때만, `0004`·`0006`·`0022`는 의도적으로 비어 있음. 마이그레이션을 추가하는 트랙은 `test_migrations.py`·`test_agent_loop.py`의 **버전·적용 목록 기대치만** 고칠 수 있다(`W7-legacy-fixture`는 최신 번호를 **동적으로** 읽으므로 고칠 필요가 없어야 한다).
+- **마이그레이션 번호 예약:** **`0024` = 사용됨: [PR #85](https://github.com/people2management-create/morrow/pull/85)의 `0024_vault_cards_metadata_only.sql`**(W7-vault-a를 대신 구현하며 먼저 병합돼 번호를 가져갔다. 다른 트랙은 `0024`를 쓰지 말 것). `0025` = W7-llm-fallback이 **정말 필요할 때만**(기본 설계는 `llm_calls.model`·`audit_log`만 사용, 스키마 변경 없음). `0026` 이후는 비어 있음 — 필요하면 PR을 멈추고 번호를 요청한다. `0017` = P1-4b 메일 예약, `0011` = P1-7이 필요할 때만, `0004`·`0006`·`0022`는 의도적으로 비어 있음. 마이그레이션을 추가하는 트랙은 `test_migrations.py`·`test_agent_loop.py`의 **버전·적용 목록 기대치만** 고칠 수 있다(`W7-legacy-fixture`는 최신 번호를 **동적으로** 읽으므로 고칠 필요가 없어야 한다).
 
 ### 파일 소유 지도 (`main` @ `f717e13` 기준)
 
@@ -166,7 +166,7 @@
 | `backend/app/services/param_guard.py`(`extract_constraints`·`_weekday_dates`·`evaluate_payload`의 금액 구역), 신규 `backend/test_param_guard_gaps.py`, `test_param_guard.py`(기존 기대치는 **바꾸지 말고** 필요 시 추가만) | **W7-guard-parser** | `TOOL_GUARD_MODE` 기본값·감사 이름·`GuardIssue` 코드 이름 **불변**. `agent_loop.py`·`approvals.py` 수정 금지 |
 | `backend/readiness/check.py`, `docs/AGENT_MODE_READINESS.md`의 **점검 목록 절**, `test_agent_readiness.py`(보강만) | **W7-readiness** | **vault-b·llm-fallback 병합 뒤.** 읽기 전용 점검만 |
 | `backend/app/shared.py` 전체, `backend/app/routers/*.py`의 `import *` 줄, 신규 `backend/app/services/{llm,search,google_oauth}.py`·`backend/app/deps.py`, `backend/ruff.toml` | **W7-shared-split** | **그룹 3, 다른 모든 PR 병합 뒤 단독.** 동작·경로·응답 불변 |
-| `backend/app/migrations/` | **번호 소유자제** | `0024`=vault-a, `0025`=llm-fallback(필요할 때만) |
+| `backend/app/migrations/` | **번호 소유자제** | `0024`=#85(사용됨), `0025`=llm-fallback(필요할 때만), 그 외 다음 빈 번호는 `0026` |
 | `backend/app/config.py` | **공유**: 각자 **자기 구역에만** 추가 | llm-fallback(`# --- llm fallback ---`), vault-b(vault 키 함수 옆) |
 | `backend/.env.example`, `README.md`, `backend/requirements.txt`, `docs/BROWSER_AUTOMATION_VAULT.md` | **공유**: 각 트랙이 **자기 제목의 새 블록/절/줄**을 추가 | 기존 줄 재정렬 금지, 충돌 시 양쪽 유지 |
 | `backend/app/routers/chat.py`, `tools/base.py`, `services/embeddings.py`, `services/judge_client.py`, `services/sandbox_runner.py`, `routers/calendar.py`, `routers/documents.py`, `app/database.py`, `app/__init__.py` | **이번 웨이브 수정 금지** | llm-fallback의 `meta` 한 줄 예외만 위 표 |
@@ -178,8 +178,8 @@
 
 | 그룹 | 트랙 | 조건 |
 |---|---|---|
-| **G1** | W7-guard-report, W7-backup, W7-legacy-fixture, W7-llm-fallback, W7-ui-0, W7-vault-a, W7-vault-c, W7-guard-parser | 서로 소유 파일이 겹치지 않는다(`vault.py`는 vault-a가 카드 구역, vault-c는 건드리지 않음). 선행 조건 없음 |
-| **G2** | W7-ui-tasks, W7-ui-topics, W7-ui-metrics, W7-vault-b, W7-readiness | ui-3종은 **ui-0 뒤**, vault-b는 **vault-a 뒤**(같은 `vault.py`·`BROWSER_AUTOMATION_VAULT.md`), readiness는 **vault-b·llm-fallback 뒤**(점검할 키가 생긴 뒤) |
+| **G1** | W7-guard-report, W7-backup, W7-legacy-fixture, W7-llm-fallback, W7-ui-0, W7-guard-parser | 서로 소유 파일이 겹치지 않는다(`vault.py`는 vault-a가 카드 구역, vault-c는 건드리지 않음). 선행 조건 없음 |
+| **G2** | W7-ui-tasks, W7-ui-topics, W7-ui-metrics, W7-readiness | ui-3종은 **ui-0 뒤**, vault-b는 **vault-a 뒤**(같은 `vault.py`·`BROWSER_AUTOMATION_VAULT.md`), readiness는 **llm-fallback 뒤**(vault 키 점검은 #85의 `VAULT_ENCRYPTION_KEYS`를 기준으로 한다) |
 | **G3** | **W7-shared-split** | **맨 마지막, 단독.** G1·G2가 모두 병합되고 `main`이 조용할 때. 다른 PR이 열려 있으면 시작하지 말 것 |
 
    - 늦게 병합하는 PR이 **rebase 책임**을 진다(`git fetch && git rebase origin/main` 후 CI 재확인). 한 트랙의 다음 PR은 앞 PR이 병합된 `main`에서 새로 딴다. 그룹 N+1 PR은 그룹 N이 모두 병합될 때까지 **초안으로만 열고** 병합하지 않는다.
@@ -244,7 +244,7 @@
 - **환경 변수:** 없음. **수용 테스트:** 가짜 응답 렌더(빈/부분 필드 포함), 범위 변경 시 쿼리, 비관리자 숨김, 타입체크·빌드·기존 테스트. `routers/admin.py` 수정 금지.
 - **진행 현황 규칙:** 「W7-ui-metrics」 행만 + 「P1-5」 행에 "지표 화면 있음" 한 문장.
 
-### Track W7-vault-a — 카드 CVC/PAN 저장 제거 (M, 마이그레이션 `0024`, G1)
+### Track W7-vault-a — 카드 CVC/PAN 저장 제거 (M, 마이그레이션 `0024`, G1) — ✅ #85로 완료(구현하지 말 것; 아래는 참고용 명세)
 
 - **왜:** #82 금고는 결제 실행이 없는데도 카드 번호(PAN)와 CVC를 암호화해 저장한다. 쓰지 않는 비밀은 **저장하지 않는 것이 가장 안전**하다. 운영 금고는 현재 꺼져 있다(`VAULT_ENCRYPTION_KEY` 미설정, `/api/vault` 404).
 - **수정 항목:** ① 새 마이그레이션 `0024_vault_cards_no_secrets.sql` — `vault_cards`를 **테이블 재생성**으로 `card_encrypted`·`cvc_encrypted` 컬럼 없이 다시 만들고(`CREATE`→`INSERT … SELECT`→`DROP`→`RENAME`, 인덱스 재생성) 기존 행의 `id`·`user_id`·`label`·`brand`·`last4`·`expiry_*`·`cardholder`·시각은 보존, **암호문은 버린다.** 마이그레이션은 적용 전 자동 백업을 만든다는 점을 문서에 적는다. ② `CardInput`에서 `cvc`를 **제거**(보내면 `422`), `number`는 **brand·`last4` 계산과 Luhn 검사에만 쓰고 저장·로그·감사·오류 메시지에 남기지 않는다.** ③ `add_card`·`_card_metadata`·`list_cards`·`delete_card`가 새 스키마를 쓴다. 응답·도구 반환에서 PAN·CVC 관련 필드는 어디에도 없음. ④ `docs/BROWSER_AUTOMATION_VAULT.md` 카드 절 갱신(결제 실행 없음, 최소 메타데이터만, 되돌릴 수 없는 삭제).
@@ -252,7 +252,7 @@
 - **수용 테스트:** 마이그레이션 전/후(`0023` 스키마에 합성 암호문이 든 행 → `0024`) 메타데이터 보존·암호문 컬럼 없음(`PRAGMA table_info`), 전체 DB 덤프에 합성 PAN·CVC 문자열이 **어디에도 없음**, API에 `cvc`를 보내면 422, 로그(`caplog`)·감사에 PAN 일부도 없음, 다른 사용자 카드 접근 불가, `test_migrations.py`·`test_agent_loop.py` 기대치(버전 목록)만 수정, 기존 금고·브라우저 테스트 통과.
 - **진행 현황 규칙:** 「W7-vault-a」 행 + 「브라우저 자동화 + 비밀 금고」 행 남은 것에서 (a) 문장만 줄임. **병합·배포되면 운영 DB에 `0024`가 적용된다(사용자가 배포)**.
 
-### Track W7-vault-b — MultiFernet 키 회전 (M, G2, vault-a 뒤)
+### Track W7-vault-b — MultiFernet 키 회전 (M, G2, vault-a 뒤) — ✅ #85로 완료(구현하지 말 것; 아래는 참고용 명세)
 
 - **왜:** 지금은 단일 키라 키를 바꾸면 저장된 로그인 비밀을 복호화할 수 없다. 회전 수단이 필요하다.
 - **수정 항목:** ① `config.py`에 `vault_encryption_keys()` — `VAULT_ENCRYPTION_KEYS`(쉼표 구분, **첫 키로 암호화·모든 키로 복호화**)가 있으면 우선, 없으면 기존 `VAULT_ENCRYPTION_KEY` 한 개(하위 호환). 둘 다 없으면 금고 비활성(지금과 동일, 404). 잘못된 키 형식은 키 값 노출 없이 한국어 오류. ② `vault.py`의 암호화 함수 구역을 `cryptography.fernet.MultiFernet`으로. 봉인(`_seal`)의 행 문맥 바인딩·`_open` 검증은 **유지**. ③ `scripts/vault_rekey.py` — 기본 **dry-run**(재암호화 대상 수만 출력), `--apply`일 때만 쓰기. 쓰기 전 `sqlite3` 백업 API로 사본 생성, 한 트랜잭션에서 `vault_logins`의 `password_encrypted`·`totp_secret_encrypted`를 `MultiFernet.rotate()`로 새 첫 키에 재암호화, 끝에 전부 새 첫 키만으로 복호화되는지 검증, 실패 시 롤백. 키·평문은 출력·로그에 남기지 않고 개수만. ④ 문서 「키 회전 절차」(새 키를 앞에 추가 → 재시작 → `--apply` → 구 키 제거).
@@ -260,7 +260,7 @@
 - **수용 테스트:** 단일 키(기존 경로) 동작 불변, 두 키 목록에서 구 키 암호문 복호화·신 키로 암호화, `rotate` 후 구 키만으로는 복호화 불가, dry-run은 쓰기 없음, `--apply` 롤백(중간 실패 주입), 잘못된 키·빈 항목·공백 처리, 에러·로그에 키 문자열 없음, 문맥 바인딩(행 뒤바꿈 감지) 유지, `test_env_docs.py` 통과.
 - **진행 현황 규칙:** 「W7-vault-b」 행 + 금고 행의 (b) 문장. **실제 키 생성·교체·재시작은 사용자 몫**.
 
-### Track W7-vault-c — Chromium 접속 IP 검증과 캡처 마스킹 (M, G1)
+### Track W7-vault-c — Chromium 접속 IP 검증과 캡처 마스킹 (M, G1) — ✅ #85로 완료(구현하지 말 것; 아래는 참고용 명세)
 
 - **왜:** URL 검증은 DNS를 한 번 조회해 막을 주소를 걸러내지만, Chromium이 이어서 **다시 조회**하면 그 사이에 사설 주소로 바뀔 수 있다(DNS 리바인딩). 또 화면 캡처·스냅샷에 비밀번호 입력값이 남으면 안 된다.
 - **수정 항목:** ① **접속 IP 확인/고정**: 가능한 한 **검증한 IP로 접속을 고정**(예: 검증 시점의 IP를 Chromium 호스트 해석 규칙으로 매핑하거나 요청을 검증된 주소로 보내는 방법). 고정이 불가능하면 대체로 **접속 직후 실제 연결 주소를 확인**(`response.server_addr()` 등)하고 차단 대역이면 응답을 버리고 세션을 닫아 오류로 처리. **어느 방식을 택했는지, 남는 한계(예: 고정이 아닌 사후 탐지)** 를 PR 본문과 문서에 명시한다. 기존 `BROWSER_ALLOW_PRIVATE_NETWORKS=0` 의미·`validate_url`의 공개 시그니처는 유지. ② **캡처 마스킹**: 현재 코드에는 스크린샷 기능이 없다(`.screenshot(`·`screenshot` 사용처 없음 확인됨). **새 스크린샷 기능을 만들지 말고**, `mask_sensitive_fields_for_capture()` 헬퍼(비밀번호 입력·`autocomplete=cc-*` 필드와 `browser_fill_secret`로 채운 필드를 캡처 전 가림)를 두고, ⓐ 스냅샷 직렬화가 `type=password` 값·채운 비밀을 **절대 포함하지 않음**을 테스트로 고정, ⓑ 소스 전체에서 `.screenshot(`이 헬퍼를 거치지 않고 쓰이면 실패하는 **정적 검사 테스트**(미래 기능 방지).
@@ -304,7 +304,7 @@
 
 ### Cue에게 붙여넣을 지시문
 
-> 웨이브 7을 시작해. `docs/ROADMAP_FOR_CUE.md`의 「다음 작업 (Cue 지시서) — 병렬 작업 계획 (웨이브 7)」 절(공통 규칙·파일 소유 지도·충돌·병합 규칙·트랙별 명세)을 먼저 끝까지 읽어. 트랙 14개: G1(동시) W7-guard-report, W7-backup, W7-legacy-fixture, W7-llm-fallback, W7-ui-0, W7-vault-a, W7-vault-c, W7-guard-parser → G2 W7-ui-tasks/-topics/-metrics(ui-0 뒤), W7-vault-b(vault-a 뒤), W7-readiness(vault-b·llm-fallback 뒤) → G3 W7-shared-split(마지막, 단독). 트랙마다 최신 origin/main에서 따로 브랜치·PR 하나씩 만들고, 병합 직전 rebase해 CI가 초록(백엔드 REQUIRE_SQLITE_VEC=1 strict, xfail 0, ruff, 프런트 typecheck/build/테스트)일 때만 그룹 순서대로 병합해.
+> 웨이브 7을 시작해. `docs/ROADMAP_FOR_CUE.md`의 「다음 작업 (Cue 지시서) — 병렬 작업 계획 (웨이브 7)」 절(공통 규칙·파일 소유 지도·충돌·병합 규칙·트랙별 명세)을 먼저 끝까지 읽어. 트랙 11개(W7-vault-a/-b/-c는 PR #85로 이미 완료되어 제외): G1(동시) W7-guard-report, W7-backup, W7-legacy-fixture, W7-llm-fallback, W7-ui-0, W7-guard-parser → G2 W7-ui-tasks/-topics/-metrics(ui-0 뒤), W7-readiness(vault-b·llm-fallback 뒤) → G3 W7-shared-split(마지막, 단독). 트랙마다 최신 origin/main에서 따로 브랜치·PR 하나씩 만들고, 병합 직전 rebase해 CI가 초록(백엔드 REQUIRE_SQLITE_VEC=1 strict, xfail 0, ruff, 프런트 typecheck/build/테스트)일 때만 그룹 순서대로 병합해.
 > 규칙: 운영 서버·.env·.env.local·AGENT_MODE는 건드리지 마. GGUF·사이드카·판단 모델·리랭커·Colima·Docker 설정은 건드리지 말고, docker pull/docker run도 하지 마. J3 enforce는 구현하지 말고 TOOL_GUARD_MODE 기본값을 block으로 바꾸지 마. launchd는 문서 예시만 쓰고 설치하지 마. 호스트 이름은 `<EVO-X2 tailnet 주소>` 같은 자리표시로만 써. 새 환경 변수는 꺼짐 기본값으로 backend/.env.example과 README에 적어(test_env_docs.py가 검사). 마이그레이션 번호는 0024=W7-vault-a만 쓰고, 0025는 llm-fallback이 정말 필요할 때만, 0017은 Gmail 예약, 0022는 의도된 빈 번호야. 다른 트랙 소유 파일이 필요하면 먼저 물어봐. 각 PR은 진행 현황 표에서 자기 W7 행만 고치고, 부분만 된 것을 완료로 쓰지 마.
 > 보고: 모든 트랙이 끝나면 PR 번호 전부(트랙별), 그룹별 병합 순서, 최종 main 커밋 해시, 건너뛰거나 막힌 트랙과 이유, 사용자가 할 일(배포·켜기·launchd 설치)을 정리해서 보고해.
 
