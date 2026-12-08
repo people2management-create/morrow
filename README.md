@@ -461,6 +461,8 @@ sqlite3 data/backups/agent.manual-<시각>.sqlite3 "PRAGMA integrity_check;"
 
 `DATABASE_PATH`를 바꿨다면 그 경로를 씁니다. 업로드(`UPLOAD_DIR`)·생성 이미지(`GENERATED_IMAGE_DIR`)는 별도로 복사합니다. 복원은 백엔드를 멈춘 뒤 `agent.sqlite3`와 남아 있는 `agent.sqlite3-wal`·`agent.sqlite3-shm`을 옆으로 옮기고 백업 파일을 `agent.sqlite3`로 놓은 다음 다시 시작합니다. 마이그레이션 직전 자동 백업(`backups/agent.pre-migration-v*.sqlite3`)은 `PREMIGRATION_BACKUP_KEEP`(기본 `2`)개만 유지되므로 장기 보관용 백업은 위처럼 따로 만드세요.
 
+자동 일일 백업과 복원 절차는 [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md)를 참고하세요. 첨부 파일은 `--include-files`를 지정할 때만 함께 복사됩니다.
+
 ### 마이그레이션 목록
 
 `backend/app/migrations/`에 있는 파일이 기준입니다. 번호는 순서대로 적용되며, 빈 번호는 의도된 것입니다.
