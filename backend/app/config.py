@@ -546,10 +546,27 @@ def sqlite_commit_retry_delay_ms() -> int:
 
 
 # --- P0-6: browser automation + secret vault ---
+def vault_encryption_keys() -> tuple[str, ...]:
+    """Fernet keys for the secret vault, primary first.
+
+    ``VAULT_ENCRYPTION_KEYS`` is a comma-separated list whose first entry encrypts new
+    secrets; the rest are kept only so ciphertext written before a rotation still
+    opens. ``VAULT_ENCRYPTION_KEY`` stays supported as the single-key form and as the
+    last decryption fallback, so an existing deployment keeps working unchanged.
+    """
+    values = [part.strip() for part in os.getenv("VAULT_ENCRYPTION_KEYS", "").split(",")]
+    values.append(os.getenv("VAULT_ENCRYPTION_KEY", "").strip())
+    keys: list[str] = []
+    for value in values:
+        if value and value not in keys:
+            keys.append(value)
+    return tuple(keys)
+
+
 def vault_encryption_key() -> str | None:
     """Fernet key for the secret vault; without it every secret read/write fails closed."""
-    value = os.getenv("VAULT_ENCRYPTION_KEY", "").strip()
-    return value or None
+    keys = vault_encryption_keys()
+    return keys[0] if keys else None
 
 
 def browser_enabled() -> bool:

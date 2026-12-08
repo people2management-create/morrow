@@ -381,7 +381,7 @@ def test_vault_listing_tools_return_metadata_only(client):
     headers = signup(client)
     user_id = current_user_id(client, headers)
     vault.add_login(user_id, site="example.com", username="me@example.com", password=PASSWORD)
-    vault.add_card(user_id, number="4111111111111111", cvc="123", expiry_month=12, expiry_year=2030)
+    vault.add_card(user_id, last4="1111", brand="visa", expiry_month=12, expiry_year=2030)
 
     registry = build_registry()
     logins = registry.get("vault_list_logins").run(ctx(user_id), {})

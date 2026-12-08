@@ -35,10 +35,17 @@ def test_planted_secrets_never_leave_the_vault_in_clear(client, caplog):  # noqa
     )
     card = client.post(
         "/api/vault/cards",
-        json={"number": PLANTED_CARD, "cvc": PLANTED_CVC, "expiry_month": 12, "expiry_year": 2031},
+        json={"last4": PLANTED_CARD[-4:], "brand": "visa", "expiry_month": 12, "expiry_year": 2031},
         headers=headers,
     )
     assert card.status_code == 200, card.text
+    # A PAN or CVC is not accepted at all, so it cannot be planted in the first place.
+    refused = client.post(
+        "/api/vault/cards",
+        json={"number": PLANTED_CARD, "cvc": PLANTED_CVC, "expiry_month": 12, "expiry_year": 2031},
+        headers=headers,
+    )
+    assert refused.status_code == 422
     session_id = open_session(user_id)
     driver = list(SESSIONS._sessions.values())[0].driver
     registry = build_registry()

@@ -9,7 +9,7 @@ import pytest
 from cryptography.fernet import Fernet
 from fastapi import HTTPException
 
-from app import config
+from app import config, database
 from app.database import get_db, init_db
 from app.services import vault
 
@@ -178,19 +178,19 @@ def test_totp_matches_rfc_6238_vectors():
         vault.totp_code("not-base32!!")
 
 
-def test_card_is_validated_and_only_metadata_is_returned(vault_key, user_id):
-    with pytest.raises(HTTPException) as bad_luhn:
-        vault.add_card("user-1", number="4111111111111112", cvc="123", expiry_month=12, expiry_year=2030)
-    assert bad_luhn.value.status_code == 400
+def test_card_stores_metadata_only_and_refuses_a_pan_or_cvc(vault_key, user_id):
     with pytest.raises(HTTPException) as expired:
-        vault.add_card("user-1", number=CARD_NUMBER, cvc="123", expiry_month=1, expiry_year=2020)
+        vault.add_card("user-1", last4="1111", expiry_month=1, expiry_year=2020)
     assert expired.value.status_code == 400
-    with pytest.raises(HTTPException) as bad_cvc:
-        vault.add_card("user-1", number=CARD_NUMBER, cvc="12a", expiry_month=12, expiry_year=2030)
-    assert bad_cvc.value.status_code == 400
+    with pytest.raises(HTTPException) as bad_last4:
+        vault.add_card("user-1", last4="11", expiry_month=12, expiry_year=2030)
+    assert bad_last4.value.status_code == 400
+    with pytest.raises(HTTPException) as bad_brand:
+        vault.add_card("user-1", last4="1111", brand="bitcoin", expiry_month=12, expiry_year=2030)
+    assert bad_brand.value.status_code == 400
 
     card = vault.add_card(
-        "user-1", number="4111 1111 1111 1111", cvc="123", expiry_month=12, expiry_year=2030,
+        "user-1", last4="1111", brand="visa", expiry_month=12, expiry_year=2030,
         label="개인 카드", cardholder="KANG JUNHO",
     )
     assert set(card) == {
@@ -199,19 +199,58 @@ def test_card_is_validated_and_only_metadata_is_returned(vault_key, user_id):
     assert card["last4"] == "1111"
     assert card["brand"] == "visa"
     assert CARD_NUMBER not in json.dumps(card, ensure_ascii=False)
-    assert "123" not in json.dumps({key: value for key, value in card.items() if key != "created_at"})
 
-    dump = _all_vault_text()
-    assert CARD_NUMBER not in dump
+    # The service has no parameter that could carry a PAN or a CVC anymore.
+    with pytest.raises(TypeError):
+        vault.add_card("user-1", number=CARD_NUMBER, cvc="123", expiry_month=12, expiry_year=2030)  # type: ignore[call-arg]
+
+    # Neither column exists, so no ciphertext of a card can be written again.
     with get_db() as conn:
-        row = conn.execute("SELECT card_encrypted,cvc_encrypted FROM vault_cards").fetchone()
-    cipher = Fernet(config.vault_encryption_key().encode())
-    assert json.loads(cipher.decrypt(row["card_encrypted"].encode()))["card_number"] == CARD_NUMBER
-    assert json.loads(cipher.decrypt(row["cvc_encrypted"].encode()))["cvc"] == "123"
+        columns = {row["name"] for row in conn.execute("PRAGMA table_info(vault_cards)").fetchall()}
+    assert "card_encrypted" not in columns
+    assert "cvc_encrypted" not in columns
+    assert {"last4", "brand", "expiry_month", "expiry_year", "cardholder"} <= columns
+    assert CARD_NUMBER not in _all_vault_text()
 
     assert vault.list_cards("user-1")[0]["last4"] == "1111"
     vault.delete_card("user-1", card["id"])
     assert vault.list_cards("user-1") == []
+
+
+def test_migration_0024_keeps_card_metadata_and_drops_the_ciphertext(tmp_path):
+    """An existing vault is upgraded in place: rows survive, secrets do not."""
+    old_sql = (database.MIGRATIONS_DIR / "0023_vault_and_browser.sql").read_text(encoding="utf-8")
+    new_sql = (database.MIGRATIONS_DIR / "0024_vault_cards_metadata_only.sql").read_text(encoding="utf-8")
+    scratch = sqlite3.connect(tmp_path / "migration.sqlite3")
+    scratch.row_factory = sqlite3.Row
+    try:
+        scratch.executescript(old_sql)
+        scratch.execute(
+            "INSERT INTO vault_cards(id,user_id,label,brand,last4,expiry_month,expiry_year,cardholder,"
+            "card_encrypted,cvc_encrypted,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("card-1", "user-1", "개인 카드", "visa", "1111", 12, 2030, "KANG JUNHO",
+             "old-pan-ciphertext", "old-cvc-ciphertext", "2026-01-01", "2026-01-01"),
+        )
+        scratch.commit()
+        scratch.executescript(new_sql)
+        scratch.commit()
+        row = scratch.execute("SELECT * FROM vault_cards WHERE id='card-1'").fetchone()
+        columns = {info[1] for info in scratch.execute("PRAGMA table_info(vault_cards)").fetchall()}
+        leftovers = scratch.execute("SELECT name FROM sqlite_master WHERE name='vault_cards_metadata'").fetchone()
+    finally:
+        scratch.close()
+
+    assert row is not None
+    assert row["last4"] == "1111"
+    assert row["label"] == "개인 카드"
+    assert row["brand"] == "visa"
+    assert row["expiry_month"] == 12 and row["expiry_year"] == 2030
+    assert "card_encrypted" not in columns and "cvc_encrypted" not in columns
+    assert columns == {
+        "id", "user_id", "label", "brand", "last4", "expiry_month", "expiry_year",
+        "cardholder", "created_at", "updated_at",
+    }
+    assert leftovers is None
 
 
 def test_delete_login_removes_the_row_and_secret(vault_key, user_id):
@@ -234,7 +273,7 @@ def test_invalid_totp_seed_is_rejected_before_storage(vault_key, user_id):
 
 def test_vault_status_counts_without_names(vault_key, user_id):
     _login()
-    vault.add_card("user-1", number=CARD_NUMBER, cvc="999", expiry_month=6, expiry_year=2031)
+    vault.add_card("user-1", last4="9999", brand="visa", expiry_month=6, expiry_year=2031)
     status = vault.vault_status("user-1")
     assert status == {"configured": True, "logins": 1, "cards": 1}
     assert "github" not in json.dumps(status)

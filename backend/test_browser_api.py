@@ -181,16 +181,26 @@ def test_card_api_validates_and_returns_metadata(enabled_client):
     client = enabled_client
     headers = signup(client)
 
-    bad = client.post(
+    # A full number or a CVC is refused outright: the vault stores metadata only.
+    pan = client.post(
         "/api/vault/cards",
         json={"number": "4111111111111112", "cvc": "123", "expiry_month": 12, "expiry_year": 2030},
         headers=headers,
     )
-    assert bad.status_code == 400
+    assert pan.status_code == 422
+    assert "CVC" in pan.text
+    assert client.get("/api/vault/cards", headers=headers).json() == []
+
+    bad_last4 = client.post(
+        "/api/vault/cards",
+        json={"last4": "444", "expiry_month": 3, "expiry_year": 2031},
+        headers=headers,
+    )
+    assert bad_last4.status_code == 422
 
     created = client.post(
         "/api/vault/cards",
-        json={"number": "5555 5555 5555 4444", "cvc": "987", "expiry_month": 3, "expiry_year": 2031, "label": "업무용"},
+        json={"last4": "4444", "brand": "mastercard", "expiry_month": 3, "expiry_year": 2031, "label": "업무용"},
         headers=headers,
     )
     assert created.status_code == 200, created.text
@@ -198,7 +208,6 @@ def test_card_api_validates_and_returns_metadata(enabled_client):
     assert card["last4"] == "4444"
     assert card["brand"] == "mastercard"
     assert "5555" not in json.dumps(card)
-    assert "987" not in json.dumps(card)
 
     listed = client.get("/api/vault/cards", headers=headers)
     assert listed.status_code == 200 and len(listed.json()) == 1
@@ -235,6 +244,11 @@ def test_vault_input_validation(enabled_client):
     ).status_code == 400
     assert client.post(
         "/api/vault/cards",
-        json={"number": "4111111111111111", "cvc": "12", "expiry_month": 1, "expiry_year": 2030},
+        json={"last4": "111", "expiry_month": 1, "expiry_year": 2030},
+        headers=headers,
+    ).status_code == 422
+    assert client.post(
+        "/api/vault/cards",
+        json={"last4": "1111", "cvc": "123", "expiry_month": 1, "expiry_year": 2030},
         headers=headers,
     ).status_code == 422

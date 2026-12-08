@@ -2,14 +2,20 @@
 
 Security invariants (each one has a test in ``test_vault.py``):
 
-* every secret is encrypted at rest with Fernet (``VAULT_ENCRYPTION_KEY``);
-* metadata reads select metadata columns only and never return a password, TOTP
-  seed, card number, or CVC;
+* every secret is encrypted at rest with Fernet; ``VAULT_ENCRYPTION_KEYS`` may hold
+  several keys, the first encrypting new secrets and the rest only opening older
+  ciphertext, so a key can be rotated without losing stored secrets;
+* card rows hold metadata only — brand, last4, expiry, label, cardholder. A full card
+  number (PAN) and the CVC are never accepted, stored, or read back (PCI DSS);
+* metadata reads select metadata columns only and never return a password or TOTP
+  seed;
 * a decrypted value leaves this module through exactly one entry point,
   :func:`secret_for_fill`, which returns a :class:`FillSecret` whose value is
   excluded from ``repr`` and which callers must never serialize;
-* the encrypted envelope carries the row's site/username (or last4/expiry) so a
-  ciphertext copied onto another row fails to open instead of opening silently.
+* the encrypted envelope carries the row's site/username so a ciphertext copied onto
+  another row fails to open instead of opening silently;
+* :func:`rotate_key_material` re-encrypts every stored ciphertext under the current
+  primary key and leaves rows it cannot open untouched.
 """
 
 from __future__ import annotations
@@ -27,7 +33,7 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlsplit
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from fastapi import HTTPException
 
 from app import config
@@ -73,14 +79,32 @@ def normalize_site(value: str) -> str:
 # --- encryption ---------------------------------------------------------------
 
 
-def _cipher() -> Fernet:
-    key = config.vault_encryption_key()
-    if not key:
-        raise HTTPException(status_code=503, detail="비밀 금고 암호화 키(VAULT_ENCRYPTION_KEY)가 설정되지 않았습니다.")
-    try:
-        return Fernet(key.encode())
-    except (ValueError, TypeError) as exc:
-        raise HTTPException(status_code=503, detail="VAULT_ENCRYPTION_KEY는 Fernet 키여야 합니다.") from exc
+def _configured_keys() -> tuple[str, ...]:
+    keys = config.vault_encryption_keys()
+    if not keys:
+        raise HTTPException(
+            status_code=503,
+            detail="비밀 금고 암호화 키(VAULT_ENCRYPTION_KEYS 또는 VAULT_ENCRYPTION_KEY)가 설정되지 않았습니다.",
+        )
+    return keys
+
+
+def _fernets(keys: tuple[str, ...]) -> list[Fernet]:
+    ciphers: list[Fernet] = []
+    for key in keys:
+        try:
+            ciphers.append(Fernet(key.encode()))
+        except (ValueError, TypeError) as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="VAULT_ENCRYPTION_KEYS 값은 모두 Fernet 키여야 합니다.",
+            ) from exc
+    return ciphers
+
+
+def _cipher() -> MultiFernet:
+    """MultiFernet: the first key encrypts, every key is tried for decryption."""
+    return MultiFernet(_fernets(_configured_keys()))
 
 
 def _encrypt_envelope(payload: dict[str, str]) -> str:
@@ -155,49 +179,25 @@ def _validate_totp_secret(value: str) -> str:
 
 # --- card helpers -------------------------------------------------------------
 
-_BRANDS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("amex", ("34", "37")),
-    ("unionpay", ("62",)),
-    ("mastercard", ("51", "52", "53", "54", "55")),
-    ("visa", ("4",)),
-    ("jcb", ("35",)),
-    ("discover", ("6011", "65")),
-)
+# Card rows carry metadata only: no PAN, no CVC. A brand is therefore supplied by the
+# client (it cannot be derived from last4) and checked against this known set.
+CARD_BRANDS = frozenset({"visa", "mastercard", "amex", "discover", "jcb", "unionpay", "unknown"})
 
 
-def detect_brand(number: str) -> str:
-    for brand, prefixes in _BRANDS:
-        if any(number.startswith(prefix) for prefix in prefixes):
-            return brand
-    return "unknown"
+def _clean_last4(value: str) -> str:
+    digits = re.sub(r"[\s-]", "", value or "")
+    if not re.fullmatch(r"[0-9]{4}", digits):
+        raise HTTPException(status_code=400, detail="카드 끝 4자리는 숫자 4자리여야 합니다.")
+    return digits
 
 
-def luhn_valid(number: str) -> bool:
-    total = 0
-    for index, char in enumerate(reversed(number)):
-        digit = ord(char) - 48
-        if index % 2 == 1:
-            digit *= 2
-            if digit > 9:
-                digit -= 9
-        total += digit
-    return total % 10 == 0
-
-
-def _clean_card_number(value: str) -> str:
-    number = re.sub(r"[\s-]", "", value or "")
-    if not number.isdigit() or not 12 <= len(number) <= 19:
-        raise HTTPException(status_code=400, detail="카드 번호는 12~19자리 숫자여야 합니다.")
-    if not luhn_valid(number):
-        raise HTTPException(status_code=400, detail="카드 번호가 유효하지 않습니다(체크섬 불일치).")
-    return number
-
-
-def _clean_cvc(value: str) -> str:
-    cvc = (value or "").strip()
-    if not re.fullmatch(r"[0-9]{3,4}", cvc):
-        raise HTTPException(status_code=400, detail="CVC는 3~4자리 숫자여야 합니다.")
-    return cvc
+def _clean_brand(value: str) -> str:
+    brand = (value or "").strip().lower()[:32]
+    if not brand:
+        return ""
+    if brand not in CARD_BRANDS:
+        raise HTTPException(status_code=400, detail="카드 브랜드가 올바르지 않습니다.")
+    return brand
 
 
 def _check_expiry(month: int, year: int) -> tuple[int, int]:
@@ -445,34 +445,35 @@ def secret_for_fill(user_id: str, login_id: str, field: str, *, expected_site: s
 def add_card(
     user_id: str,
     *,
-    number: str,
-    cvc: str,
+    last4: str,
     expiry_month: int,
     expiry_year: int,
+    brand: str = "",
     label: str = "",
     cardholder: str = "",
 ) -> dict[str, Any]:
-    cleaned = _clean_card_number(number)
-    security_code = _clean_cvc(cvc)
+    """Store card metadata only.
+
+    The full number and CVC are refused at the API boundary and are not accepted here
+    at all, so neither can reach a column, an audit row, or a log line.
+    """
+    digits = _clean_last4(last4)
+    clean_brand = _clean_brand(brand)
     month, year = _check_expiry(expiry_month, expiry_year)
     if year > datetime.now(timezone.utc).year + 30:
         raise HTTPException(status_code=400, detail="카드 만료 연도가 너무 멉니다.")
-    last4 = cleaned[-4:]
-    context = {"last4": last4, "expiry": f"{month:02d}/{year}"}
-    encrypted = _seal({"card_number": cleaned}, context)
-    encrypted_cvc = _seal({"cvc": security_code}, context)
     now = iso_now()
     card_id = secrets.token_hex(16)
     with get_db() as conn:
         conn.execute(
             "INSERT INTO vault_cards(id,user_id,label,brand,last4,expiry_month,expiry_year,cardholder,"
-            "card_encrypted,cvc_encrypted,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            "created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
             (
-                card_id, user_id, (label or "").strip()[:100], detect_brand(cleaned), last4,
-                month, year, (cardholder or "").strip()[:100], encrypted, encrypted_cvc, now, now,
+                card_id, user_id, (label or "").strip()[:100], clean_brand, digits,
+                month, year, (cardholder or "").strip()[:100], now, now,
             ),
         )
-        audit(conn, user_id, "vault.card_saved", {"card_id": card_id, "brand": detect_brand(cleaned), "last4": last4})
+        audit(conn, user_id, "vault.card_saved", {"card_id": card_id, "brand": clean_brand, "last4": digits})
         row = conn.execute(
             "SELECT id,label,brand,last4,expiry_month,expiry_year,cardholder,created_at,updated_at "
             "FROM vault_cards WHERE id=? AND user_id=?",
@@ -498,6 +499,74 @@ def delete_card(user_id: str, card_id: str) -> None:
             raise HTTPException(status_code=404, detail="저장된 카드를 찾을 수 없습니다.")
         conn.execute("DELETE FROM vault_cards WHERE id=? AND user_id=?", (card_id, user_id))
         audit(conn, user_id, "vault.card_deleted", {"card_id": card_id, "last4": row["last4"]})
+
+
+# --- key rotation -------------------------------------------------------------
+
+
+def _opens_with_primary(primary: Fernet, token: str) -> bool:
+    """True when a ciphertext is already encrypted by the current primary key."""
+    try:
+        primary.decrypt(token.encode("ascii"))
+        return True
+    except (InvalidToken, ValueError, TypeError):
+        return False
+
+
+def rotate_key_material(*, user_id: str | None = None, dry_run: bool = False) -> dict[str, int]:
+    """Re-encrypt every stored ciphertext under the current primary key.
+
+    A rotation is: prepend the new key to ``VAULT_ENCRYPTION_KEYS`` (the old key stays
+    listed so old rows still open), deploy, run this function, then remove the old key.
+    Rows that no listed key can open are counted as ``failed`` and left untouched, so a
+    lost key never destroys the rest of the vault. The envelope body is re-encrypted
+    unchanged, so the site/username binding stays intact.
+    """
+    ciphers = _fernets(_configured_keys())
+    multifernet = MultiFernet(ciphers)
+    primary = ciphers[0]
+    summary = {"rows": 0, "rotated": 0, "already_current": 0, "failed": 0}
+    query = (
+        "SELECT id,user_id,password_encrypted,totp_secret_encrypted FROM vault_logins"
+        + (" WHERE user_id=?" if user_id else "")
+        + " ORDER BY user_id, id"
+    )
+    with get_db() as conn:
+        rows = conn.execute(query, (user_id,) if user_id else ()).fetchall()
+        for row in rows:
+            summary["rows"] += 1
+            updates: dict[str, str] = {}
+            unreadable = False
+            for column in ("password_encrypted", "totp_secret_encrypted"):
+                token = row[column]
+                if not token or _opens_with_primary(primary, str(token)):
+                    continue
+                try:
+                    payload = json.loads(multifernet.decrypt(str(token).encode("ascii")))
+                except (InvalidToken, ValueError, TypeError, json.JSONDecodeError):
+                    unreadable = True
+                    break
+                if not isinstance(payload, dict):
+                    unreadable = True
+                    break
+                body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+                updates[column] = multifernet.encrypt(body).decode("ascii")
+            if unreadable:
+                summary["failed"] += 1
+                continue
+            if not updates:
+                summary["already_current"] += 1
+                continue
+            summary["rotated"] += 1
+            if dry_run:
+                continue
+            assignments = ",".join(f"{column}=?" for column in updates)
+            conn.execute(
+                f"UPDATE vault_logins SET {assignments}, updated_at=? WHERE id=? AND user_id=?",
+                (*updates.values(), iso_now(), str(row["id"]), str(row["user_id"])),
+            )
+            audit(conn, str(row["user_id"]), "vault.keys_rotated", {"login_id": str(row["id"])})
+    return summary
 
 
 def vault_status(user_id: str) -> dict[str, Any]:
