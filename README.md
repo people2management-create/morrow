@@ -1,34 +1,46 @@
 # morrow — 개인 AI 비서
 
-로컬 우선의 개인 AI 작업 공간입니다. 한국어 대화(SSE 스트리밍), 무료 웹 검색(SearXNG + DuckDuckGo 병렬), 문서 업로드·요약, 사용자가 직접 관리하는 기억, 승인 기반 Google/데모 캘린더, 로컬 이미지 생성(모델 선택, 본인 이미지만 삭제), 감사 기록을 제공합니다.
+로컬 우선의 개인 AI 작업 공간입니다. 한국어 대화(SSE 스트리밍), 무료 웹 검색(SearXNG + DuckDuckGo 병렬), 문서 RAG(FTS5 + 선택적 벡터 검색), 검색형 기억과 대화 검색, 승인 기반 Google/데모 캘린더, 예약 작업·알림, 로컬 이미지 생성, 감사 기록을 제공합니다.
 
-채팅의 도구 호출 에이전트 루프(도구 레지스트리 + 쓰기 도구 승인 게이트)는 `AGENT_MODE=off|auto`로 켜고 끕니다. **기본값은 `off`** 입니다.
+채팅의 도구 호출 에이전트 루프(도구 레지스트리 + 쓰기 도구 승인 게이트)는 `AGENT_MODE=off|auto`로 켜고 끕니다. **저장소 기본값은 `off`** 입니다(운영 값은 운영자가 정합니다). 예약 작업·MCP·샌드박스·웹 푸시·백그라운드 작업·주제/시간축 기억·브라우저 자동화·비밀 금고·판단 모델·답변 점검은 모두 **기본 off** 플래그 뒤에 있습니다. 아래 「현재 기능」의 각 항목에 켜는 변수를 적었습니다.
 
-기능 공백과 다음 구현 항목은 [docs/ROADMAP_FOR_CUE.md](docs/ROADMAP_FOR_CUE.md)를 봅니다.
+기능 공백·남은 구현·다음 웨이브는 [docs/ROADMAP_FOR_CUE.md](docs/ROADMAP_FOR_CUE.md)의 「남은 구현」 절을 봅니다. 모든 환경 변수의 기본값은 [`backend/.env.example`](backend/.env.example)이 기준이며, `backend/test_env_docs.py`가 코드가 읽는 키와 이 파일이 어긋나면 CI에서 실패합니다.
 
 > **Google Calendar:** OAuth 자격 증명이 설정되기 전까지는 연결 버튼이 비활성화됩니다. Google 일정 변경은 사용자가 각 제안을 승인한 뒤에만 수행됩니다. 로컬 데모 캘린더 API는 테스트·하위 호환용으로 남아 있습니다.
 
 ## 현재 기능
 
-- **채팅과 기록** — 대화별 메시지 기록, `POST /api/chat/stream` SSE(`meta` / `delta` / `clear` / `done`). 비스트리밍 `POST /api/chat/send`도 유지합니다.
+- **채팅과 기록** — 대화별 메시지 기록, `POST /api/chat/stream` SSE(`meta` / `delta` / `clear` / `done`, 에이전트 모드에서는 `tool_call` / `tool_result` / `approval_required`). 비스트리밍 `POST /api/chat/send`도 유지합니다. 어시스턴트 답변의 Markdown 표를 렌더링합니다.
+- **대화 컨텍스트 압축 (P1-6)** — `CONTEXT_MAX_TOKENS>0`일 때 오래된 대화를 요약해 예산 안에 맞춥니다. 기본 `0`은 최근 12개 메시지 유지(기존 동작).
 - **웹 검색** — 기본 `SEARCH_PROVIDER=searxng,duckduckgo`로 동시에 조회하고 URL 기준으로 합칩니다. `AGENT_MODE=off`에서는 “검색”, “찾아”, “최신”, “출처” 같은 키워드가 있을 때 검색합니다. 출처 카드와 `[n]` 인용.
-- **문서** — PDF, TXT, Markdown, CSV, JSON, DOCX, 이미지(PNG/JPG/WEBP/GIF) 업로드(최대 10MB). 긴 텍스트 문서는 한국어를 고려한 청크로 색인해 질문과 관련된 부분만 찾고, PDF는 페이지 출처를 표시합니다. 임베딩 서버가 없거나 실패해도 SQLite FTS5/BM25 검색은 계속 동작합니다.
-- **기억** — 사용자가 직접 추가·수정·삭제. 사용 on/off. 현재는 최근 수정 항목을 문맥에 넣습니다.
-- **일정** — 데모 캘린더와 Google Calendar(`calendar.events.owned`). 생성은 항상 승인 후.
+- **문서 RAG (P0-2)** — PDF, TXT, Markdown, CSV, JSON, DOCX, 이미지(PNG/JPG/WEBP/GIF) 업로드(최대 10MB). 긴 텍스트 문서는 한국어를 고려한 청크로 색인해 질문과 관련된 부분만 찾고, PDF는 페이지 출처를 표시합니다. 임베딩 서버(`EMBEDDINGS_API_BASE`)가 없거나 실패해도 SQLite FTS5/BM25 검색은 계속 동작하며, 회로 차단·자동 백필로 복구합니다.
+- **문서 관련성 판단 (J3, shadow 전용)** — `RAG_JUDGE_MODE=shadow`와 `RAG_JUDGE_URL`을 설정하면 청크별 판단을 백그라운드로 기록만 합니다. 반환 결과는 바꾸지 않으며 `enforce`는 구현되지 않았습니다(입력해도 shadow로 낮춤). 기본 `off`.
+- **답변 자체 점검 (J2b, shadow 전용)** — `AGENT_VERIFY=shadow`이면 답변 점검 결과를 주석으로만 기록하고 답변·SSE는 바꾸지 않습니다. 기본 `off`.
+- **기억 (P0-4)** — 사용자가 직접 추가·수정·삭제, 사용 on/off. 질문과 관련된 활성 기억을 FTS5 + 벡터 검색(한국어 조사 일치 포함)으로 찾아 문맥에 넣습니다(`MEMORY_TOP_K`). 자동 기억 제안(`MEMORY_AUTO_PROPOSE=on`, 기본 `off`)은 승인 대기 제안만 만들고 거리 기반 중복 제거(`MEMORY_PROPOSE_DEDUP_DISTANCE`)를 거칩니다. 이전 대화 검색(`search_conversations`)도 제공합니다.
+- **주제별·시간축 기억 (#5, 기본 off)** — `MEMORY_TOPICS_ENABLED=1`이면 `/api/memory/topics`·`/api/memory/episodes` API와 `search_memory_topics`·`search_memory_episodes`·`save_topic_memory`·`record_memory_episode` 도구, 채팅 문맥 주입이 켜집니다. 저장 도구는 승인 후에만 저장합니다. `MEMORY_EPISODE_AUTO_RECORD=1`(기본 `0`)은 컨텍스트 압축 때 에피소드를 자동 기록하며 `MEMORY_TOPICS_ENABLED=1`일 때만 동작합니다.
+- **일정 (P1-4a)** — 데모 캘린더와 Google Calendar(`calendar.events.owned`). 조회(`calendar_list_events`), 빈 시간 찾기(`calendar_find_free_slots`), 충돌 확인(`calendar_check_conflicts`)은 읽기 도구이고, 생성(`calendar_propose_event`)은 항상 승인 후입니다. 캘린더가 연결되지 않았으면 구조화된 연결 안내를 돌려줍니다. 메일 읽기(P1-4b)는 아직 없습니다.
+- **예약 작업·알림 (P1-2, 기본 off)** — `SCHEDULER_ENABLED=1`과 `AGENT_MODE=auto`가 필요합니다. `create_schedule` 도구는 승인 카드로 제안하고, `/api/schedules`·`/api/notifications`로 관리합니다. 실행 전 가벼운 HTTP 프리플라이트 조건(`SCHEDULER_PREFLIGHT_*`, PR #78)을 둘 수 있습니다.
+- **웹 푸시·PWA (P1-3, 기본 off)** — 백엔드 `PUSH_ENABLED=1`과 VAPID 키, 프런트 빌드 시 `NEXT_PUBLIC_PWA_ENABLED=1`이 필요합니다. 예약 알림의 제목만 푸시합니다.
+- **백그라운드 작업 (#3, 기본 off)** — `BACKGROUND_TASKS_ENABLED=1`(그리고 `AGENT_MODE=auto`)이면 `/api/tasks` API와 `start_background_task`·`check_background_task`·`control_background_task` 도구가 켜집니다. 구간마다 별도 작업자 프로세스에서 실행하고, 진행 중 조종(steer)·취소를 지원합니다.
+- **MCP 클라이언트 (P1-1, 기본 off)** — `MCP_ENABLED=1`이면 사용자별 MCP 서버(Streamable HTTP, 관리자가 허용한 경우 stdio)를 등록하고 원격 도구를 승인 경로로 노출합니다. 서버 비밀 저장에는 `MCP_ENCRYPTION_KEY`가 필요합니다.
+- **브라우저 자동화 + 비밀 금고 (#82, 기본 off)** — `BROWSER_ENABLED=1`이면 서버 측 브라우저 세션(`/api/browser/*`)과 `browser_open`·`browser_snapshot`·`browser_click`·`browser_type`·`browser_fill_secret`·`browser_request_handover`·`browser_resume`·`browser_close`와 금고 메타데이터 조회 `vault_list_logins`·`vault_list_cards` 도구가 켜집니다. 열기·스냅샷 외의 페이지 조작(클릭·입력·비밀 채우기·인계·닫기)은 승인 후에만 실행되고 페이지 내용은 비신뢰 데이터로 다룹니다. 실드라이버는 운영자가 Playwright를 따로 설치해야 합니다(`requirements.txt`에 없음). 비밀 금고(`/api/vault/*`, 로그인·카드 저장)는 `VAULT_ENCRYPTION_KEY`(Fernet)가 설정됐을 때만 켜지고(미설정 시 404) 결제 실행은 없습니다. 카드 CVC/PAN 저장 제거·키 회전 등 보안 후속은 로드맵 「남은 구현」에 있습니다. 자세한 내용은 [docs/BROWSER_AUTOMATION_VAULT.md](docs/BROWSER_AUTOMATION_VAULT.md).
+- **코드 실행 샌드박스 (P1-7, 기본 off)** — `SANDBOX_ENABLED=true`이고 운영자가 이미지를 준비한 경우에만 `run_code` 도구가 등록됩니다. 기본은 승인 후 1회 실행, 네트워크 없음.
+- **도구 실행 전 파라미터 가드 (PR #78)** — 쓰기·외부 도구 호출이나 승인 생성 직전에 사용자 요청과 인자의 날짜·금액 등을 대조합니다. `TOOL_GUARD_MODE=warn`(기본)은 감사만, `block`은 거부, `off`는 끔.
 - **이미지 생성** — OpenAI 호환 이미지 API. 화면에서 모델을 고를 수 있습니다. 코드의 `IMAGE_MODEL` 기본값은 `gpt-image-2.5-sunburst`(클라우드 OpenAI용)이고, 로컬 서버를 쓸 때는 보통 `IMAGE_MODEL=z-image-turbo`로 바꿉니다. 본인 이미지만, 확인 후에 삭제할 수 있습니다.
-- **도구 호출 에이전트 (`AGENT_MODE`)** — `off`(기본)는 기존 키워드 검색·채팅 경로입니다. `auto`이면 모델이 `web_search`, `read_document`, `search_documents`, `list_memories`, `save_memory_proposal`, `calendar_list_events`, `calendar_propose_event`, `generate_image`, `current_time`을 고릅니다. 기억 저장·일정 생성·이미지 생성은 승인 전에는 실행되지 않습니다. SSE에 `tool_call` / `tool_result` / `approval_required`와 `step`·`index`가 붙습니다.
-- **코드 초안** — 서버 모델로 초안 생성(스트리밍). **서버에서 코드를 실행하지 않습니다.**
-- **에이전트 탭(시연)** — 캘린더·코딩·이미지 모의 작업자를 병렬로 돌리는 예전 오케스트레이터입니다. Google/유료 API를 호출하지 않고 외부 변경도 하지 않습니다. 실제 도구 루프와는 별개입니다.
+- **도구 호출 에이전트 (`AGENT_MODE`)** — `off`(기본)는 기존 키워드 검색·채팅 경로입니다. `auto`이면 모델이 `web_search`, `read_document`, `search_documents`, `list_memories`, `search_memories`, `save_memory_proposal`, `search_conversations`, `calendar_list_events`, `calendar_find_free_slots`, `calendar_check_conflicts`, `calendar_propose_event`, `create_schedule`, `generate_image`, `current_time`과 위 플래그로 켜지는 도구를 고릅니다. 쓰기·외부·실행 도구는 승인 전에는 실행되지 않습니다(`APPROVAL_POLICY=strict`만 지원). SSE 이벤트에는 `step`·`index`가 붙습니다.
+- **관측** — 관리자용 `GET /api/admin/metrics`(기본 `METRICS_RANGE_DAYS=7`일), 도구 호출·승인·인젝션 의심 감사 로그. 프롬프트 본문은 저장하지 않습니다.
+- **코드 초안** — 서버 모델로 초안 생성(스트리밍). 초안 생성 자체는 코드를 실행하지 않습니다. 실행은 위 샌드박스를 켠 경우의 `run_code`만 해당합니다.
+- **에이전트 탭(시연)** — 캘린더·코딩·이미지 모의 작업자를 병렬로 돌리는 예전 오케스트레이터(`/api/orchestrator/run`)입니다. Google/유료 API를 호출하지 않고 외부 변경도 하지 않습니다. 실제 도구 루프와는 별개이며 제거·대체는 로드맵 P2-7에 남아 있습니다.
 
-인증은 이메일 + PBKDF2-SHA256, opaque bearer 세션(SQLite에 해시 저장, 14일)입니다. 프런트는 `localStorage`에 토큰을 둡니다. 대화·기억·문서·일정·승인·생성 이미지는 계정별로 분리됩니다.
+인증은 이메일 + PBKDF2-SHA256, opaque 세션(SQLite에 해시 저장, 14일)입니다. 웹 프런트는 HttpOnly 세션 쿠키 + CSRF 토큰을 쓰며(Track C2), 기존 Bearer 클라이언트 호환은 `AUTH_ALLOW_BEARER`(기본 `1`)로 유지합니다. 로그인 속도 제한·잠금, 가입 모드(`SIGNUP_MODE`), 초대, 관리자 CLI가 있습니다. 대화·기억·문서·일정·승인·생성 이미지는 계정별로 분리됩니다.
 
 ## 구성
 
 - `backend/` — Python 3.11+ / FastAPI / SQLite. 진입점은 `uvicorn main:app`(`backend/main.py`가 `app`을 다시 내보냄).
 - `backend/app/` — 앱 팩토리, 설정, 라우터, 도구 레지스트리, 에이전트 루프.
-- `backend/app/migrations/` — 순번 SQL 마이그레이션(`0001_initial_schema.sql`, `0002_tool_calls.sql` …). 시작 시 적용하고, 기존 DB는 적용 전 `<DATABASE_PATH 디렉터리>/backups/`에 복사합니다. 이 백업은 SQLite만 포함하며 업로드·생성 파일은 포함하지 않습니다.
+- `backend/app/migrations/` — 순번 SQL 마이그레이션. 시작 시 적용하고, 기존 DB는 적용 전 SQLite 백업 API로 `<DATABASE_PATH 디렉터리>/backups/agent.pre-migration-v<번호>-<시각>.sqlite3`에 복사합니다(WAL 모드에서도 안전). `PREMIGRATION_BACKUP_KEEP`(기본 `2`, `0` 이하면 정리 안 함)개만 남기고 오래된 것을 지웁니다. 이 백업은 SQLite만 포함하며 업로드·생성 파일은 포함하지 않습니다. 목록은 아래 「마이그레이션 목록」을 봅니다.
 - `frontend/` — TypeScript / Next.js 16.5 / React 19.2. 개발·`next start`에서는 `/api/*`를 `API_PROXY_TARGET`(기본 `http://127.0.0.1:8000`)으로 넘깁니다.
-- CI — GitHub Actions(`.github/workflows/ci.yml`): 백엔드 `pytest`, 프런트 `npm run typecheck`와 `npm run build`.
+- CI — GitHub Actions(`.github/workflows/ci.yml`): 백엔드 Ruff 최소 규칙(`ruff.toml`)과 `pytest`(`REQUIRE_SQLITE_VEC=1`; OpenAPI 경로 스냅샷·환경 변수 문서 대조 `test_env_docs.py` 포함), 프런트 `npm run typecheck`, Markdown 렌더링 테스트, `npm run build`.
 
 ## 로컬 실행
 
@@ -69,7 +81,6 @@ npm run dev
 | `OPENAI_MODEL` | `gpt-4o-mini` | 모델 이름. 로컬 예: `Qwen4-35B-A3B-Q4_K_M`. |
 | `OPENAI_API_KEY` | (없음) | 클라우드 키. `OPENAI_API_BASE`만 있으면 키가 없어도 모델이 설정된 것으로 봅니다. |
 | `OPENAI_TIMEOUT` | `35` | 초. 비스트리밍은 전체 대기, 스트리밍은 다음 토큰을 기다리는 최대 시간. 느린 로컬 모델은 `120` 등을 권장합니다. |
-| `MODEL_PROVIDER_NAME` | 자동 | 상태 API에 보여줄 제공자 이름. |
 
 로컬 예시:
 
@@ -153,7 +164,7 @@ export OPENAI_TIMEOUT="120"
 
 ```bash
 DB_PATH="${DATABASE_PATH:-backend/data/agent.sqlite3}"
-cp -- "$DB_PATH" "$DB_PATH.before-admin-$(date +%Y%m%d%H%M%S)"
+sqlite3 "$DB_PATH" ".backup '$DB_PATH.before-admin-$(date +%Y%m%d%H%M%S)'"
 sqlite3 "$DB_PATH" <<'SQL'
 BEGIN IMMEDIATE;
 UPDATE users SET role='admin' WHERE email='your-account@example.com';
@@ -228,9 +239,9 @@ export GOOGLE_TOKEN_ENCRYPTION_KEY="$(.venv/bin/python -c 'from cryptography.fer
 
 | 변수 | 기본값 | 설명 |
 |---|---|---|
-| `DATABASE_PATH` | `backend/data/agent.sqlite3` | SQLite 파일. |
+| `DATABASE_PATH` | `backend/data/agent.sqlite3` | SQLite 파일. 마이그레이션 백업은 같은 디렉터리의 `backups/`. |
 | `UPLOAD_DIR` | `backend/data/uploads` | 업로드 파일. |
-| `CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | 허용 origin(쉼표 구분). `allow_credentials`는 꺼져 있습니다. |
+| `CORS_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | 허용 origin(쉼표 구분). 쿠키 세션을 위해 `allow_credentials`가 켜져 있으므로 신뢰하는 origin만 넣으세요. |
 | `API_PROXY_TARGET` | `http://127.0.0.1:8000` | 프런트(`next dev` / `next start`)의 `/api/*` 프록시 대상. |
 | `NEXT_PUBLIC_API_URL` | (빈 값) | 브라우저가 호출할 API 루트. 비어 있으면 같은 오리진의 `/api`(위의 리라이트)를 씁니다. 프런트를 백엔드와 따로 띄울 때만 예: `http://127.0.0.1:8000`. |
 
@@ -322,7 +333,7 @@ npm run build
 
 백엔드 테스트는 인증·계정 격리, 데모 캘린더 승인, Google OAuth 설정·범위(실계정 승인 시작 없음), 도구 루프(fake 모델), 마이그레이션, 문서 업로드·삭제, 이미지 자격 증명이 없을 때 미호출, 코드 실행 비활성화를 확인합니다. 실제 유료 API나 외부 검색 키를 쓰지 않습니다.
 
-테스트 파일: `backend/test_main.py`, `backend/test_migrations.py`, `backend/test_agent_loop.py`, `backend/test_rag.py`. GitHub Actions가 push와 pull request에서 위 검사와 프런트 빌드를 실행합니다.
+테스트 파일은 `backend/test_*.py`(공용 픽스처 `backend/conftest.py`, `backend/test_support/`)입니다. GitHub Actions가 push와 pull request에서 Ruff, `pytest`, 프런트 typecheck·Markdown 렌더링 테스트·빌드를 실행합니다. `test_openapi_paths.py`는 API 경로가 사라지면, `test_env_docs.py`는 코드가 읽는 환경 변수가 `backend/.env.example`에 없거나 예시에 더 이상 읽지 않는 키가 남아 있으면 실패합니다.
 
 ## 배포 시 참고
 
@@ -330,8 +341,9 @@ npm run build
 
 - 채팅·코드 스트림은 SSE입니다. 리버스 프록시에서 응답 버퍼링을 끄고(`X-Accel-Buffering: no` 또는 동등 설정) 프록시 타임아웃을 여유 있게 두세요. 로컬 이미지 생성은 수 분이 걸릴 수 있습니다.
 - TLS 종료는 프록시에서 하고, 백엔드와 프런트 프로세스 환경에만 시크릿을 넣으세요.
-- 세션은 브라우저 `localStorage`의 bearer 토큰입니다. HttpOnly 쿠키, CSRF, 가입 제한, 속도 제한은 아직 없습니다(로드맵 P0-5).
+- 웹 세션은 HttpOnly 쿠키 + CSRF입니다(Track C2). 프록시 뒤에서 로그인 잠금 키에 실제 클라이언트 IP를 쓰려면 `AUTH_TRUST_PROXY=1`·`AUTH_TRUSTED_PROXY_HOPS`를 신뢰 프록시 구성에 맞게 설정하세요(기본 off). `AUTH_ALLOW_BEARER=1`은 예전 Bearer 클라이언트 호환용입니다.
 - 운영에서 `AGENT_MODE=auto`를 켤지는 실모델 스모크 뒤 운영자가 결정합니다. 이 저장소의 기본값은 `off`입니다.
+- 백업은 아래 「백업과 복원 (SQLite WAL)」을 따릅니다. WAL 모드에서는 DB 파일을 `cp`로 복사하지 마세요.
 
 ## 사용 흐름
 
@@ -435,3 +447,70 @@ stdio 서버는 관리자 등록과 `MCP_STDIO_ALLOWED=1`이 모두 필요합니
 Streamable HTTP 연결 설정은 `MCP_CONNECT_TIMEOUT`으로 제한하며 기본값은 3초(0.1–30초)입니다. 이 값은 요청 전체를 제한하는 `MCP_CALL_TIMEOUT`(기본 15초)과 별도입니다. 연결 거부·이름 해석·TLS·연결 시간 초과는 원인별 고정 한국어 메시지로 바꾸며 호스트, URL 쿼리, 헤더 값은 오류 메시지에 넣지 않습니다. stdio 자식 프로세스가 연결 설정 중 종료되면 즉시 연결 오류로 반환합니다.
 
 회귀 테스트는 닫힌 루프백 포트와 로컬 streamable HTTP/stdio 스텁만 사용합니다. 예약 도메인의 DNS 실패는 합성 전송 오류로 검증해 외부 DNS나 MCP 서버를 호출하지 않습니다. 실제 외부 MCP 서버 연결과 운영 스모크는 운영자가 별도로 확인해야 합니다.
+
+### 백업과 복원 (SQLite WAL)
+
+`SQLITE_WAL_ENABLED=1`(기본, PR #78)이면 최근 쓰기가 `agent.sqlite3-wal`에 남아 있어 `agent.sqlite3`만 `cp`하면 일부 데이터가 빠지거나 깨진 사본이 될 수 있습니다. 수동 백업은 서버를 켠 채로도 안전한 SQLite 온라인 백업을 씁니다.
+
+```bash
+cd backend
+mkdir -p data/backups
+sqlite3 data/agent.sqlite3 ".backup data/backups/agent.manual-$(date +%Y%m%d%H%M%S).sqlite3"
+sqlite3 data/backups/agent.manual-<시각>.sqlite3 "PRAGMA integrity_check;"
+```
+
+`DATABASE_PATH`를 바꿨다면 그 경로를 씁니다. 업로드(`UPLOAD_DIR`)·생성 이미지(`GENERATED_IMAGE_DIR`)는 별도로 복사합니다. 복원은 백엔드를 멈춘 뒤 `agent.sqlite3`와 남아 있는 `agent.sqlite3-wal`·`agent.sqlite3-shm`을 옆으로 옮기고 백업 파일을 `agent.sqlite3`로 놓은 다음 다시 시작합니다. 마이그레이션 직전 자동 백업(`backups/agent.pre-migration-v*.sqlite3`)은 `PREMIGRATION_BACKUP_KEEP`(기본 `2`)개만 유지되므로 장기 보관용 백업은 위처럼 따로 만드세요.
+
+자동 일일 백업과 복원 절차는 [docs/BACKUP_RESTORE.md](docs/BACKUP_RESTORE.md)를 참고하세요. 첨부 파일은 `--include-files`를 지정할 때만 함께 복사됩니다.
+
+### 마이그레이션 목록
+
+`backend/app/migrations/`에 있는 파일이 기준입니다. 번호는 순서대로 적용되며, 빈 번호는 의도된 것입니다.
+
+| 번호 | 파일 | 내용 |
+|---|---|---|
+| 0001 | `0001_initial_schema.sql` | 초기 스키마(사용자·세션·대화·문서·기억·연동·승인·감사 등) |
+| 0002 | `0002_tool_calls.sql` | 도구 호출 기록 `tool_calls` |
+| 0003 | `0003_document_chunks.sql` | 문서 청크·FTS5, 색인 상태 |
+| 0005 | `0005_auth_hardening.sql` | 사용자 역할, 가입 초대 |
+| 0007 | `0007_approvals_policy.sql` | 승인 정책 컬럼(도구 호출·대화·만료·비신뢰 영향) |
+| 0008 | `0008_memory_search.sql` | 기억 2.0 컬럼·기억 FTS5 |
+| 0009 | `0009_message_search.sql` | 메시지 FTS5(대화 검색) |
+| 0010 | `0010_llm_calls.sql` | LLM 호출 지표 `llm_calls` |
+| 0012 | `0012_memory_proposals.sql` | 자동 기억 제안 중복 방지 |
+| 0013 | `0013_conversation_summaries.sql` | 대화 요약(컨텍스트 압축) |
+| 0014 | `0014_schedules.sql` | 예약 작업·실행 기록·알림·일일 사용량 |
+| 0015 | `0015_mcp_servers.sql` | MCP 서버 등록 |
+| 0016 | `0016_cleanup_orphaned_conversation_records.sql` | 삭제된 대화의 고아 레코드 정리 |
+| 0018 | `0018_push_subscriptions.sql` | 웹 푸시 구독 |
+| 0019 | `0019_schedule_preflight.sql` | 예약 프리플라이트 조건(PR #78) |
+| 0020 | `0020_background_tasks.sql` | 백그라운드 작업·이벤트 로그(#81) |
+| 0021 | `0021_memory_topics_episodes.sql` | 주제·사실·에피소드 기억과 FTS5(#81) |
+| 0023 | `0023_vault_and_browser.sql` | 암호화 비밀 금고·브라우저 세션(#82) |
+
+빈 번호: `0004`·`0006`은 사용하지 않음, `0011`은 P1-7 샌드박스가 스키마가 필요할 때를 위한 예약(현재 불필요), `0017`은 P1-4b 메일 읽기용 예약입니다. `0022`는 빈 번호입니다(#82가 `0023`을 사용).
+
+### 환경 변수 보충 (#78–#82 기능·디버그·기타)
+
+| 변수 | 기본값 | 설명 |
+|---|---|---|
+| `AUTH_TRUSTED_ORIGINS` | (없음) | `CORS_ORIGINS` 외에 쿠키 인증 쓰기 요청에서 허용할 Origin(콤마 구분). |
+| `AGENT_MAX_TOOLS_EXPOSED` | `12` | 요청마다 모델에 노출할 MCP 도구 수 상한(1–100). |
+| `MCP_ENABLED` / `MCP_STDIO_ALLOWED` | `0` / `0` | MCP 클라이언트, 관리자 등록 stdio 서버 허용. |
+| `MCP_ENCRYPTION_KEY` | (없음) | MCP 서버 비밀 저장용 Fernet 키. 없으면 비밀 저장 요청이 503. |
+| `LOG_PROMPTS` | `0` | `1`이면 프롬프트 해시·길이만 로그에 허용. 본문은 저장하지 않음. |
+| `METRICS_RANGE_DAYS` | `7` | 관리자 지표 기본 기간(1–365일). |
+| `SQLITE_WAL_ENABLED` / `SQLITE_BUSY_TIMEOUT_MS` | `1` / `5000` | WAL 사용, 잠금 대기(ms). 재시도는 `SQLITE_COMMIT_RETRIES`(3)·`SQLITE_COMMIT_RETRY_DELAY_MS`(50). |
+| `TOOL_GUARD_MODE` | `warn` | `off` / `warn` / `block`. 자세한 내용은 [docs/BACKEND_PREFLIGHT_TOOL_GUARD_SQLITE.md](docs/BACKEND_PREFLIGHT_TOOL_GUARD_SQLITE.md). |
+| `PREMIGRATION_BACKUP_KEEP` | `2` | 마이그레이션 직전 백업 보존 개수. |
+| `BACKGROUND_TASKS_ENABLED` | `0` | 백그라운드 작업. 한도는 `BACKGROUND_TASK_MAX_ACTIVE`(3)·`BACKGROUND_TASK_MAX_PER_DAY`(20)·`BACKGROUND_TASK_TIMEOUT_SECONDS`(300)·`BACKGROUND_TASK_MAX_MEMORY_MB`(2048), `BACKGROUND_TASKS_INLINE=0`(테스트 전용). |
+| `MEMORY_TOPICS_ENABLED` / `MEMORY_EPISODE_AUTO_RECORD` | `0` / `0` | 주제·시간축 기억, 압축 시 자동 에피소드 기록(주제 기억이 켜졌을 때만). 문맥 주입 수는 `MEMORY_TOPIC_TOP_K`·`MEMORY_EPISODE_TOP_K`(3), 본문 상한 `MEMORY_EPISODE_BODY_MAX_CHARS`(20000). |
+| `PUSH_ENABLED` / `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` / `VAPID_SUBJECT` | `0` / 없음 | 웹 푸시. 키는 `python scripts/generate_vapid_keys.py` 출력값을 프로세스 환경에만. |
+| `SCHEDULER_*` | `.env.example` 참고 | 예약 실행 한도(`SCHEDULER_MAX_PER_USER` 10, `SCHEDULER_MIN_INTERVAL_SECONDS` 900, `SCHEDULER_RUN_TIMEOUT_SECONDS` 120, `SCHEDULER_DAILY_MAX_RUNS` 20, `SCHEDULER_TICK_SECONDS` 30)와 프리플라이트(`SCHEDULER_PREFLIGHT_ENABLED` 1, `_TIMEOUT` 5.0, `_MAX_BYTES` 65536, `_ALLOW_PRIVATE` 0). |
+| `SANDBOX_*`, `DOCKER_HOST` | `.env.example` 참고 | 샌드박스 제한값(메모리 512m, CPU 1, PID 128, 30초, 출력 1 MiB, 동시 1). |
+| `BROWSER_ENABLED` / `BROWSER_DRIVER` | `0` / `playwright` | 브라우저 자동화. 한도는 `BROWSER_NAV_TIMEOUT`(30초)·`BROWSER_SESSION_TTL_SECONDS`(1800)·`BROWSER_MAX_SESSIONS_PER_USER`(3)·`BROWSER_SNAPSHOT_MAX_CHARS`(8000)·`BROWSER_SNAPSHOT_MAX_ELEMENTS`(60), `BROWSER_HEADLESS=1`, `BROWSER_ALLOW_PRIVATE_NETWORKS=0`(SSRF 차단). |
+| `VAULT_ENCRYPTION_KEY` | (없음) | 비밀 금고 Fernet 키. 없으면 금고가 꺼지고 `/api/vault/*`는 404. 키를 잃으면 저장된 비밀은 복구 불가. |
+| `RAG_JUDGE_MODEL` | `clef-flash` | J3 판단 모델 이름. 주소 `RAG_JUDGE_URL`은 운영자가 `<EVO-X2 tailnet 주소>` 형태로 설정. |
+| `EVAL_*`, `VERIFIER_SET_ADAPTER` | (없음) | 평가 CLI 전용(`python -m evals.run`, `python -m evals.verifier_set`). 앱 서버는 읽지 않음. |
+
+프런트 환경 변수 `NEXT_PUBLIC_API_URL`·`API_PROXY_TARGET`은 위 「데이터 · CORS · 프런트」 표를 봅니다. `NEXT_PUBLIC_PWA_ENABLED`(기본 off, `1`일 때만 서비스 워커·푸시 구독 UI)는 빌드 시점에 고정됩니다.
