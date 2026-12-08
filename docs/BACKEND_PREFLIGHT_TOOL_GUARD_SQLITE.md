@@ -69,6 +69,8 @@
 
 환경 변수: `SQLITE_WAL_ENABLED`(기본 1), `SQLITE_BUSY_TIMEOUT_MS`(기본 5000), `SQLITE_COMMIT_RETRIES`(기본 3), `SQLITE_COMMIT_RETRY_DELAY_MS`(기본 50).
 
+**백업 주의:** WAL 모드에서는 최근 쓰기가 `agent.sqlite3-wal`에 남아 있으므로 DB 파일을 `cp`로 복사하지 말고 `sqlite3 data/agent.sqlite3 ".backup <대상>"`(SQLite 온라인 백업)을 쓴다. 마이그레이션 직전 자동 백업도 같은 백업 API를 쓰며 `PREMIGRATION_BACKUP_KEEP`(기본 2, PR #80)개만 남긴다. 절차는 README 「백업과 복원 (SQLite WAL)」.
+
 ## 4. PR #78 후속 보완
 
 1. **상대 요일 파싱**: `param_guard.extract_constraints`가 `이번 주/다음 주/다다음 주`(+ `금주`, `차주`, `그다음 주`, 붙여쓰기) + 요일을 기준 시각·타임존의 주(월요일 시작)로 환산한다. 접두사가 없는 `화요일`은 가장 가까운 해당 요일(오늘 포함)로 읽고, `3월 2일 월요일`처럼 날짜가 이미 있는 문장에서는 요일 후보를 더하지 않는다. 이미 지난 `이번 주 X`는 다가오는 X도 함께 후보로 둔다. 이 보완으로 "오늘 회의 끝나고 다음 주 화요일 3시로…"가 `block` 모드에서도 `date_mismatch`로 거부되지 않는다(`test_param_guard.py`).
