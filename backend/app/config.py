@@ -518,9 +518,14 @@ def scheduler_preflight_allow_private() -> bool:
 
 # --- P0-3 follow-up: parameter/condition guard before external actions ---
 def tool_guard_mode() -> str:
-    """off: no check, warn: audit only, block: refuse before execution/approval."""
-    value = os.getenv("TOOL_GUARD_MODE", "block").strip().lower()
-    return value if value in {"off", "warn", "block"} else "block"
+    """off: no check, warn: audit only (default), block: refuse before execution/approval.
+
+    The default is ``warn`` (shadow): the Korean date/amount extractor is heuristic, so a
+    false positive must not silently refuse a legitimate tool call or approval. Operators
+    opt into ``block`` once the warning audit shows it is safe.
+    """
+    value = os.getenv("TOOL_GUARD_MODE", "warn").strip().lower()
+    return value if value in {"off", "warn", "block"} else "warn"
 
 
 # --- SQLite concurrency ---

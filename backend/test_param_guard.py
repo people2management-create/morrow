@@ -22,9 +22,15 @@ from app.shared import iso_now
 SEOUL = ZoneInfo("Asia/Seoul")
 
 
+@pytest.fixture(autouse=True)
+def _block_mode(monkeypatch):
+    # The production default is ``warn`` (audit only); these tests exercise ``block``.
+    monkeypatch.setenv("TOOL_GUARD_MODE", "block")
+
+
 def _database(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DB_PATH", tmp_path / "guard.sqlite3")
-    monkeypatch.delenv("TOOL_GUARD_MODE", raising=False)
+    monkeypatch.setenv("TOOL_GUARD_MODE", "block")
     init_db()
     with get_db() as conn:
         conn.execute(
@@ -149,8 +155,11 @@ def test_missing_denominators_are_warnings_not_blocks_and_modes_are_honoured(mon
     )
     assert off.allowed and not off.warnings and not off.checked
 
-    assert config.tool_guard_mode() == "block"
+    monkeypatch.delenv("TOOL_GUARD_MODE", raising=False)
+    assert config.tool_guard_mode() == "warn"
     monkeypatch.setenv("TOOL_GUARD_MODE", "unexpected")
+    assert config.tool_guard_mode() == "warn"
+    monkeypatch.setenv("TOOL_GUARD_MODE", "block")
     assert config.tool_guard_mode() == "block"
 
 
@@ -292,3 +301,18 @@ def test_agent_loop_still_creates_the_approval_when_the_time_matches(tmp_path, m
     assert approvals == 1
     assert "tool.param_guard_blocked" not in actions
     assert message["tool_events"][0]["status"] == "approval_pending"
+
+
+def test_default_mode_only_warns_on_a_heuristic_korean_false_positive(monkeypatch):
+    """"오늘" used as context next to an unparsed "다음 주 화요일" must not refuse by default."""
+    monkeypatch.delenv("TOOL_GUARD_MODE", raising=False)
+    now = datetime(2026, 12, 8, 20, 30, tzinfo=SEOUL)  # a Tuesday
+    starts = datetime(2026, 12, 15, 15, 0, tzinfo=SEOUL)
+    verdict = param_guard.evaluate_call(
+        tool_name="calendar_propose_event",
+        args={"starts_at": starts.isoformat(), "ends_at": (starts + timedelta(hours=1)).isoformat()},
+        instruction="오늘 회의 끝나고 다음 주 화요일 3시로 후속 회의 잡아줘",
+        now=now,
+    )
+    assert verdict.allowed
+    assert "date_mismatch" in [issue.code for issue in verdict.warnings]

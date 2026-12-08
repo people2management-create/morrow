@@ -14,6 +14,7 @@ import ipaddress
 import json
 import logging
 import re
+import socket
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable, Literal
@@ -99,6 +100,15 @@ class PreflightOutcome:
         return self.decision == "skip"
 
 
+def _is_non_public_address(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    mapped = getattr(address, "ipv4_mapped", None)
+    if mapped is not None:
+        address = mapped
+    # ``is_global`` is False for private, loopback, link-local, reserved, unspecified and
+    # shared/CGNAT space (100.64.0.0/10, which also covers tailnet addresses).
+    return (not address.is_global) or address.is_multicast
+
+
 def _is_private_host(hostname: str) -> bool:
     host = hostname.strip().strip("[]").lower()
     if host in _BLOCKED_HOSTNAMES or host.endswith((".localhost", ".internal", ".local")):
@@ -107,12 +117,30 @@ def _is_private_host(hostname: str) -> bool:
         address = ipaddress.ip_address(host)
     except ValueError:
         return False
-    return address.is_private or address.is_loopback or address.is_link_local or address.is_reserved
+    return _is_non_public_address(address)
+
+
+def _resolves_to_private(hostname: str) -> bool:
+    """Resolve the name and reject it if any address is non-public (or unresolvable)."""
+    try:
+        infos = socket.getaddrinfo(hostname, None, proto=socket.IPPROTO_TCP)
+    except (OSError, UnicodeError):
+        return True
+    for info in infos:
+        try:
+            address = ipaddress.ip_address(str(info[4][0]).split("%", 1)[0])
+        except ValueError:
+            return True
+        if _is_non_public_address(address):
+            return True
+    return not infos
 
 
 def _ensure_target_allowed(url: str) -> None:
     hostname = urlsplit(url).hostname or ""
-    if not config.scheduler_preflight_allow_private() and _is_private_host(hostname):
+    if config.scheduler_preflight_allow_private():
+        return
+    if not hostname or _is_private_host(hostname) or _resolves_to_private(hostname):
         raise ValueError("프리플라이트가 사설·루프백 주소를 가리킵니다. 운영자가 허용해야 실행됩니다.")
 
 

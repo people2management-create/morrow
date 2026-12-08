@@ -47,13 +47,15 @@
 | 금액 | `5만원 이하`, `3만원까지`, `최대 10,000원` | `amount`, `price`, `total`, `cost` 등 |
 | 수신자 | 이메일 주소 | `to`, `recipient`, `email`, `cc` 등 |
 
-- **불일치**(high confidence)는 실행·승인 생성 전에 차단하고, `tool_result`에 `denied`와 한국어 사유를 남긴다. 감사: `tool.param_guard_blocked`.
+- **불일치**(high confidence)는 `block` 모드에서 실행·승인 생성 전에 차단하고(`warn`에서는 감사만), `tool_result`에 `denied`와 한국어 사유를 남긴다. 감사: `tool.param_guard_blocked`.
 - **누락/불확실**(필드 이름이 달라 확인 불가 등)은 경고만 남긴다. 감사: `tool.param_guard_warning`.
 - 2차 방어: 승인 생성 함수(`insert_approval`)도 같은 페이로드를 지시와 다시 대조해, 어긋나면 승인 카드 자체를 만들지 않는다(`HTTPException 400`, 감사 `approval.param_guard_blocked`).
 - 지역 효과만 있는 도구(`save_memory_proposal`, `generate_image`)는 대조 대상에서 제외한다(날짜·금액·수신자가 없음).
 - `verifier.py`는 답변 저장 뒤 비동기 shadow 검증이라 실행 전 경로가 아니다. 그래서 이번 가드는 `agent_loop.py` + `approvals.py` 두 지점에만 붙였다.
 
-환경 변수: `TOOL_GUARD_MODE` = `block`(기본) / `warn`(감사만) / `off`.
+환경 변수: `TOOL_GUARD_MODE` = `warn`(기본, 감사만) / `block` / `off`. 알 수 없는 값도 `warn`.
+
+기본값을 `warn`으로 둔 이유: 한국어 날짜 추출은 휴리스틱이라 "오늘 회의 끝나고 다음 주 화요일 3시로…"처럼 문맥상의 "오늘"만 잡히면 정상 요청이 `date_mismatch`로 차단될 수 있다. `tool.param_guard_warning` / `approval.param_guard_warning` 감사 로그로 오탐률을 확인한 뒤 운영자가 `block`으로 올린다.
 
 ## 3. SQLite WAL · 동시성 보완 (`#7`)
 

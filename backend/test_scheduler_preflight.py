@@ -298,3 +298,41 @@ def test_schedule_api_accepts_and_returns_a_preflight_condition(tmp_path, monkey
         json={"preflight": {"url": "ftp://example.test/feed"}},
     )
     assert rejected.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://127.0.0.1/health",
+        "http://100.100.100.100/x",  # shared/CGNAT (tailnet) space
+        "http://[::ffff:10.0.0.1]/x",
+        "http://0.0.0.0/x",
+        "http://service.internal/x",
+    ],
+)
+def test_preflight_rejects_non_public_literal_targets(url, monkeypatch):
+    from app.services import preflight as preflight_module
+
+    monkeypatch.delenv("SCHEDULER_PREFLIGHT_ALLOW_PRIVATE", raising=False)
+    with pytest.raises(ValueError):
+        preflight_module._ensure_target_allowed(url)
+
+
+def test_preflight_rejects_a_public_name_that_resolves_to_a_private_address(monkeypatch):
+    from app.services import preflight as preflight_module
+
+    monkeypatch.delenv("SCHEDULER_PREFLIGHT_ALLOW_PRIVATE", raising=False)
+    answers = {"public.example": "93.184.216.34", "rebind.example": "10.1.2.3", "decimal.example": "127.0.0.1"}
+
+    def fake_getaddrinfo(host, *args, **kwargs):
+        if host not in answers:
+            raise OSError("no such host")
+        return [(2, 1, 6, "", (answers[host], 0))]
+
+    monkeypatch.setattr(preflight_module.socket, "getaddrinfo", fake_getaddrinfo)
+    preflight_module._ensure_target_allowed("https://public.example/status")
+    for host in ("rebind.example", "decimal.example", "unknown.example"):
+        with pytest.raises(ValueError):
+            preflight_module._ensure_target_allowed(f"https://{host}/status")
+    monkeypatch.setenv("SCHEDULER_PREFLIGHT_ALLOW_PRIVATE", "1")
+    preflight_module._ensure_target_allowed("https://rebind.example/status")
