@@ -1,0 +1,188 @@
+{
+  "/api/account": [
+    "delete"
+  ],
+  "/api/admin/invites": [
+    "post"
+  ],
+  "/api/admin/metrics": [
+    "get"
+  ],
+  "/api/approvals": [
+    "get"
+  ],
+  "/api/approvals/{approval_id}/approve": [
+    "post"
+  ],
+  "/api/approvals/{approval_id}/reject": [
+    "post"
+  ],
+  "/api/audit": [
+    "get"
+  ],
+  "/api/auth/config": [
+    "get"
+  ],
+  "/api/auth/login": [
+    "post"
+  ],
+  "/api/auth/logout": [
+    "post"
+  ],
+  "/api/auth/logout-all": [
+    "post"
+  ],
+  "/api/auth/password": [
+    "post"
+  ],
+  "/api/auth/signup": [
+    "post"
+  ],
+  "/api/calendar/events": [
+    "get"
+  ],
+  "/api/calendar/google-events": [
+    "get"
+  ],
+  "/api/calendar/proposals": [
+    "post"
+  ],
+  "/api/chat/send": [
+    "post"
+  ],
+  "/api/chat/stream": [
+    "post"
+  ],
+  "/api/code/generate": [
+    "post"
+  ],
+  "/api/code/generate/stream": [
+    "post"
+  ],
+  "/api/conversations": [
+    "get",
+    "post"
+  ],
+  "/api/conversations/{conversation_id}": [
+    "delete"
+  ],
+  "/api/conversations/{conversation_id}/compact": [
+    "post"
+  ],
+  "/api/conversations/{conversation_id}/messages": [
+    "get"
+  ],
+  "/api/documents": [
+    "get"
+  ],
+  "/api/documents/upload": [
+    "post"
+  ],
+  "/api/documents/{document_id}": [
+    "delete"
+  ],
+  "/api/documents/{document_id}/chunks": [
+    "get"
+  ],
+  "/api/documents/{document_id}/reindex": [
+    "post"
+  ],
+  "/api/documents/{document_id}/summarize": [
+    "post"
+  ],
+  "/api/export": [
+    "get"
+  ],
+  "/api/health": [
+    "get"
+  ],
+  "/api/images": [
+    "get"
+  ],
+  "/api/images/generate": [
+    "post"
+  ],
+  "/api/images/models": [
+    "get"
+  ],
+  "/api/images/{image_id}": [
+    "delete"
+  ],
+  "/api/images/{image_id}/file": [
+    "get"
+  ],
+  "/api/integrations": [
+    "get"
+  ],
+  "/api/integrations/demo-calendar": [
+    "delete"
+  ],
+  "/api/integrations/demo-calendar/connect": [
+    "post"
+  ],
+  "/api/integrations/google-calendar": [
+    "delete"
+  ],
+  "/api/integrations/google-calendar/callback": [
+    "get"
+  ],
+  "/api/integrations/google-calendar/connect": [
+    "post"
+  ],
+  "/api/mcp/servers": [
+    "get",
+    "post"
+  ],
+  "/api/mcp/servers/{server_id}": [
+    "delete"
+  ],
+  "/api/mcp/servers/{server_id}/test": [
+    "post"
+  ],
+  "/api/me": [
+    "get"
+  ],
+  "/api/me/preferences": [
+    "patch"
+  ],
+  "/api/memories": [
+    "get",
+    "post"
+  ],
+  "/api/memories/{memory_id}": [
+    "delete",
+    "put"
+  ],
+  "/api/memories/{memory_id}/accept": [
+    "post"
+  ],
+  "/api/memories/{memory_id}/reject": [
+    "post"
+  ],
+  "/api/notifications": [
+    "get"
+  ],
+  "/api/notifications/{notification_id}/read": [
+    "post"
+  ],
+  "/api/orchestrator/run": [
+    "post"
+  ],
+  "/api/schedules": [
+    "get",
+    "post"
+  ],
+  "/api/schedules/{schedule_id}": [
+    "delete",
+    "patch"
+  ],
+  "/api/schedules/{schedule_id}/run-now": [
+    "post"
+  ],
+  "/api/search/conversations": [
+    "get"
+  ],
+  "/api/search/documents": [
+    "post"
+  ]
+}
