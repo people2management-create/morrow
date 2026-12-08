@@ -1,17 +1,17 @@
 # morrow 개선 로드맵 — Cue(코딩 에이전트)용 작업 명세
 
-> 작성일: 2026-12-07 (Asia/Seoul) · 상태 갱신: 2026-12-08 저녁 (Asia/Seoul, **웨이브 1–6 전부 병합·운영 배포**(#61–#77) + 별도 개발 AI 기능 #78·#79(프리플라이트·파라미터 가드·WAL)·#80(백업 보존)·#81(백그라운드 작업·주제/시간축 기억, 기본 off) 병합·배포. **#82(브라우저 자동화 + 비밀 금고)는 검토 중.** 원래 계획(§4) 대비 남은 일은 「남은 구현」 절에 코드 대조로 정리)
-> 기준 코드: 맥미니 운영 `main` @ [`32b062e`](https://github.com/people2management-create/morrow/commit/32b062e) (#81 병합). 운영 마이그레이션 **0001–0021**(빈 번호 0004·0006·0011·0017), `PREMIGRATION_BACKUP_KEEP=2`. 운영 플래그(사용자 설정, Cue는 확인·변경하지 않음): `AGENT_MODE=auto`, `AGENT_VERIFY=shadow`, `RAG_JUDGE_MODE=shadow`, `MEMORY_PROPOSE_DEDUP_DISTANCE=0.30`, `TOOL_GUARD_MODE` 미설정(=warn); 푸시·MCP·샌드박스·예약·자동 기억 제안·프록시 신뢰·백그라운드 작업·주제 기억은 off. 준비 점검의 유일한 WARN은 `AUTH_ALLOW_BEARER=1`. `SIGNUP_MODE=closed`.
+> 작성일: 2026-12-07 (Asia/Seoul) · 상태 갱신: 2026-12-08 저녁 (Asia/Seoul, **웨이브 1–6 전부 병합·운영 배포**(#61–#77) + 별도 개발 AI 기능 #78·#79(프리플라이트·파라미터 가드·WAL)·#80(백업 보존)·#81(백그라운드 작업·주제/시간축 기억, 기본 off) 병합·배포. #82(브라우저 자동화 + 비밀 금고, 기본 off)도 `0cad235`로 **병합**(운영 배포는 미확인). 원래 계획(§4) 대비 남은 일은 「남은 구현」 절에 코드 대조로 정리)
+> 기준 코드: `main` @ [`0cad235`](https://github.com/people2management-create/morrow/commit/0cad235) (#82 병합; 운영 배포 확인 기준은 `32b062e`=#81). 운영 마이그레이션 **0001–0021**(빈 번호 0004·0006·0011·0017; `main`에는 #82의 `0023`이 더 있고 `0022`는 빈 번호), `PREMIGRATION_BACKUP_KEEP=2`. 운영 플래그(사용자 설정, Cue는 확인·변경하지 않음): `AGENT_MODE=auto`, `AGENT_VERIFY=shadow`, `RAG_JUDGE_MODE=shadow`, `MEMORY_PROPOSE_DEDUP_DISTANCE=0.30`, `TOOL_GUARD_MODE` 미설정(=warn); 푸시·MCP·샌드박스·예약·자동 기억 제안·프록시 신뢰·백그라운드 작업·주제 기억은 off. 준비 점검의 유일한 WARN은 `AUTH_ALLOW_BEARER=1`. `SIGNUP_MODE=closed`.
 > 목적: 오픈소스 AI 비서/에이전트 프로젝트와 비교해 morrow에서 **더 발전시켜야 할 기능**을 찾고, Cue가 그대로 구현할 수 있는 **작업 단위(Task)** 로 정리한다.
 > Cue는 이 문서를 읽고 **「남은 구현」** 절의 **권장 다음 웨이브(웨이브 7)** 트랙을 **트랙마다 별도 브랜치·PR**로 진행한다. 각 PR은 진행 현황 표에서 **자기 트랙 행만** 고친다. 「웨이브 7 대기 항목」(enforce·메일·`shared.py` 분해 등)은 시작 조건이 충족될 때까지 시작하지 말 것. 아래 「다음 작업 (Cue 지시서) — 웨이브 6」 절은 **완료 기록**이다(다시 구현하지 말 것). **운영 서버·`.env`·`AGENT_MODE`·모델 바이너리·사이드카/판단 모델/리랭커/Colima/Docker 설정은 건드리지 말 것(enforce 구현도 시작 조건 전에는 금지).** 판단 모델 주소는 운영자가 설정한다(문서에서는 `<EVO-X2 tailnet 주소>`). 재스모크·실기기 확인·켜기는 사용자 몫이다.
 > 근거 표기: ✅ = 해당 저장소 README/공식 문서/디렉터리에서 직접 확인함 · ❓ = 확인하지 못했거나 문서가 모호함(구현 전에 직접 확인할 것) · ❌ = 없음.
-> 모든 저장소 링크는 `…/tree/HEAD/…`(기본 브랜치) 형식이다. 스타 수·최근 푸시 시각은 2026-12-06 GitHub API 기준이다. 진행 현황은 2026-12-08 `main` @ `32b062e` 코드 대조(라우터·서비스·마이그레이션·환경 변수·테스트)와 P0-1 재스모크·P0-2 재스모크(`P0-2-rerun-20261207.md`)·P0-5 C1/C2 스모크(`P0-5-C1C2-20261207.md`)·웨이브 2 스모크(`wave2-20261207.md`)·웨이브 3 스모크(`wave3-20261208.md`)·웨이브 4 스모크(`wave4-20261208.md`)·J1 실측(`j1-20261208.md`)·웨이브 5 스모크(`wave5-20261208.md`) 보고서 기준이다.
+> 모든 저장소 링크는 `…/tree/HEAD/…`(기본 브랜치) 형식이다. 스타 수·최근 푸시 시각은 2026-12-06 GitHub API 기준이다. 진행 현황은 2026-12-08 `main` @ `0cad235` 코드 대조(라우터·서비스·마이그레이션·환경 변수·테스트)와 P0-1 재스모크·P0-2 재스모크(`P0-2-rerun-20261207.md`)·P0-5 C1/C2 스모크(`P0-5-C1C2-20261207.md`)·웨이브 2 스모크(`wave2-20261207.md`)·웨이브 3 스모크(`wave3-20261208.md`)·웨이브 4 스모크(`wave4-20261208.md`)·J1 실측(`j1-20261208.md`)·웨이브 5 스모크(`wave5-20261208.md`) 보고서 기준이다.
 
 ---
 
 ## 진행 현황
 
-상태 값: **완료** / **완료(기본 off)** / **부분 완료** / **차단** / **조건부 GO** / **미완료** / **보류** / **미확인** / **진행 중** / **검토 중** / **다음(진행 예정)** / **대기** / **미착수** / **폐기**. 부분만 된 작업을 완료로 표기하지 말 것. **완료(기본 off)** 는 코드·테스트가 병합됐지만 플래그를 켜야 동작한다는 뜻이며, 켜는 변수를 함께 적는다. 확인 기준은 `main` @ `32b062e` 소스(맥미니 `~/Projects/morrow`와 동일)이다. 다음 트랙은 「남은 구현」을 보고, 각 PR은 자기 트랙 행만 고친다.
+상태 값: **완료** / **완료(기본 off)** / **부분 완료** / **차단** / **조건부 GO** / **미완료** / **보류** / **미확인** / **진행 중** / **검토 중** / **다음(진행 예정)** / **대기** / **미착수** / **폐기**. 부분만 된 작업을 완료로 표기하지 말 것. **완료(기본 off)** 는 코드·테스트가 병합됐지만 플래그를 켜야 동작한다는 뜻이며, 켜는 변수를 함께 적는다. 확인 기준은 `main` @ `0cad235` 소스(맥미니 `~/Projects/morrow`와 동일)이다. 다음 트랙은 「남은 구현」을 보고, 각 PR은 자기 트랙 행만 고친다.
 
 | 항목 | 상태 | 근거 / 커밋 | 남은 것 |
 |---|---|---|---|
@@ -42,7 +42,7 @@
 | SQLite WAL (#7, PR #78) | **완료(기본 on: `SQLITE_WAL_ENABLED=1`)** | [PR #78](https://github.com/people2management-create/morrow/pull/78): `app/database.py` WAL·busy timeout·COMMIT 재시도, `SQLITE_*` 4개. | 백업은 `cp` 금지, `sqlite3 .backup` 사용(README 「백업과 복원」). |
 | 백그라운드 작업 (#3, PR #81) | **완료(기본 off: `BACKGROUND_TASKS_ENABLED=0`)** | [PR #81](https://github.com/people2management-create/morrow/pull/81) `32b062e`(수정 커밋 `2f5a43c`로 기본 off): `0020_background_tasks.sql`, `/api/tasks`(목록·생성·조회·이벤트·steer·cancel), 도구 `start/check/control_background_task`, 구간별 작업자 프로세스, `BACKGROUND_TASK_*` 한도. `AGENT_MODE=auto` 필요. | 프런트 화면 없음(채팅 도구·API로만 접근). 켜기·운영 스모크는 사용자. |
 | 주제별·시간축 기억 (#5, PR #81) | **완료(기본 off: `MEMORY_TOPICS_ENABLED=0`, `MEMORY_EPISODE_AUTO_RECORD=0`)** | [PR #81](https://github.com/people2management-create/morrow/pull/81) `32b062e`(수정 커밋 `2f5a43c`로 기본 off): `0021_memory_topics_episodes.sql`, `/api/memory/topics`·`/api/memory/episodes`, 도구 `search_memory_topics/episodes`·`save_topic_memory`·`record_memory_episode`(저장은 승인 후). `MEMORY_EPISODE_AUTO_RECORD`는 주제 기억이 켜졌을 때만 동작. | 프런트 화면 없음. 켜기·운영 스모크는 사용자. |
-| 브라우저 자동화 + 비밀 금고 (#1, PR #82) | **검토 중** | [PR #82](https://github.com/people2management-create/morrow/pull/82) 열림(미병합): 마이그레이션 `0023_vault_and_browser.sql`(병합되면 `0022`는 빈 번호), `BROWSER_*`·`VAULT_ENCRYPTION_KEY`, `/api/browser`·`/api/vault`. **완료로 표기하지 말 것.** | 병합 뒤 이 행·README·`.env.example`·마이그레이션 목록 재동기화. |
+| 브라우저 자동화 + 비밀 금고 (#1, PR #82) | **완료(기본 off: `BROWSER_ENABLED=0`, `VAULT_ENCRYPTION_KEY` 미설정) · 운영 배포 미확인** | [PR #82](https://github.com/people2management-create/morrow/pull/82) 병합 `0cad235`(2026-12-08 21:11 KST): `0023_vault_and_browser.sql`(`0022`는 빈 번호), `/api/browser/*`·`/api/vault/*`, 도구 `browser_open/snapshot/click/type/fill_secret/request_handover/resume/close`(조작은 승인 후), `BROWSER_*` 9개·`VAULT_ENCRYPTION_KEY`. 실드라이버는 Playwright를 운영자가 따로 설치(`requirements.txt`에 없음). 상세 `docs/BROWSER_AUTOMATION_VAULT.md`. | 운영 배포·켜기·실브라우저 스모크는 사용자. 후속(문서 §7): 세션 단위 동의, 키 회전, 다중 워커 세션 저장소, 팝업/다운로드 정책. |
 | P2-1 음성 대화 | **미착수** | `/api/audio/*`·LiveKit 코드 없음(2026-12-08 확인). | 한국어 TTS 후보 조사부터. 우선순위 낮음. |
 | P2-2 멀티모달 입력 | **부분 완료** | 채팅 이미지 첨부는 `image_url` 메시지로 전달(초기 MVP 기능). 스캔 PDF OCR·`MODEL_SUPPORTS_VISION` 없음. | 운영 기본 모델(Qwen4-35B-A3B)이 텍스트 전용이라 비전 모델 경로가 먼저 필요. |
 | P2-3 모델 라우팅 · 헬스 폴백 | **미착수** | `LLM_PROFILES`·폴백 코드 없음. 판단·임베딩에는 회로 차단기가 있으나 채팅 모델은 단일 엔드포인트. | EVO-X2 장애 시 채팅이 멈춤 → 웨이브 7 후보(기본 off). |
@@ -72,7 +72,7 @@
 
 ---
 
-## 남은 구현 (원래 계획 대비, 2026-12-08 `main` @ `32b062e` 코드 대조)
+## 남은 구현 (원래 계획 대비, 2026-12-08 `main` @ `0cad235` 코드 대조)
 
 원래 계획은 이 문서의 첫 판(`6316b36`, 2026-12-07)의 §4 P0-0–P0-5·P1-1–P1-6·P2-1–P2-7(뒤에 P1-7 추가)과 웨이브별 트랙(N·B·G·I·J·R 등)이다. 아래는 **아직 남은 것만** 우선순위 순으로 적었다. 각 항목은 라우터·서비스·마이그레이션·환경 변수·테스트를 직접 확인했다. 끝난 항목은 위 진행 현황 표를 본다.
 
@@ -82,11 +82,11 @@
 |---|---|---|---|---|
 | 1 | P0-5 폰 재로그인 + P1-3 푸시 켜기 | 코드 완료, 실기기 미확인 | 사용자 | 폰에서 재로그인·`:8443` 확인과 VAPID 키 설정·`PUSH_ENABLED=1`·PWA 빌드 플래그를 **한 번에**. 둘 다 같은 실기기 확인이 필요하다. |
 | 2 | `AUTH_ALLOW_BEARER` 정책 | 결정 대기 | 사용자 | 준비 점검의 유일한 WARN. 웹은 쿠키+CSRF라 끄는 것을 권장하나 예전 Bearer 클라이언트가 깨지므로 사용자 결정. 코드 과제 없음. |
-| 3 | #82 브라우저 자동화 + 비밀 금고 | 검토 중 | 리뷰어 → 사용자 | 병합 전 리뷰. 병합 뒤 문서 재동기화(아래 「#82 병합 뒤 재동기화」). `shared.py` 분해보다 먼저 병합돼야 충돌이 적다. |
+| 3 | #82 브라우저 자동화 + 비밀 금고 배포·켜기 | 완료(기본 off), 운영 배포 미확인 | 사용자 | `0cad235` 병합. 배포하면 운영 DB에 `0023`이 적용된다. 켜려면 Playwright 설치 + `BROWSER_ENABLED=1`, 금고는 `VAULT_ENCRYPTION_KEY`(Fernet) 필요. 실브라우저 스모크 뒤 결정. |
 | 4 | #81 플래그 켜기(`BACKGROUND_TASKS_ENABLED`, `MEMORY_TOPICS_ENABLED`, `MEMORY_EPISODE_AUTO_RECORD`) | 완료(기본 off) | 사용자 | 운영 스모크 뒤 켜기. 둘 다 프런트 화면이 없어 채팅 도구·API로만 쓸 수 있다(→ W7-ui). |
 | 5 | 도구 가드 `block` 전환 판단 | warn 운영 중 | Cue(근거) → 사용자 | `tool.param_guard_warning`·`approval.param_guard_warning` 감사를 모아 오탐률을 보는 **읽기 전용 리포트가 없다**(→ W7-guard-report). |
 | 6 | J3c 판단 필터 enforce | 미착수 | 대기 | shadow 1–2주 + J3b 리포트 + 사용자 승인 전에는 시작 금지(웨이브 7 대기 표). |
-| 7 | P0-0 잔여 | 부분 완료 | Cue | 구 전체 스키마 DB 픽스처 테스트 없음(지금 가능, W7-legacy-fixture). `shared.py` 478줄·`import *` 8곳 분해와 Ruff 규칙 확대는 파일 이동이 커서 #82 병합 뒤 조용한 시점에(W7-shared-split). |
+| 7 | P0-0 잔여 | 부분 완료 | Cue | 구 전체 스키마 DB 픽스처 테스트 없음(지금 가능, W7-legacy-fixture). `shared.py` 478줄·`import *` 8곳 분해와 Ruff 규칙 확대는 파일 이동이 커서 다른 웨이브 7 트랙이 병합된 뒤 단독으로(W7-shared-split; #82 병합으로 선행 조건 충족). |
 | 8 | P2-7 일일 백업 스크립트 | 미착수 | Cue | WAL에서는 `cp`가 위험한데 자동 백업은 마이그레이션 직전 백업(최근 2개)뿐이다. `sqlite3` 백업 API + 보존 개수 + `integrity_check` 스크립트와 launchd 예시가 필요(W7-backup). |
 | 9 | P2-3 채팅 모델 헬스 폴백 | 미착수 | Cue | EVO-X2가 내려가면 채팅이 멈춘다. 기본 off 폴백 엔드포인트 + 회로 차단기(W7-llm-fallback). |
 | 10 | #81·관측 프런트 화면 | 미착수 | Cue | `/api/tasks`·`/api/memory/topics`·`/api/memory/episodes`·`/api/admin/metrics`를 쓰는 화면이 없다. 플래그가 꺼져 있으면 숨김(W7-ui). |
@@ -111,16 +111,13 @@
 3. **W7-legacy-fixture (S, 테스트 전용)** — 0001 이전의 `CREATE TABLE IF NOT EXISTS` 전체 스키마 DB에 행을 넣고 0001–0021을 적용해 모든 테이블 데이터·백업 생성·멱등성을 확인하는 테스트.
 4. **W7-llm-fallback (M, 기본 off)** — `LLM_FALLBACK_API_BASE`/`LLM_FALLBACK_MODEL`(미설정이면 지금과 동일): 주 채팅 엔드포인트 연결 실패·시간 초과가 연속되면 회로를 열고 폴백으로 보내며, 응답 `meta`에 사용 모델을 기록. 판단·임베딩 회로 차단기 패턴 재사용. 새 키는 `.env.example`에 기본값과 함께(`test_env_docs.py`가 확인).
 5. **W7-ui (M, 프런트, 기본 숨김)** — 백그라운드 작업 목록·이벤트·취소, 주제/에피소드 기억 보기·삭제, 관리자 지표 화면. 서버가 플래그 off로 404/비활성을 돌려주면 탭을 숨긴다.
-6. **W7-shared-split (M–L, 맨 마지막)** — **#82 병합 뒤에만.** `app/shared.py`를 `services/llm.py`·`services/search.py`·`services/google_oauth.py`·`deps.py` 등으로 옮기고 `import *` 제거, Ruff 규칙 한 단계 확대. 동작 변경 없음(OpenAPI 스냅샷·전체 테스트로 확인). 다른 트랙이 모두 병합된 뒤 단독으로.
+6. **W7-shared-split (M–L, 맨 마지막)** — #82는 병합됨. **웨이브 7의 다른 트랙이 모두 병합된 뒤 단독으로.** `app/shared.py`를 `services/llm.py`·`services/search.py`·`services/google_oauth.py`·`deps.py` 등으로 옮기고 `import *` 제거, Ruff 규칙 한 단계 확대. 동작 변경 없음(OpenAPI 스냅샷·전체 테스트로 확인). 다른 트랙이 모두 병합된 뒤 단독으로.
 
-사용자 몫(병행): 1번 순위(폰 재로그인 + 푸시), `AUTH_ALLOW_BEARER`, #82 리뷰, #81 플래그 스모크, J3 shadow 2주 관찰 뒤 J3c/가드 block 결정.
+사용자 몫(병행): 1번 순위(폰 재로그인 + 푸시), `AUTH_ALLOW_BEARER`, #82 배포·켜기 판단, #81 플래그 스모크, J3 shadow 2주 관찰 뒤 J3c/가드 block 결정.
 
-### #82 병합 뒤 재동기화
+### #82 병합 뒤 재동기화 (이 PR에서 반영함)
 
-- 진행 현황의 #82 행을 **완료(기본 off, 플래그 이름)** 로 바꾸고 병합 커밋을 적는다.
-- README 「현재 기능」에 브라우저 자동화·비밀 금고를 추가하고, 「마이그레이션 목록」에 `0023`을 넣고 `0022`를 빈 번호로 적는다(현재 문장은 이미 이를 예고함).
-- `BROWSER_*`·`VAULT_ENCRYPTION_KEY`가 `.env.example`에 기본값과 함께 있는지 `test_env_docs.py`가 CI에서 확인한다(#82는 이미 해당 키를 `.env.example`에 추가함). README 「환경 변수 보충」 표에 행 추가.
-- `docs/BROWSER_AUTOMATION_VAULT.md` 링크를 README에 추가하고, W7-shared-split을 시작할 수 있다.
+#82는 이 PR을 준비하는 동안 `0cad235`로 병합됐다. 이 PR은 그 위로 rebase해 다음을 반영했다: 진행 현황 #82 행(완료·기본 off·배포 미확인), README 「현재 기능」·「마이그레이션 목록」(`0023`, `0022` 빈 번호)·「환경 변수 보충」, `test_env_docs.py`로 `BROWSER_*`·`VAULT_ENCRYPTION_KEY`가 `.env.example`에 있음을 확인. **운영 배포가 확인되면** 이 표의 「운영 배포 미확인」과 기준 코드 줄의 운영 마이그레이션 범위(0023까지)를 고친다.
 
 ---
 
@@ -473,8 +470,8 @@
   - **운영 회귀:** `p05_api` 24/24(J3 off·shadow 각각), 쓰레기 계정은 `DELETE /api/account`로 삭제.
 
 - **웨이브 6 (17개 트랙, #61–#77)** 전부 병합·운영 배포: N4-prompt #61, P1-7-ready #62, R1-approval-path #63, P0-0a #64, P1-4a #65, B13-ip #66, J3-perchunk #67, I2-dist #68, Reranker-eval #69, I1-ko #70, P1-3b #71, MCP-failfast #72, N5-harness #73, P1-3a #74, P1-5-eval-quality #75, J2b #76, J3b-enforce-prep #77.
-- **별도 개발 AI 기능(번호는 그쪽 기능 번호):** #4 예약 프리플라이트·#6 도구 파라미터 가드(`TOOL_GUARD_MODE` 기본 warn)·#7 SQLite WAL — PR #78 + 후속 #79; 마이그레이션 직전 백업 보존 `PREMIGRATION_BACKUP_KEEP=2` — PR #80; #3 백그라운드 작업·#5 주제/시간축 기억 — PR #81 `32b062e`(기본 off: `BACKGROUND_TASKS_ENABLED`, `MEMORY_TOPICS_ENABLED`, `MEMORY_EPISODE_AUTO_RECORD`). #1 브라우저 자동화 + 비밀 금고는 PR #82 **검토 중**.
-- **문서·코드 동기화(이 PR):** README 기능 목록·마이그레이션 목록(0021까지)·WAL 백업 절차, `.env.example`에 누락 키 추가·미사용 `MODEL_PROVIDER_NAME` 제거, `backend/test_env_docs.py`로 CI 대조.
+- **별도 개발 AI 기능(번호는 그쪽 기능 번호):** #4 예약 프리플라이트·#6 도구 파라미터 가드(`TOOL_GUARD_MODE` 기본 warn)·#7 SQLite WAL — PR #78 + 후속 #79; 마이그레이션 직전 백업 보존 `PREMIGRATION_BACKUP_KEEP=2` — PR #80; #3 백그라운드 작업·#5 주제/시간축 기억 — PR #81 `32b062e`(기본 off: `BACKGROUND_TASKS_ENABLED`, `MEMORY_TOPICS_ENABLED`, `MEMORY_EPISODE_AUTO_RECORD`). #1 브라우저 자동화 + 비밀 금고 — PR #82 `0cad235`(기본 off: `BROWSER_ENABLED`, `VAULT_ENCRYPTION_KEY`; 운영 배포 미확인).
+- **문서·코드 동기화(이 PR):** README 기능 목록·마이그레이션 목록(0023까지, 0022 빈 번호)·WAL 백업 절차, `.env.example`에 누락 키 추가·미사용 `MODEL_PROVIDER_NAME` 제거, `backend/test_env_docs.py`로 CI 대조.
 
 #### 참고: 임베딩 제공자 결정 (유지)
 
