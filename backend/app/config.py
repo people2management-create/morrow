@@ -545,6 +545,57 @@ def sqlite_commit_retry_delay_ms() -> int:
     return _bounded_int("SQLITE_COMMIT_RETRY_DELAY_MS", 50, 1, 2000)
 
 
+# --- P0-6: browser automation + secret vault ---
+def vault_encryption_key() -> str | None:
+    """Fernet key for the secret vault; without it every secret read/write fails closed."""
+    value = os.getenv("VAULT_ENCRYPTION_KEY", "").strip()
+    return value or None
+
+
+def browser_enabled() -> bool:
+    """Browser automation is opt-in so a default deployment never launches a browser."""
+    return os.getenv("BROWSER_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def browser_driver() -> str:
+    """Known drivers only; an unknown value falls back to the real adapter.
+
+    Falling back to ``playwright`` keeps a typo loud (a missing browser raises a clear
+    error) instead of silently swapping in the offline test driver, which would look
+    like a working browser that shows blank pages.
+    """
+    value = os.getenv("BROWSER_DRIVER", "playwright").strip().lower()
+    return value if value in {"playwright", "memory"} else "playwright"
+
+
+def browser_headless() -> bool:
+    return os.getenv("BROWSER_HEADLESS", "1").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def browser_nav_timeout() -> float:
+    return _bounded_float("BROWSER_NAV_TIMEOUT", 30.0, 5.0, 120.0)
+
+
+def browser_session_ttl_seconds() -> int:
+    return _bounded_int("BROWSER_SESSION_TTL_SECONDS", 1800, 300, 86400)
+
+
+def browser_max_sessions_per_user() -> int:
+    return _bounded_int("BROWSER_MAX_SESSIONS_PER_USER", 3, 1, 10)
+
+
+def browser_snapshot_max_chars() -> int:
+    return _bounded_int("BROWSER_SNAPSHOT_MAX_CHARS", 8000, 500, 50000)
+
+
+def browser_snapshot_max_elements() -> int:
+    return _bounded_int("BROWSER_SNAPSHOT_MAX_ELEMENTS", 60, 1, 200)
+
+
+def browser_allow_private_networks() -> bool:
+    """Loopback/private/metadata targets stay blocked unless the operator opts in."""
+    return os.getenv("BROWSER_ALLOW_PRIVATE_NETWORKS", "0").strip().lower() in {"1", "true", "yes", "on"}
+
 # --- async background tasks (long research / multi-step delegation) ---
 def background_tasks_enabled() -> bool:
     """Background delegation is opt-in (off by default); it spawns worker processes."""

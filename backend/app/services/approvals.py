@@ -508,6 +508,183 @@ def _episode_memory_handler(conn: sqlite3.Connection, row: sqlite3.Row, user: di
     )
 
 
+# --- P0-6: browser automation approvals -------------------------------------
+
+def _browser_claim(conn: sqlite3.Connection, row: sqlite3.Row, user_id: str, message: str) -> None:
+    """Mark the approval processing and release the write lock before acting."""
+    now = iso_now()
+    conn.execute(
+        "UPDATE approvals SET status='processing',result_json=?,updated_at=? "
+        "WHERE id=? AND user_id=? AND status='pending'",
+        (json.dumps({"message": message}, ensure_ascii=False), now, row["id"], user_id),
+    )
+    if conn.execute("SELECT changes()").fetchone()[0] != 1:
+        raise HTTPException(status_code=409, detail="이 승인 요청은 이미 처리 중이거나 처리됐습니다.")
+    conn.commit()
+
+
+def _browser_finish(
+    conn: sqlite3.Connection, row: sqlite3.Row, user_id: str, status: str, result: dict[str, Any],
+) -> ApprovalExecution:
+    now = iso_now()
+    conn.execute(
+        "UPDATE approvals SET status=?,result_json=?,updated_at=? WHERE id=? AND user_id=? AND status='processing'",
+        (status, json.dumps(result, ensure_ascii=False), now, row["id"], user_id),
+    )
+    audit(
+        conn,
+        user_id,
+        "approval.executed" if status == "approved" else "approval.failed",
+        {
+            "approval_id": row["id"],
+            "kind": row["kind"],
+            "tool_call_id": row["tool_call_id"],
+            "ok": status == "approved",
+        },
+    )
+    return ApprovalExecution(
+        response={"id": row["id"], "status": status, "result": result, "idempotent_replay": False},
+    )
+
+
+def _browser_payload(row: sqlite3.Row) -> dict[str, Any]:
+    if not config.browser_enabled():
+        raise HTTPException(status_code=409, detail="브라우저 자동화가 꺼져 있습니다. 새 승인 요청을 만들 수 없습니다.")
+    try:
+        payload = json.loads(row["payload_json"])
+    except (TypeError, json.JSONDecodeError) as exc:
+        raise HTTPException(status_code=400, detail="브라우저 승인 요청의 형식이 올바르지 않습니다.") from exc
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="브라우저 승인 요청의 형식이 올바르지 않습니다.")
+    return payload
+
+
+def _browser_action(
+    conn: sqlite3.Connection,
+    row: sqlite3.Row,
+    user: dict[str, Any],
+    action: Callable[[], dict[str, Any]],
+    pending_message: str,
+    success_message: str,
+) -> ApprovalExecution:
+    payload = _browser_payload(row)
+    user_id = str(user["id"])
+    session_id = payload.get("session_id")
+    if not isinstance(session_id, str) or not session_id:
+        raise HTTPException(status_code=400, detail="브라우저 승인 요청의 세션 정보가 없습니다.")
+    _browser_claim(conn, row, user_id, pending_message)
+    from app.services import browser_session
+
+    try:
+        detail = action()
+        result = {"message": success_message, **detail}
+        status = "approved"
+    except browser_session.BrowserError as exc:
+        result = {"message": str(exc), "error": True}
+        status = "failed"
+    except HTTPException as exc:
+        result = {"message": str(exc.detail), "error": True}
+        status = "failed"
+    except Exception:
+        result = {"message": "브라우저 작업을 실행하지 못했습니다.", "error": True}
+        status = "failed"
+    return _browser_finish(conn, row, user_id, status, result)
+
+
+def _browser_click_handler(conn: sqlite3.Connection, row: sqlite3.Row, user: dict[str, Any]) -> ApprovalExecution:
+    payload = _browser_payload(row)
+    ref = payload.get("ref")
+    if not isinstance(ref, str) or not ref:
+        raise HTTPException(status_code=400, detail="브라우저 클릭 승인 요청의 요소 정보가 없습니다.")
+    from app.services import browser_session
+
+    expected = {
+        "name": str(payload.get("element_name") or ""),
+        "tag": str(payload.get("element_tag") or ""),
+        "href": str(payload.get("element_href") or ""),
+    }
+
+    def act() -> dict[str, Any]:
+        browser_session.SESSIONS.ensure_element_unchanged(str(user["id"]), str(payload["session_id"]), ref, expected)
+        return browser_session.SESSIONS.click(str(user["id"]), str(payload["session_id"]), ref)
+
+    return _browser_action(
+        conn, row, user,
+        act,
+        "승인된 클릭을 실행 중입니다.",
+        "승인한 요소를 클릭했습니다.",
+    )
+
+
+def _browser_type_handler(conn: sqlite3.Connection, row: sqlite3.Row, user: dict[str, Any]) -> ApprovalExecution:
+    payload = _browser_payload(row)
+    ref = payload.get("ref")
+    text = payload.get("text")
+    if not isinstance(ref, str) or not ref or not isinstance(text, str):
+        raise HTTPException(status_code=400, detail="브라우저 입력 승인 요청의 형식이 올바르지 않습니다.")
+    from app.services import browser_session
+
+    expected = {
+        "name": str(payload.get("element_name") or ""),
+        "tag": str(payload.get("element_tag") or ""),
+    }
+
+    def act() -> dict[str, Any]:
+        browser_session.SESSIONS.ensure_element_unchanged(str(user["id"]), str(payload["session_id"]), ref, expected)
+        return browser_session.SESSIONS.type_text(str(user["id"]), str(payload["session_id"]), ref, text)
+
+    return _browser_action(
+        conn, row, user,
+        act,
+        "승인된 입력을 실행 중입니다.",
+        "승인한 텍스트를 입력했습니다.",
+    )
+
+
+def _browser_fill_secret_handler(conn: sqlite3.Connection, row: sqlite3.Row, user: dict[str, Any]) -> ApprovalExecution:
+    payload = _browser_payload(row)
+    login_id = payload.get("login_id")
+    field = payload.get("field")
+    ref = payload.get("ref")
+    if not isinstance(login_id, str) or not login_id or not isinstance(ref, str) or not ref:
+        raise HTTPException(status_code=400, detail="금고 값 입력 승인 요청의 형식이 올바르지 않습니다.")
+    if field not in {"password", "totp"}:
+        raise HTTPException(status_code=400, detail="금고 값 입력 승인 요청의 필드가 올바르지 않습니다.")
+    from app.services import browser_session
+
+    expected = {
+        "name": str(payload.get("element_name") or ""),
+        "tag": str(payload.get("element_tag") or ""),
+    }
+
+    def act() -> dict[str, Any]:
+        # Same page-change check as click/type: the approved ref must still be the field
+        # shown on the card, otherwise the secret could land in a different input.
+        browser_session.SESSIONS.ensure_element_unchanged(str(user["id"]), str(payload["session_id"]), ref, expected)
+        return browser_session.SESSIONS.fill_secret(
+            str(user["id"]), str(payload["session_id"]), login_id=login_id, field=str(field), ref=ref,
+        )
+
+    return _browser_action(
+        conn, row, user,
+        act,
+        "승인된 금고 값을 페이지에 입력 중입니다.",
+        "승인한 금고 값을 페이지에 입력했습니다.",
+    )
+
+
+def _browser_handover_handler(conn: sqlite3.Connection, row: sqlite3.Row, user: dict[str, Any]) -> ApprovalExecution:
+    payload = _browser_payload(row)
+    from app.services import browser_session
+
+    return _browser_action(
+        conn, row, user,
+        lambda: browser_session.SESSIONS.confirm_handover(str(user["id"]), str(payload["session_id"]), str(row["id"])),
+        "핸드오프 승인을 반영하는 중입니다.",
+        "사용자가 확인했습니다. browser_resume으로 작업을 이어갈 수 있습니다.",
+    )
+
+
 APPROVAL_HANDLERS = ApprovalHandlerRegistry()
 APPROVAL_HANDLERS.register("memory.propose", _memory_proposal_handler)
 APPROVAL_HANDLERS.register("memory.topic", _topic_memory_handler)
@@ -519,6 +696,11 @@ APPROVAL_HANDLERS.register("code.run", _code_run_handler)
 APPROVAL_HANDLERS.register("mcp.call", _mcp_call_handler)
 
 APPROVAL_HANDLERS.register("schedule.create", _schedule_create_handler)
+
+APPROVAL_HANDLERS.register("browser.click", _browser_click_handler)
+APPROVAL_HANDLERS.register("browser.type", _browser_type_handler)
+APPROVAL_HANDLERS.register("browser.fill_secret", _browser_fill_secret_handler)
+APPROVAL_HANDLERS.register("browser.handover", _browser_handover_handler)
 
 
 def _record_approval_failure(user_id: str, approval_id: str, kind: str, tool_call_id: str | None) -> None:

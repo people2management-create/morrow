@@ -14,6 +14,9 @@ _TOOL_SOURCE_KINDS = {
     "search_documents": "document",
     "calendar_list_events": "calendar",
     "search_conversations": "conversation",
+    "browser_open": "browser",
+    "browser_snapshot": "browser",
+    "browser_resume": "browser",
 }
 
 # Patterns are deliberately named and content-free so audit records never need the source text.
@@ -166,6 +169,16 @@ def source_for_tool(tool_name: str, content: Any) -> str:
             if host:
                 return f"web:{host}"
         return "web:unknown"
+    if kind == "browser":
+        url = _first_value(content, ("url",))
+        if isinstance(url, str):
+            try:
+                host = urlsplit(url).hostname
+            except ValueError:
+                host = None
+            if host:
+                return f"browser:{host}"
+        return "browser:unknown"
     if kind == "document":
         title = _first_value(content, ("file_name", "title")) or "document"
         page = _first_value(content, ("page",))
