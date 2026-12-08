@@ -17,8 +17,10 @@ def _setup(tmp_path, monkeypatch):
 def test_mcp_defaults_are_off(monkeypatch):
     monkeypatch.delenv("MCP_ENABLED", raising=False)
     monkeypatch.delenv("MCP_STDIO_ALLOWED", raising=False)
+    monkeypatch.delenv("MCP_CALL_TIMEOUT", raising=False)
     assert config.mcp_enabled() is False
     assert config.mcp_stdio_allowed() is False
+    assert config.mcp_call_timeout() == 15.0
     assert config.agent_max_tools_exposed() == 12
 
 
@@ -45,3 +47,18 @@ def test_fake_in_process_server_discovery_and_slug_collision(tmp_path, monkeypat
     assert mcp_manager.discover(server, client)[0]["name"] == "lookup"
     assert mcp_manager.call(server, "lookup", {"q": "test"}, client)["name"] == "lookup"
     assert mcp_manager.tool_name("a", "b", {"mcp_a__b"}) != "mcp_a__b"
+
+
+def test_sdk_content_normalization_joins_text_and_hides_non_text_payload():
+    result = mcp_manager.MCPClient._normalize_call_result(
+        {
+            "isError": False,
+            "content": [
+                {"type": "text", "text": "first"},
+                {"type": "image", "data": "synthetic-private-payload"},
+                {"type": "text", "text": "last"},
+            ],
+        }
+    )
+    assert result == "first\n[비텍스트 콘텐츠: image]\nlast"
+    assert "synthetic-private-payload" not in result

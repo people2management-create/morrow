@@ -36,6 +36,8 @@ def test_server(server_id: str, user: dict[str, Any] = Depends(current_user)) ->
     server = mcp_manager.get_server(str(user["id"]), server_id)
     try:
         tools = mcp_manager.discover(server)
+    except mcp_manager.MCPClientError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from None
     except Exception:
-        raise HTTPException(status_code=502, detail="MCP 서버에 연결하지 못했습니다.")
+        raise HTTPException(status_code=502, detail="MCP 서버 통신에 실패했습니다.") from None
     return {"server_id": server_id, "tools": [{"name": str(t.get("name", "")), "description": str(t.get("description", "")), "inputSchema": t.get("inputSchema", {})} for t in tools]}

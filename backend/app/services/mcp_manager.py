@@ -1,9 +1,15 @@
 from __future__ import annotations
 
+import asyncio
+import concurrent.futures
 import hashlib
 import json
 import logging
+import os
 import re
+import shlex
+import subprocess
+import threading
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -15,6 +21,9 @@ from app.shared import iso_now
 
 logger = logging.getLogger("morrow.mcp")
 _SLUG = re.compile(r"[^a-z0-9]+")
+
+
+_STDIO_ERRLOG = subprocess.DEVNULL
 
 
 def _cipher() -> Fernet:
@@ -144,32 +153,211 @@ def delete_server(user_id: str, server_id: str) -> None:
 
 
 class MCPClient:
-    """Small injectable seam; production uses the SDK, tests provide an in-process fake."""
+    """Synchronous adapter for the SDK's async MCP sessions."""
+
+    _loop_lock = threading.Lock()
+    _loop_ready: threading.Event | None = None
+    _loop: asyncio.AbstractEventLoop | None = None
+    _loop_thread: threading.Thread | None = None
+
     def __init__(self, connector: Callable[[MCPServer], Any] | None = None):
         self.connector = connector or self._sdk_connector
 
+    @classmethod
+    def _event_loop(cls) -> asyncio.AbstractEventLoop:
+        with cls._loop_lock:
+            if cls._loop is None:
+                ready = threading.Event()
+
+                def run_loop() -> None:
+                    loop = asyncio.new_event_loop()
+                    asyncio.set_event_loop(loop)
+                    cls._loop = loop
+                    ready.set()
+                    loop.run_forever()
+
+                cls._loop_ready = ready
+                cls._loop_thread = threading.Thread(
+                    target=run_loop, name="mcp-client-loop", daemon=True
+                )
+                cls._loop_thread.start()
+                ready.wait()
+            return cls._loop
+
     @staticmethod
     def _sdk_connector(server: MCPServer) -> Any:
-        # Imported only when MCP is enabled and a connection is requested.
         from mcp import ClientSession
-        from mcp.client.streamable_http import streamablehttp_client
-        if server.transport != "streamable_http":
-            raise RuntimeError("stdio 연결은 안전한 관리자 설정에서만 실행할 수 있습니다.")
-        return ClientSession, streamablehttp_client(server.url, headers={})
+
+        if server.transport == "streamable_http":
+            from mcp.client.streamable_http import streamablehttp_client
+
+            if not server.url:
+                raise MCPConnectionError("MCP 서버에 연결하지 못했습니다.")
+            return ClientSession, streamablehttp_client(server.url, headers={})
+
+        if server.transport == "stdio":
+            from mcp.client.stdio import StdioServerParameters, stdio_client
+
+            if not config.mcp_stdio_allowed():
+                raise MCPConnectionError("stdio MCP 연결이 허용되지 않았습니다.")
+            command = shlex.split(server.command or "")
+            if not command:
+                raise MCPConnectionError("stdio MCP 명령이 설정되지 않았습니다.")
+            child_env = {"PATH": os.defpath}
+            child_env.update({key: value for key, value in server.env.items() if key != "PATH"})
+            parameters = StdioServerParameters(
+                command=command[0], args=command[1:], env=child_env
+            )
+            return ClientSession, stdio_client(parameters, errlog=_STDIO_ERRLOG)
+
+        raise MCPProtocolError("MCP 전송 방식이 올바르지 않습니다.")
+
+    @staticmethod
+    def _model_dict(value: Any) -> dict[str, Any]:
+        if isinstance(value, dict):
+            return value
+        if hasattr(value, "model_dump"):
+            result = value.model_dump(mode="json", by_alias=True, exclude_none=True)
+            if isinstance(result, dict):
+                return result
+        raise MCPProtocolError("MCP 도구 응답 형식이 올바르지 않습니다.")
+
+    @classmethod
+    async def _invoke_sdk(
+        cls,
+        connection: tuple[Any, Any],
+        operation: str,
+        name: str | None,
+        arguments: dict[str, Any] | None,
+        timeout: float,
+    ) -> Any:
+        session_type, transport = connection
+        timeout_scope = asyncio.timeout(timeout)
+        try:
+            async with timeout_scope:
+                setup_error = None
+                operation_error = None
+                response = None
+                async with transport as streams:
+                    if not isinstance(streams, (tuple, list)) or len(streams) < 2:
+                        operation_error = MCPProtocolError("MCP 전송 응답 형식이 올바르지 않습니다.")
+                    else:
+                        async with session_type(streams[0], streams[1]) as session:
+                            try:
+                                await session.initialize()
+                            except Exception as exc:
+                                setup_error = exc
+                            if setup_error is None:
+                                try:
+                                    if operation == "list_tools":
+                                        response = await session.list_tools()
+                                    else:
+                                        response = await session.call_tool(name or "", arguments or {})
+                                except Exception as exc:
+                                    operation_error = exc
+                if setup_error is not None:
+                    raise MCPConnectionError("MCP 서버에 연결하지 못했습니다.") from setup_error
+                if operation_error is not None:
+                    raise MCPProtocolError("MCP 프로토콜 처리에 실패했습니다.") from operation_error
+                if operation == "list_tools":
+                    tools = response.get("tools") if isinstance(response, dict) else getattr(response, "tools", None)
+                    if not isinstance(tools, list):
+                        raise MCPProtocolError("MCP 도구 목록 응답 형식이 올바르지 않습니다.")
+                    return [cls._model_dict(tool) for tool in tools]
+                return cls._normalize_call_result(response)
+        except TimeoutError as exc:
+            raise MCPTimeoutError("MCP 요청 시간이 초과되었습니다.") from exc
+        except MCPClientError:
+            raise
+        except Exception as exc:
+            if timeout_scope.expired():
+                raise MCPTimeoutError("MCP 요청 시간이 초과되었습니다.") from exc
+            raise MCPConnectionError("MCP 서버에 연결하지 못했습니다.") from exc
+
+    @classmethod
+    def _normalize_call_result(cls, response: Any) -> Any:
+        is_error = getattr(response, "isError", getattr(response, "is_error", False))
+        if is_error:
+            raise MCPToolError("MCP 도구 실행에 실패했습니다.")
+        content = getattr(response, "content", None)
+        if content is None and isinstance(response, dict):
+            content = response.get("content")
+        chunks: list[str] = []
+        for block in content or []:
+            item = cls._model_dict(block) if not isinstance(block, dict) else block
+            block_type = str(item.get("type") or "unknown")
+            if block_type == "text" and isinstance(item.get("text"), str):
+                chunks.append(item["text"])
+            else:
+                chunks.append(f"[비텍스트 콘텐츠: {block_type}]")
+        if chunks:
+            return "\n".join(chunks)
+        structured = getattr(response, "structuredContent", getattr(response, "structured_content", None))
+        if structured is None and isinstance(response, dict):
+            structured = response.get("structuredContent", response.get("structured_content"))
+        return structured if structured is not None else ""
+
+    def _call_sdk(self, connection: tuple[Any, Any], operation: str, name: str | None = None,
+                  arguments: dict[str, Any] | None = None) -> Any:
+        timeout = config.mcp_call_timeout()
+        future = asyncio.run_coroutine_threadsafe(
+            self._invoke_sdk(connection, operation, name, arguments, timeout), self._event_loop()
+        )
+        try:
+            return future.result(timeout=timeout + 1.0)
+        except concurrent.futures.TimeoutError as exc:
+            future.cancel()
+            raise MCPTimeoutError("MCP 요청 시간이 초과되었습니다.") from exc
+        except MCPClientError:
+            raise
+        except Exception as exc:
+            raise MCPConnectionError("MCP 서버에 연결하지 못했습니다.") from exc
 
     def list_tools(self, server: MCPServer) -> list[dict[str, Any]]:
-        connection = self.connector(server)
+        try:
+            connection = self.connector(server)
+        except MCPClientError:
+            raise
+        except Exception as exc:
+            raise MCPConnectionError("MCP 서버에 연결하지 못했습니다.") from exc
+        if isinstance(connection, tuple) and len(connection) == 2:
+            return self._call_sdk(connection, "list_tools")
         if hasattr(connection, "list_tools"):
             return connection.list_tools()
-        if isinstance(connection, tuple) and len(connection) == 2:
-            raise RuntimeError("MCP SDK 비동기 세션은 비동기 어댑터에서 사용해야 합니다.")
-        return []
+        raise MCPProtocolError("MCP 도구 목록 응답 형식이 올바르지 않습니다.")
 
     def call(self, server: MCPServer, name: str, arguments: dict[str, Any]) -> Any:
-        connection = self.connector(server)
+        try:
+            connection = self.connector(server)
+        except MCPClientError:
+            raise
+        except Exception as exc:
+            raise MCPConnectionError("MCP 서버에 연결하지 못했습니다.") from exc
+        if isinstance(connection, tuple) and len(connection) == 2:
+            return self._call_sdk(connection, "call_tool", name, arguments)
         if hasattr(connection, "call_tool"):
             return connection.call_tool(name, arguments)
-        raise RuntimeError("MCP 연결이 도구 호출을 지원하지 않습니다.")
+        raise MCPProtocolError("MCP 도구 호출을 지원하지 않습니다.")
+
+
+class MCPClientError(RuntimeError):
+    """Safe, user-facing MCP failure without transport details or secrets."""
+
+
+class MCPTimeoutError(MCPClientError):
+    pass
+
+
+class MCPConnectionError(MCPClientError):
+    pass
+
+
+class MCPProtocolError(MCPClientError):
+    pass
+
+
+class MCPToolError(MCPClientError):
+    pass
 
 
 def discover(server: MCPServer, client: MCPClient | None = None) -> list[dict[str, Any]]:
