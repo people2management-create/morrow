@@ -127,7 +127,7 @@ export OPENAI_TIMEOUT="120"
 
 | 변수 | 기본값 | 설명 |
 |---|---|---|
-| `SEARCH_PROVIDER` | `searxng,duckduckgo` | 쉼표 구분. 나열한 제공자를 동시에 조회합니다. `searxng`, `duckduckgo`, `brave`, `tavily`, `instant`. |
+| `SEARCH_PROVIDER` | `searxng,duckduckgo` | 쉼표 구분. 나열한 제공자를 동시에 조회합니다. `jina`, `searxng`, `duckduckgo`, `brave`, `tavily`, `instant`. |
 | `SEARXNG_URL` | (빈 값) | SearXNG 주소. JSON 형식 필요(`settings.yml`의 `search.formats`에 `json`). 예: `http://127.0.0.1:10020`. |
 | `BRAVE_API_KEY` | (없음) | 선택. `brave`를 넣을 때만. |
 | `TAVILY_API_KEY` | (없음) | 선택. `tavily`를 넣을 때만. |
@@ -137,6 +137,21 @@ export OPENAI_TIMEOUT="120"
 | `SEARCH_REGION` | `kr-kr` | DuckDuckGo 지역. |
 
 모두 실패하거나 비면 DuckDuckGo Instant Answer로 한 번 더 대체합니다.
+
+#### 웹 검색: Jina 제공자 · 폴백 · 페이지 읽기
+
+| 변수 | 기본값 | 설명 |
+|---|---|---|
+| `JINA_API_KEY` | (없음) | 선택. `SEARCH_PROVIDER`에 `jina`를 넣으면 Jina Search(`s.jina.ai`)를 씁니다(`X-Respond-With: no-content`로 제목·주소·요약만 받아 1~2초). 한글 검색어에는 `SEARCH_LANGUAGE`에서 `hl`/`gl`(예: `ko`/`KR`)을 붙입니다. `read_web_page`의 Jina Reader에도 씁니다. 키는 헤더로만 보내고 로그에 남기지 않습니다. |
+| `JINA_SEARCH_ENGINE` | (빈 값) | 선택. Jina `engine` 값(`google`·`bing`). 비우면 Jina 기본 순위(측정상 가장 좋음). SearXNG의 jina 엔진 기본값 `reader`는 순위가 크게 나빠 쓰지 않습니다. |
+| `SEARCH_FALLBACK_PROVIDER` | (빈 값) | 쉼표 구분. `SEARCH_PROVIDER`의 결과가 모두 비었을 때만 조회할 제공자. 예: `SEARCH_PROVIDER=jina`, `SEARCH_FALLBACK_PROVIDER=searxng,duckduckgo`. |
+| `SEARXNG_ENGINES` | (빈 값) | 선택. SearXNG `engines=`로 그대로 전달(예: `jina,bing`). 비우면 인스턴스 기본 엔진. |
+| `SEARXNG_CATEGORIES` | (빈 값) | 선택. SearXNG `categories=`로 그대로 전달(예: `news`). |
+| `WEB_READ_ENABLED` | `0` | `1`이면 에이전트 도구 `read_web_page`(읽기 전용)를 켭니다. 공개 페이지 본문을 텍스트로 가져오며, 결과는 웹 검색처럼 신뢰하지 않는 내용으로 감싸고 출처 카드로 인용합니다. 사설망·루프백·링크 로컬·메타데이터·tailnet(100.64.0.0/10) 주소와 http/https 외 주소는 어떤 경로로도 보내기 전에 거부합니다. |
+| `WEB_READ_PROVIDER` | `jina,direct` | 읽기 순서. `jina`는 Jina Reader(`r.jina.ai`, 마크다운·이미지 제외, `JINA_API_KEY` 필요), `direct`는 이 서버에서 직접 GET(검증한 주소로 연결 고정, 리디렉션 3회까지 매번 재검증, 텍스트 형식만). |
+| `WEB_READ_TIMEOUT` | `15` | 초(3~60). |
+| `WEB_READ_MAX_CHARS` | `20000` | 모델에 넘기는 최대 글자 수(1000~100000). |
+| `WEB_READ_MAX_BYTES` | `2000000` | 직접 읽기 최대 바이트(100000~10000000). |
 
 ### 인증·운영 보안 (Track C1)
 
