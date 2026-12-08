@@ -286,7 +286,9 @@ export GOOGLE_TOKEN_ENCRYPTION_KEY="$(.venv/bin/python -c 'from cryptography.fer
 
 ### Track I1: 기억 검색 정밀도
 
-`MEMORY_VECTOR_MAX_DISTANCE`는 기억 벡터 검색에만 적용되는 거리 상한입니다. 기본값은 잠정 `0.9`이며 허용 범위는 `0.3`–`2.0`입니다. `off` 또는 `none`이면 상한을 적용하지 않습니다. `MEMORY_VECTOR_AGREE_DISTANCE`(기본 `0.95`, 현재 상한 이상–`1.2`)는 상한을 조금 넘은 기억을 **같은 기억이 FTS 내용어 검색에도 맞을 때만** 허용합니다. `off` 또는 잘못된 값이면 이 합의 규칙만 꺼져 기존 거리 상한 동작으로 돌아갑니다. 문서 RAG의 `RAG_VECTOR_MAX_DISTANCE`에는 영향을 주지 않습니다. 운영자가 기존 임베딩 서버를 준비한 뒤 `backend/` 디렉터리에서 `python scripts/memory_distance_probe.py`를 실행하면 관련 최대 거리와 무관 최소 거리의 간격, 현행·제안 규칙별 재현율과 누출 수가 표시됩니다. 프로브는 합성 기억을 임시 DB에 넣고 설정된 임베딩 서버에만 요청하며, 서버를 띄우거나 기존 DB를 수정하지 않습니다.
+`MEMORY_VECTOR_MAX_DISTANCE`는 기억 벡터 검색에만 적용되는 거리 상한(기본 `0.9`, 범위 `0.3`–`2.0`)입니다. `MEMORY_VECTOR_SURE_DISTANCE`(기본 `0.85`) 이하는 기존처럼 허용하고, 그보다 멀면서 `MEMORY_VECTOR_AGREE_DISTANCE`(기본 `0.95`, 상한 이상–`1.2`) 이내인 기억은 **같은 기억의 FTS 내용어 일치 또는 닫은 한국어 조사·어미 규칙으로 얻은 공유 어간**이 있을 때만 허용합니다. 예를 들어 `차는`과 `차`, `2021년식`과 `연식`은 일치하지만 `차`와 `차량`은 일치하지 않습니다. 형태소 분석기 의존성은 없습니다. `MEMORY_VECTOR_SURE_DISTANCE`가 `off` 또는 잘못된 값이면 웨이브 5의 거리+FTS 규칙으로 돌아갑니다. `MEMORY_VECTOR_MAX_DISTANCE=off`는 기존대로 거리 상한을 끕니다. 이 설정은 문서 RAG의 `RAG_VECTOR_MAX_DISTANCE`에 영향을 주지 않습니다.
+
+`backend/`에서 `python scripts/memory_distance_probe.py`를 실행하면 설정된 임베딩 API가 있을 때만 합성 시드로 읽기 전용 프로브를 실행하고, 거리 구간별 관련·무관 질의 수와 현행·I1-tune·I1-ko 규칙의 재현율·누출 표를 표시합니다. API가 설정되지 않았으면 건너뜁니다. 표에는 질의 원문과 기억 ID를 출력하지 않습니다. CI·자동 테스트에서는 가짜 임베딩만 사용하며 실측 프로브는 운영자가 별도로 실행합니다.
 
 ### Track G2-2: 자동 기억 제안
 
