@@ -345,7 +345,7 @@ def create_invite(
 
 @router.get("/api/me")
 def get_me(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    return {"id": user["id"], "email": user["email"], "memory_enabled": bool(user["memory_enabled"])}
+    return {"id": user["id"], "email": user["email"], "memory_enabled": bool(user["memory_enabled"]), "role": user["role"]}
 
 
 @router.patch("/api/me/preferences")

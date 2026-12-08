@@ -9,6 +9,10 @@ import ContextCompaction from "./ContextCompaction";
 import McpSettings from "./McpSettings";
 import PushSettings from "./PushSettings";
 import SchedulesPanel from "./SchedulesPanel";
+import TasksPanel from "./TasksPanel";
+import TopicsPanel from "./TopicsPanel";
+import MetricsPanel from "./MetricsPanel";
+import { FEATURE_TABS, clearFeatureTabAvailabilityCache, useFeatureTabAvailability } from "./featureTabs";
 import {
   api, fetchImage, streamApi, Approval, AuditItem, CalendarEvent, ClearEvent, Conversation, ConversationSearchResult, DocumentItem, formatBytes,
   formatDate, GeneratedImage, ImageModelInfo, ImageModelList, imageModelLabel, IMAGE_MODEL_STORAGE_KEY, Integration, Memory, Message, OrchestratorAgentId, OrchestratorRun, User,
@@ -16,7 +20,7 @@ import {
 import { clearLegacySessionToken } from "@/lib/legacy-session";
 import MarkdownMessage from "@/lib/MarkdownMessage.mjs";
 
-type View = "chat" | "orchestrator" | "memory" | "calendar" | "code" | "images" | "schedules" | "settings";
+type View = "chat" | "orchestrator" | "memory" | "calendar" | "code" | "images" | "schedules" | "settings" | "tasks" | "topics" | "metrics";
 
 function Icon({ name }: { name: string }) {
   const icons: Record<string, LucideIcon> = {
@@ -161,6 +165,7 @@ function ApprovalCard({ item, onDecision }: { item: Approval; onDecision: (id: s
 
 export default function Home() {
   const [user, setUser] = useState<User | null>(null);
+  const featureTabAvailability = useFeatureTabAvailability(user?.id ?? null);
   const [ready, setReady] = useState(false);
   const [view, setView] = useState<View>("chat");
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -344,7 +349,8 @@ export default function Home() {
 
   async function logout() {
     try { await api("/api/auth/logout", { method: "POST" }); } catch {}
-    setUser(null); setConversations([]); setMessages([]); setActiveId(null);
+    clearFeatureTabAvailabilityCache();
+    setUser(null); setConversations([]); setMessages([]); setActiveId(null); setView("chat");
   }
 
   async function startNewChat() {
@@ -615,6 +621,9 @@ export default function Home() {
   if (!ready) return <div className="boot-screen"><BrandMark /><span>시작하는 중…</span></div>;
   if (!user) return <AuthScreen onAuthenticated={authenticated} />;
 
+  const featureNav = FEATURE_TABS
+    .filter(item => featureTabAvailability[item.id])
+    .map(item => ({ id: item.id as View, label: item.label, icon: item.icon }));
   const nav = [
     { id: "chat" as View, label: "대화", icon: "chat" },
     { id: "orchestrator" as View, label: "에이전트", icon: "agents" },
@@ -623,6 +632,7 @@ export default function Home() {
     { id: "memory" as View, label: "기억", icon: "memory" },
     { id: "calendar" as View, label: "일정", icon: "calendar" },
     { id: "schedules" as View, label: "예약·알림", icon: "calendar" },
+    ...featureNav,
     { id: "settings" as View, label: "설정", icon: "settings" },
   ];
   const mobileTabs = [
@@ -631,6 +641,7 @@ export default function Home() {
     { id: "calendar" as View, label: "일정", icon: "calendar" },
     { id: "schedules" as View, label: "예약·알림", icon: "calendar" },
     { id: "memory" as View, label: "기억", icon: "memory" },
+    ...featureNav,
   ];
 
   return <main className="app-shell">
@@ -734,6 +745,9 @@ export default function Home() {
           onToggleTarget={toggleOrchestratorTarget}
           onRun={runOrchestration}
         />}
+        {view === "tasks" && featureTabAvailability.tasks && <TasksPanel />}
+        {view === "topics" && featureTabAvailability.topics && <TopicsPanel />}
+        {view === "metrics" && featureTabAvailability.metrics && <MetricsPanel role={user.role ?? "admin"} />}
       </div>
       <nav className="mobile-tab-bar" aria-label="빠른 메뉴">
         {mobileTabs.map(item => <button type="button" key={item.id} className={`mobile-tab ${view === item.id ? "active" : ""}`} onClick={() => { setView(item.id); setMobileMenu(false); }}><Icon name={item.icon} /><span>{item.label}</span></button>)}
