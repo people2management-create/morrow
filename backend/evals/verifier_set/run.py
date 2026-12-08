@@ -177,21 +177,25 @@ def run_cases(cases: list[dict[str, Any]], verifier: Verifier) -> dict[str, Any]
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="합성 답변 검증 라벨 데이터셋 오프라인 평가")
-    parser.add_argument("--mode", choices=("fake", "env"), default="fake")
+    parser.add_argument("--judge", choices=("fake", "env"), help="판정기 선택 (env는 명시적 어댑터만 사용)")
+    parser.add_argument("--mode", choices=("fake", "env"), default=None, help=argparse.SUPPRESS)
     parser.add_argument("--cases", type=Path, help="JSONL 데이터셋 경로")
     parser.add_argument("--output", type=Path, help="결과 JSON 저장 경로(생략하면 stdout)")
     args = parser.parse_args(argv)
+    if args.judge is not None and args.mode is not None and args.judge != args.mode:
+        parser.error("--judge와 --mode를 함께 쓸 때는 같은 값을 지정해야 합니다")
+    judge_mode = args.judge or args.mode or "fake"
 
     cases = load_cases(args.cases)
     verifier: Verifier
-    if args.mode == "fake":
+    if judge_mode == "fake":
         verifier = KeywordOverlapVerifier()
     else:
         verifier = load_env_verifier() or _SkippedVerifier()
 
     report = run_cases(cases, verifier)
-    report["mode"] = args.mode
-    report["adapter_configured"] = args.mode == "fake" or os.environ.get("VERIFIER_SET_ADAPTER", "").strip() != ""
+    report["mode"] = judge_mode
+    report["adapter_configured"] = judge_mode == "fake" or os.environ.get("VERIFIER_SET_ADAPTER", "").strip() != ""
     rendered = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
     if args.output:
         args.output.write_text(rendered, encoding="utf-8")

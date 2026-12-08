@@ -125,6 +125,20 @@ def test_env_mode_without_adapter_skips_every_case(monkeypatch, capsys):
     assert {row["prediction"] for row in report["rows"]} == {"skipped"}
 
 
+def test_judge_env_option_uses_only_explicitly_injected_adapter(monkeypatch, capsys):
+    module = ModuleType("synthetic_verifier_adapter")
+    module.make_verifier = lambda: FakeVerifier(VerifyResult(status="partial", score=0.5))
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    monkeypatch.setenv("VERIFIER_SET_ADAPTER", "synthetic_verifier_adapter:make_verifier")
+
+    assert main(["--judge", "env"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["mode"] == "env"
+    assert report["adapter_configured"] is True
+    assert report["case_count"] == 64
+    assert {row["prediction"] for row in report["rows"]} == {"partially_supported"}
+
+
 def test_dataset_is_valid_jsonl_and_uses_unique_evidence_ids():
     source = Path(__file__).parent / "evals" / "verifier_set" / "cases.jsonl"
     raw_rows = [json.loads(line) for line in source.read_text(encoding="utf-8").splitlines()]

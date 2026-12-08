@@ -378,9 +378,9 @@ def approval_ttl_minutes() -> int:
 
 # --- agent verify ---
 def agent_verify_mode() -> str:
-    """Answer verification is opt-in; unknown settings fail closed."""
+    """Answer verification is opt-in and shadow-only; unknown settings fail off."""
     value = os.getenv("AGENT_VERIFY", "off").strip().lower()
-    return value if value in {"off", "shadow", "on"} else "off"
+    return "shadow" if value == "shadow" else "off"
 
 # --- sandbox ---
 def sandbox_enabled() -> bool:

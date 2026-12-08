@@ -161,7 +161,7 @@ def test_agent_verify_mode_defaults_off(monkeypatch):
 def test_agent_verify_mode_accepts_known_values(monkeypatch, mode):
     monkeypatch.setenv("AGENT_VERIFY", mode)
 
-    assert config.agent_verify_mode() == mode
+    assert config.agent_verify_mode() == ("shadow" if mode == "shadow" else "off")
 
 
 @pytest.mark.parametrize("mode", ["unknown", "", "enabled"])
@@ -171,21 +171,29 @@ def test_agent_verify_mode_unknown_values_fail_off(monkeypatch, mode):
     assert config.agent_verify_mode() == "off"
 
 
-def test_agent_loop_and_chat_do_not_import_verifier():
+def test_agent_loop_stays_unwired_and_chat_has_only_one_post_save_hook():
     backend_dir = Path(__file__).resolve().parent
-    owned_modules = (
-        backend_dir / "app" / "services" / "agent_loop.py",
-        backend_dir / "app" / "routers" / "chat.py",
-    )
+    agent_loop = backend_dir / "app" / "services" / "agent_loop.py"
+    tree = ast.parse(agent_loop.read_text(encoding="utf-8"), filename=str(agent_loop))
+    imports = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imports.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            imports.append(node.module or "")
+            imports.extend(alias.name for alias in node.names)
+    assert not any(name == "verifier" or name.endswith(".verifier") for name in imports)
 
-    for source_path in owned_modules:
-        tree = ast.parse(source_path.read_text(encoding="utf-8"), filename=str(source_path))
-        imports = []
-        for node in ast.walk(tree):
-            if isinstance(node, ast.Import):
-                imports.extend(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom):
-                module = node.module or ""
-                imports.append(module)
-                imports.extend(alias.name for alias in node.names)
-        assert not any(name == "verifier" or name.endswith(".verifier") for name in imports), source_path
+    chat = backend_dir / "app" / "routers" / "chat.py"
+    chat_tree = ast.parse(chat.read_text(encoding="utf-8"), filename=str(chat))
+    save_function = next(
+        node for node in chat_tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "save_chat_answer"
+    )
+    submit_calls = [
+        node for node in ast.walk(save_function)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "submit_shadow"
+    ]
+    assert len(submit_calls) == 1

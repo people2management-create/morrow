@@ -303,6 +303,19 @@ def save_chat_answer(
         conn.execute("UPDATE conversations SET updated_at=? WHERE id=?", (created, conversation_id))
         _persist_tool_records(conn, user["id"], conversation_id, assistant_id, tool_records or [])
         audit(conn, user["id"], "chat.completed", {"conversation_id": conversation_id, "source_count": len(sources), "used_documents": len(docs)})
+    try:
+        from app.services.verifier import submit_shadow
+
+        submit_shadow(
+            user_id=str(user["id"]),
+            conversation_id=conversation_id,
+            question=user_message or "",
+            answer=answer,
+            sources=sources,
+            memory_ids=saved_memory_ids,
+        )
+    except Exception as exc:  # verification must never affect a saved answer
+        logger.warning("answer verification enqueue failed: %s", type(exc).__name__)
     if source_message_id and user_message is not None:
         from app.services.memory_propose import enqueue_memory_proposal
 
