@@ -50,7 +50,7 @@
 | W7-ui-0 (웨이브 7, G1, 규모 S) | **다음(진행 예정)** | 프런트 기능 탭 레지스트리·플래그 프로브·`/api/me` role 추가(자리표시 3개). 자세한 명세는 「웨이브 7」 절의 Track W7-ui-0. | 아직 PR 없음. 병합 그룹 G1. |
 | W7-vault-a (웨이브 7, G1, 규모 M) | **다음(진행 예정)** | 카드 CVC/PAN 저장 제거(`0024`, 끝 4자리·브랜드·만료만 유지). 자세한 명세는 「웨이브 7」 절의 Track W7-vault-a. | 아직 PR 없음. 병합 그룹 G1. |
 | W7-vault-c (웨이브 7, G1, 규모 M) | **다음(진행 예정)** | Chromium 접속 IP 검증(DNS 리바인딩)과 비밀번호 필드 캡처 마스킹. 자세한 명세는 「웨이브 7」 절의 Track W7-vault-c. | 아직 PR 없음. 병합 그룹 G1. |
-| W7-guard-parser (웨이브 7, G1, 규모 S–M) | **다음(진행 예정)** | 가드 파서 보완(N일 뒤·월말·다음 달 첫째 주, 금액 필드 없는 도구의 `amount_missing` 소음). 자세한 명세는 「웨이브 7」 절의 Track W7-guard-parser. | 아직 PR 없음. 병합 그룹 G1. |
+| W7-guard-parser (웨이브 7, G1, 규모 S–M) | **진행 중** | `N일/주 뒤·후`, 이번·다음 달 말일/월말, 다음 달 N일·주차 날짜 후보를 추가했고, 금액 필드가 없는 payload의 `amount_missing` 소음을 제거했다. 기존 금액 필드의 경고·한도 검사와 guard 기본값·코드명은 유지. | [PR #86](https://github.com/people2management-create/morrow/pull/86) 열림(G1). strict backend **693 passed, 0 xfailed**, Ruff 통과; 원격 CI 대기. `block` 전환은 사용자 결정. |
 | W7-ui-tasks (웨이브 7, G2, 규모 M) | **다음(진행 예정)** | 백그라운드 작업 화면(목록·이벤트·steer·취소, 플래그 off면 숨김). 자세한 명세는 「웨이브 7」 절의 Track W7-ui-tasks. | 아직 PR 없음. 병합 그룹 G2. |
 | W7-ui-topics (웨이브 7, G2, 규모 M) | **다음(진행 예정)** | 주제·에피소드 기억 화면(보기·삭제, 플래그 off면 숨김). 자세한 명세는 「웨이브 7」 절의 Track W7-ui-topics. | 아직 PR 없음. 병합 그룹 G2. |
 | W7-ui-metrics (웨이브 7, G2, 규모 S–M) | **다음(진행 예정)** | 관리자 지표 화면(관리자만). 자세한 명세는 「웨이브 7」 절의 Track W7-ui-metrics. | 아직 PR 없음. 병합 그룹 G2. |
