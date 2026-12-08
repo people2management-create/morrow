@@ -23,7 +23,7 @@
 - **웹 푸시·PWA (P1-3, 기본 off)** — 백엔드 `PUSH_ENABLED=1`과 VAPID 키, 프런트 빌드 시 `NEXT_PUBLIC_PWA_ENABLED=1`이 필요합니다. 예약 알림의 제목만 푸시합니다.
 - **백그라운드 작업 (#3, 기본 off)** — `BACKGROUND_TASKS_ENABLED=1`(그리고 `AGENT_MODE=auto`)이면 `/api/tasks` API와 `start_background_task`·`check_background_task`·`control_background_task` 도구가 켜집니다. 구간마다 별도 작업자 프로세스에서 실행하고, 진행 중 조종(steer)·취소를 지원합니다.
 - **MCP 클라이언트 (P1-1, 기본 off)** — `MCP_ENABLED=1`이면 사용자별 MCP 서버(Streamable HTTP, 관리자가 허용한 경우 stdio)를 등록하고 원격 도구를 승인 경로로 노출합니다. 서버 비밀 저장에는 `MCP_ENCRYPTION_KEY`가 필요합니다.
-- **브라우저 자동화 + 비밀 금고 (#82, 기본 off)** — `BROWSER_ENABLED=1`이면 서버 측 브라우저 세션(`/api/browser/*`)과 `browser_open`·`browser_snapshot`·`browser_click`·`browser_type`·`browser_fill_secret`·`browser_request_handover`·`browser_resume`·`browser_close`와 금고 메타데이터 조회 `vault_list_logins`·`vault_list_cards` 도구가 켜집니다. 열기·스냅샷 외의 페이지 조작(클릭·입력·비밀 채우기·인계·닫기)은 승인 후에만 실행되고 페이지 내용은 비신뢰 데이터로 다룹니다. 실드라이버는 운영자가 Playwright를 따로 설치해야 합니다(`requirements.txt`에 없음). 비밀 금고(`/api/vault/*`, 로그인·카드 저장)는 `VAULT_ENCRYPTION_KEY`(Fernet)가 있어야 저장되며 결제 실행은 없습니다. 자세한 내용은 [docs/BROWSER_AUTOMATION_VAULT.md](docs/BROWSER_AUTOMATION_VAULT.md).
+- **브라우저 자동화 + 비밀 금고 (#82, 기본 off)** — `BROWSER_ENABLED=1`이면 서버 측 브라우저 세션(`/api/browser/*`)과 `browser_open`·`browser_snapshot`·`browser_click`·`browser_type`·`browser_fill_secret`·`browser_request_handover`·`browser_resume`·`browser_close`와 금고 메타데이터 조회 `vault_list_logins`·`vault_list_cards` 도구가 켜집니다. 열기·스냅샷 외의 페이지 조작(클릭·입력·비밀 채우기·인계·닫기)은 승인 후에만 실행되고 페이지 내용은 비신뢰 데이터로 다룹니다. 실드라이버는 운영자가 Playwright를 따로 설치해야 합니다(`requirements.txt`에 없음). 비밀 금고(`/api/vault/*`, 로그인·카드 저장)는 `VAULT_ENCRYPTION_KEY`(Fernet)가 설정됐을 때만 켜지고(미설정 시 404) 결제 실행은 없습니다. 카드 CVC/PAN 저장 제거·키 회전 등 보안 후속은 로드맵 「남은 구현」에 있습니다. 자세한 내용은 [docs/BROWSER_AUTOMATION_VAULT.md](docs/BROWSER_AUTOMATION_VAULT.md).
 - **코드 실행 샌드박스 (P1-7, 기본 off)** — `SANDBOX_ENABLED=true`이고 운영자가 이미지를 준비한 경우에만 `run_code` 도구가 등록됩니다. 기본은 승인 후 1회 실행, 네트워크 없음.
 - **도구 실행 전 파라미터 가드 (PR #78)** — 쓰기·외부 도구 호출이나 승인 생성 직전에 사용자 요청과 인자의 날짜·금액 등을 대조합니다. `TOOL_GUARD_MODE=warn`(기본)은 감사만, `block`은 거부, `off`는 끔.
 - **이미지 생성** — OpenAI 호환 이미지 API. 화면에서 모델을 고를 수 있습니다. 코드의 `IMAGE_MODEL` 기본값은 `gpt-image-2.5-sunburst`(클라우드 OpenAI용)이고, 로컬 서버를 쓸 때는 보통 `IMAGE_MODEL=z-image-turbo`로 바꿉니다. 본인 이미지만, 확인 후에 삭제할 수 있습니다.
@@ -507,7 +507,7 @@ sqlite3 data/backups/agent.manual-<시각>.sqlite3 "PRAGMA integrity_check;"
 | `SCHEDULER_*` | `.env.example` 참고 | 예약 실행 한도(`SCHEDULER_MAX_PER_USER` 10, `SCHEDULER_MIN_INTERVAL_SECONDS` 900, `SCHEDULER_RUN_TIMEOUT_SECONDS` 120, `SCHEDULER_DAILY_MAX_RUNS` 20, `SCHEDULER_TICK_SECONDS` 30)와 프리플라이트(`SCHEDULER_PREFLIGHT_ENABLED` 1, `_TIMEOUT` 5.0, `_MAX_BYTES` 65536, `_ALLOW_PRIVATE` 0). |
 | `SANDBOX_*`, `DOCKER_HOST` | `.env.example` 참고 | 샌드박스 제한값(메모리 512m, CPU 1, PID 128, 30초, 출력 1 MiB, 동시 1). |
 | `BROWSER_ENABLED` / `BROWSER_DRIVER` | `0` / `playwright` | 브라우저 자동화. 한도는 `BROWSER_NAV_TIMEOUT`(30초)·`BROWSER_SESSION_TTL_SECONDS`(1800)·`BROWSER_MAX_SESSIONS_PER_USER`(3)·`BROWSER_SNAPSHOT_MAX_CHARS`(8000)·`BROWSER_SNAPSHOT_MAX_ELEMENTS`(60), `BROWSER_HEADLESS=1`, `BROWSER_ALLOW_PRIVATE_NETWORKS=0`(SSRF 차단). |
-| `VAULT_ENCRYPTION_KEY` | (없음) | 비밀 금고 Fernet 키. 없으면 금고에 저장하지 않음. 키를 잃으면 저장된 비밀은 복구 불가. |
+| `VAULT_ENCRYPTION_KEY` | (없음) | 비밀 금고 Fernet 키. 없으면 금고가 꺼지고 `/api/vault/*`는 404. 키를 잃으면 저장된 비밀은 복구 불가. |
 | `RAG_JUDGE_MODEL` | `clef-flash` | J3 판단 모델 이름. 주소 `RAG_JUDGE_URL`은 운영자가 `<EVO-X2 tailnet 주소>` 형태로 설정. |
 | `EVAL_*`, `VERIFIER_SET_ADAPTER` | (없음) | 평가 CLI 전용(`python -m evals.run`, `python -m evals.verifier_set`). 앱 서버는 읽지 않음. |
 
