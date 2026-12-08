@@ -5,6 +5,7 @@ from pathlib import PurePosixPath
 from typing import Any, Callable, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from fastapi import HTTPException
 
 from app import config
 from app.database import get_db
@@ -168,7 +169,14 @@ def build_sandbox_tool(
                     tool_call_id=ctx.tool_call_id,
                     influenced_by_untrusted=ctx.untrusted_seen,
                     source="agent_tool",
+                    instruction=ctx.instruction,
                 )
+        except HTTPException as exc:
+            return ToolResult(
+                ok=False,
+                content={"error": str(exc.detail)},
+                summary=str(exc.detail),
+            )
         except Exception:
             return ToolResult(
                 ok=False,

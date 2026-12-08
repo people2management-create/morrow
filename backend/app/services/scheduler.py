@@ -16,6 +16,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app import config
 from app.database import get_db
+from app.services import preflight as preflight_service
+from app.services.preflight import PreflightOutcome, PreflightSpec
 from app.services.push import send_notification as send_push_notification
 from app.shared import audit, iso_now
 
@@ -101,6 +103,10 @@ class ScheduleSpec(BaseModel):
     run_at: datetime | None = None
     timezone: str = Field(default="Asia/Seoul", min_length=1, max_length=64)
     enabled: bool = True
+    preflight: PreflightSpec | None = Field(
+        default=None,
+        description="실행 전에 평가할 경량 조건(HTTP 상태·본문·변화 여부). 없으면 매번 실행합니다.",
+    )
 
     @model_validator(mode="after")
     def validate_schedule(self) -> "ScheduleSpec":
@@ -119,14 +125,33 @@ class ScheduleSpec(BaseModel):
 def _row_dict(row: Any) -> dict[str, Any]:
     result = dict(row)
     result["enabled"] = bool(result.get("enabled"))
+    raw_preflight = result.pop("preflight_json", None)
+    if isinstance(raw_preflight, str):
+        try:
+            raw_preflight = json.loads(raw_preflight)
+        except (TypeError, ValueError):
+            raw_preflight = None
+    result["preflight"] = raw_preflight if isinstance(raw_preflight, dict) else None
+    raw_state = result.pop("preflight_state_json", None)
+    if isinstance(raw_state, str):
+        try:
+            raw_state = json.loads(raw_state)
+        except (TypeError, ValueError):
+            raw_state = None
+    result["preflight_state"] = raw_state if isinstance(raw_state, dict) else None
     return result
+
+
+_SCHEDULE_COLUMNS = (
+    "id,user_id,name,prompt,cron_expr,run_at,timezone,enabled,last_run_at,next_run_at,"
+    "preflight_json,preflight_state_json,last_preflight_at,created_at,updated_at"
+)
 
 
 def get_schedule(user_id: str, schedule_id: str) -> dict[str, Any] | None:
     with get_db() as conn:
         row = conn.execute(
-            "SELECT id,user_id,name,prompt,cron_expr,run_at,timezone,enabled,last_run_at,next_run_at,created_at,updated_at "
-            "FROM schedules WHERE id=? AND user_id=?",
+            f"SELECT {_SCHEDULE_COLUMNS} FROM schedules WHERE id=? AND user_id=?",
             (schedule_id, user_id),
         ).fetchone()
     return _row_dict(row) if row else None
@@ -149,19 +174,23 @@ def insert_schedule(conn: Any, user_id: str, payload: ScheduleSpec | dict[str, A
         "timezone": spec.timezone,
         "enabled": bool(spec.enabled),
     }
+    preflight_payload = spec.preflight.model_dump(mode="json") if spec.preflight else None
     next_run = _next_run_at(schedule, now_utc)
     count = conn.execute("SELECT COUNT(*) FROM schedules WHERE user_id=?", (user_id,)).fetchone()[0]
     if count >= config.scheduler_max_per_user():
         raise HTTPException(status_code=429, detail="예약 작업의 사용자별 한도에 도달했습니다.")
     conn.execute(
-        "INSERT INTO schedules(id,user_id,name,prompt,cron_expr,run_at,timezone,enabled,last_run_at,next_run_at,created_at,updated_at) "
-        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
-        (schedule_id, user_id, schedule["name"], schedule["prompt"], schedule["cron_expr"], schedule["run_at"], schedule["timezone"], int(schedule["enabled"]), None, next_run, now_text, now_text),
+        "INSERT INTO schedules(id,user_id,name,prompt,cron_expr,run_at,timezone,enabled,last_run_at,next_run_at,"
+        "preflight_json,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (
+            schedule_id, user_id, schedule["name"], schedule["prompt"], schedule["cron_expr"], schedule["run_at"],
+            schedule["timezone"], int(schedule["enabled"]), None, next_run,
+            json.dumps(preflight_payload, ensure_ascii=False) if preflight_payload else None, now_text, now_text,
+        ),
     )
-    audit(conn, str(user_id), "scheduler.schedule_created", {"schedule_id": schedule_id})
+    audit(conn, str(user_id), "scheduler.schedule_created", {"schedule_id": schedule_id, "preflight": bool(preflight_payload)})
     row = conn.execute(
-        "SELECT id,user_id,name,prompt,cron_expr,run_at,timezone,enabled,last_run_at,next_run_at,created_at,updated_at "
-        "FROM schedules WHERE id=? AND user_id=?", (schedule_id, user_id),
+        f"SELECT {_SCHEDULE_COLUMNS} FROM schedules WHERE id=? AND user_id=?", (schedule_id, user_id),
     ).fetchone()
     return _row_dict(row) if row else schedule
 
@@ -178,11 +207,16 @@ def update_schedule(user_id: str, schedule_id: str, payload: dict[str, Any], *, 
     if current is None:
         raise HTTPException(status_code=404, detail="예약 작업을 찾을 수 없습니다.")
     changes = dict(payload)
+    if isinstance(changes.get("preflight"), PreflightSpec):
+        changes["preflight"] = changes["preflight"].model_dump(mode="json")
     if "cron_expr" in changes and "run_at" not in changes and changes["cron_expr"] is not None:
         changes["run_at"] = None
     elif "run_at" in changes and "cron_expr" not in changes and changes["run_at"] is not None:
         changes["cron_expr"] = None
-    merged = {key: current[key] for key in ("name", "prompt", "cron_expr", "run_at", "timezone", "enabled")}
+    merged = {
+        key: current[key]
+        for key in ("name", "prompt", "cron_expr", "run_at", "timezone", "enabled", "preflight")
+    }
     merged.update(changes)
     if isinstance(merged.get("run_at"), str):
         merged["run_at"] = _parse_timestamp(merged["run_at"])
@@ -193,24 +227,35 @@ def update_schedule(user_id: str, schedule_id: str, payload: dict[str, Any], *, 
     schedule = {**current, **spec.model_dump(mode="python")}
     next_run = _next_run_at(schedule, now_utc)
     now_text = _timestamp(now_utc)
+    preflight_payload = spec.preflight.model_dump(mode="json") if spec.preflight else None
+    # A changed (or removed) condition invalidates the remembered observation.
+    reset_preflight_state = "preflight" in changes and changes["preflight"] != current.get("preflight")
     with get_db() as conn:
         conn.execute("BEGIN IMMEDIATE")
-        changed = conn.execute(
-            "UPDATE schedules SET name=?,prompt=?,cron_expr=?,run_at=?,timezone=?,enabled=?,next_run_at=?,updated_at=? "
-            "WHERE id=? AND user_id=?",
-            (spec.name.strip(), spec.prompt.strip(), spec.cron_expr, _timestamp(spec.run_at) if spec.run_at else None, spec.timezone, int(spec.enabled), next_run, now_text, schedule_id, user_id),
-        ).rowcount
+        if reset_preflight_state:
+            changed = conn.execute(
+                "UPDATE schedules SET name=?,prompt=?,cron_expr=?,run_at=?,timezone=?,enabled=?,next_run_at=?,updated_at=?,"
+                "preflight_json=?,preflight_state_json=NULL,last_preflight_at=NULL WHERE id=? AND user_id=?",
+                (spec.name.strip(), spec.prompt.strip(), spec.cron_expr, _timestamp(spec.run_at) if spec.run_at else None, spec.timezone, int(spec.enabled), next_run, now_text,
+                 json.dumps(preflight_payload, ensure_ascii=False) if preflight_payload else None, schedule_id, user_id),
+            ).rowcount
+        else:
+            changed = conn.execute(
+                "UPDATE schedules SET name=?,prompt=?,cron_expr=?,run_at=?,timezone=?,enabled=?,next_run_at=?,updated_at=?,"
+                "preflight_json=? WHERE id=? AND user_id=?",
+                (spec.name.strip(), spec.prompt.strip(), spec.cron_expr, _timestamp(spec.run_at) if spec.run_at else None, spec.timezone, int(spec.enabled), next_run, now_text,
+                 json.dumps(preflight_payload, ensure_ascii=False) if preflight_payload else None, schedule_id, user_id),
+            ).rowcount
         if not changed:
             raise HTTPException(status_code=404, detail="예약 작업을 찾을 수 없습니다.")
-        audit(conn, str(user_id), "scheduler.schedule_updated", {"schedule_id": schedule_id})
+        audit(conn, str(user_id), "scheduler.schedule_updated", {"schedule_id": schedule_id, "preflight_reset": reset_preflight_state})
     return get_schedule(str(user_id), schedule_id) or schedule
 
 
 def list_schedules(user_id: str) -> list[dict[str, Any]]:
     with get_db() as conn:
         rows = conn.execute(
-            "SELECT id,user_id,name,prompt,cron_expr,run_at,timezone,enabled,last_run_at,next_run_at,created_at,updated_at "
-            "FROM schedules WHERE user_id=? ORDER BY enabled DESC,next_run_at IS NULL,next_run_at,id",
+            f"SELECT {_SCHEDULE_COLUMNS} FROM schedules WHERE user_id=? ORDER BY enabled DESC,next_run_at IS NULL,next_run_at,id",
             (user_id,),
         ).fetchall()
         schedules = [_row_dict(row) for row in rows]
@@ -320,7 +365,12 @@ def _run_schedule_prompt_inline(schedule: dict[str, Any]) -> dict[str, Any]:
     context = chat_routes.prepare_chat(ChatInput(content=str(schedule["prompt"])), user, legacy_search=False)
     events = list(run_agent_loop(
         chat_routes._agent_messages(context),
-        chat_routes._agent_context(user, context["conversation_id"], untrusted_seen=context["untrusted_seen"]),
+        chat_routes._agent_context(
+            user,
+            context["conversation_id"],
+            untrusted_seen=context["untrusted_seen"],
+            instruction=context["raw_content"],
+        ),
         stream=False,
         image_paths=context["image_paths"],
     ))
@@ -449,6 +499,8 @@ class SchedulerService:
         tick_seconds: Callable[[], int] = config.scheduler_tick_seconds,
         run_timeout_seconds: Callable[[], int] = config.scheduler_run_timeout_seconds,
         daily_max_runs: Callable[[], int] = config.scheduler_daily_max_runs,
+        preflight_enabled: Callable[[], bool] = config.scheduler_preflight_enabled,
+        preflight_evaluator: Callable[..., PreflightOutcome] | None = None,
     ) -> None:
         self.clock = clock
         self.executor = executor
@@ -458,6 +510,8 @@ class SchedulerService:
         self.tick_seconds = tick_seconds
         self.run_timeout_seconds = run_timeout_seconds
         self.daily_max_runs = daily_max_runs
+        self.preflight_enabled = preflight_enabled
+        self.preflight_evaluator = preflight_evaluator or preflight_service.evaluate
         self._process_lock = threading.Lock()
 
     def now(self) -> datetime:
@@ -470,13 +524,12 @@ class SchedulerService:
         now_text = _timestamp(now)
         with get_db() as conn:
             due_rows = conn.execute(
-                "SELECT id,user_id,name,prompt,cron_expr,run_at,timezone,enabled,last_run_at,next_run_at "
-                "FROM schedules WHERE enabled=1 AND next_run_at IS NOT NULL AND next_run_at<=? ORDER BY next_run_at,id",
+                f"SELECT {_SCHEDULE_COLUMNS} FROM schedules WHERE enabled=1 AND next_run_at IS NOT NULL AND next_run_at<=? ORDER BY next_run_at,id",
                 (now_text,),
             ).fetchall()
         handled = 0
         for row in due_rows:
-            schedule = dict(row)
+            schedule = _row_dict(row)
             scheduled_for = _parse_timestamp(str(schedule["next_run_at"]))
             is_missed = startup and scheduled_for < now - timedelta(seconds=max(1, self.tick_seconds()))
             policy = self.missed_policy()
@@ -488,24 +541,60 @@ class SchedulerService:
                 if self._record_skip(schedule, scheduled_for, now, "agent_off", ""):
                     handled += 1
                 continue
-            status = self._run(schedule, scheduled_for, now, manual=False)
+            outcome = self._preflight(schedule, now)
+            if outcome is not None and outcome.skipped:
+                if self._record_skip(
+                    schedule,
+                    scheduled_for,
+                    now,
+                    outcome.reason,
+                    outcome.message,
+                    preflight_state=outcome.state,
+                ):
+                    handled += 1
+                continue
+            status = self._run(
+                schedule,
+                scheduled_for,
+                now,
+                manual=False,
+                preflight_state=outcome.state if outcome is not None else None,
+            )
             if status is not None:
                 handled += 1
         return handled
+
+    def _preflight(self, schedule: dict[str, Any], now: datetime) -> PreflightOutcome | None:
+        """Evaluate the optional lightweight condition without waking the agent."""
+        spec = schedule.get("preflight")
+        if not spec or not self.preflight_enabled():
+            return None
+        try:
+            outcome = self.preflight_evaluator(spec, schedule.get("preflight_state"), now=now)
+        except Exception as exc:  # a broken probe must never stop the scheduled work
+            logger.warning("scheduled preflight could not be evaluated: %s", type(exc).__name__)
+            return PreflightOutcome(
+                decision="run",
+                reason="preflight_error",
+                warnings=(type(exc).__name__,),
+            )
+        if not isinstance(outcome, PreflightOutcome):
+            return PreflightOutcome(decision="run", reason="preflight_error", warnings=("invalid_outcome",))
+        return outcome
 
     def run_now(self, user_id: str, schedule_id: str, request_id: str | None = None) -> dict[str, Any]:
         if not self.enabled():
             raise HTTPException(status_code=503, detail="예약 실행이 서버 설정에서 꺼져 있습니다.")
         with get_db() as conn:
             row = conn.execute(
-                "SELECT id,user_id,name,prompt,cron_expr,run_at,timezone,enabled,last_run_at,next_run_at "
-                "FROM schedules WHERE id=? AND user_id=?",
+                f"SELECT {_SCHEDULE_COLUMNS} FROM schedules WHERE id=? AND user_id=?",
                 (schedule_id, user_id),
             ).fetchone()
         if row is None:
             raise HTTPException(status_code=404, detail="예약 작업을 찾을 수 없습니다.")
-        schedule = dict(row)
+        schedule = _row_dict(row)
         now = self.now()
+        # Manual runs bypass the preflight on purpose: the user asked for this run now.
         run_id = self._run(schedule, now, now, manual=True, manual_request_id=request_id)
         with get_db() as conn:
             result = conn.execute(
@@ -531,6 +620,7 @@ class SchedulerService:
         *,
         manual: bool = False,
         manual_request_id: str | None = None,
+        preflight_state: dict[str, Any] | None = None,
     ) -> bool:
         run_id = secrets.token_hex(16)
         scheduled_text = _timestamp(scheduled_for)
@@ -567,14 +657,33 @@ class SchedulerService:
                     return False
                 raise
             next_at = current["next_run_at"] if manual else (_next_run_at(dict(current), now) if current["cron_expr"] else None)
-            conn.execute(
-                "UPDATE schedules SET last_run_at=?,next_run_at=?,enabled=CASE WHEN cron_expr IS NULL AND ?=1 THEN 0 ELSE enabled END,updated_at=? WHERE id=? AND user_id=?",
-                (now_text, next_at, int(not manual), now_text, schedule["id"], schedule["user_id"]),
-            )
+            if preflight_state is not None:
+                conn.execute(
+                    "UPDATE schedules SET last_run_at=?,next_run_at=?,"
+                    "enabled=CASE WHEN cron_expr IS NULL AND ?=1 THEN 0 ELSE enabled END,updated_at=?,"
+                    "preflight_state_json=?,last_preflight_at=? WHERE id=? AND user_id=?",
+                    (
+                        now_text, next_at, int(not manual), now_text,
+                        json.dumps(preflight_state, ensure_ascii=False), now_text,
+                        schedule["id"], schedule["user_id"],
+                    ),
+                )
+            else:
+                conn.execute(
+                    "UPDATE schedules SET last_run_at=?,next_run_at=?,"
+                    "enabled=CASE WHEN cron_expr IS NULL AND ?=1 THEN 0 ELSE enabled END,updated_at=? WHERE id=? AND user_id=?",
+                    (now_text, next_at, int(not manual), now_text, schedule["id"], schedule["user_id"]),
+                )
             if reason == "agent_off":
                 audit(conn, str(schedule["user_id"]), "scheduler.skipped_agent_off", {"schedule_id": schedule["id"], "run_id": run_id})
             elif reason == "missed":
                 audit(conn, str(schedule["user_id"]), "scheduler.missed_skipped", {"schedule_id": schedule["id"], "run_id": run_id})
+            elif reason in {"preflight_unchanged", "preflight_status", "preflight_condition"}:
+                audit(conn, str(schedule["user_id"]), "scheduler.preflight_skipped", {
+                    "schedule_id": schedule["id"],
+                    "run_id": run_id,
+                    "preflight_reason": reason,
+                })
             elif reason == "daily_cap":
                 audit(conn, str(schedule["user_id"]), "scheduler.daily_cap", {"schedule_id": schedule["id"], "run_id": run_id})
                 _ensure_run_notification(
@@ -597,6 +706,7 @@ class SchedulerService:
         *,
         manual: bool,
         manual_request_id: str | None = None,
+        preflight_state: dict[str, Any] | None = None,
     ) -> str | None:
         if not self.enabled():
             return None
@@ -684,10 +794,22 @@ class SchedulerService:
             )
             if not manual:
                 next_at = _next_run_at(dict(current), now) if current["cron_expr"] else None
-                conn.execute(
-                    "UPDATE schedules SET last_run_at=?,next_run_at=?,enabled=CASE WHEN cron_expr IS NULL THEN 0 ELSE enabled END,updated_at=? WHERE id=?",
-                    (now_text, next_at, now_text, schedule["id"]),
-                )
+                if preflight_state is not None:
+                    conn.execute(
+                        "UPDATE schedules SET last_run_at=?,next_run_at=?,"
+                        "enabled=CASE WHEN cron_expr IS NULL THEN 0 ELSE enabled END,updated_at=?,"
+                        "preflight_state_json=?,last_preflight_at=? WHERE id=?",
+                        (
+                            now_text, next_at, now_text,
+                            json.dumps(preflight_state, ensure_ascii=False), now_text, schedule["id"],
+                        ),
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE schedules SET last_run_at=?,next_run_at=?,"
+                        "enabled=CASE WHEN cron_expr IS NULL THEN 0 ELSE enabled END,updated_at=? WHERE id=?",
+                        (now_text, next_at, now_text, schedule["id"]),
+                    )
             else:
                 conn.execute("UPDATE schedules SET last_run_at=?,updated_at=? WHERE id=?", (now_text, now_text, schedule["id"]))
             audit(conn, str(schedule["user_id"]), "scheduler.run_started", {"schedule_id": schedule["id"], "run_id": run_id, "manual": manual})

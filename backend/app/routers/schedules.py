@@ -15,6 +15,7 @@ from app.services.scheduler import (
     mark_notification_read,
     update_schedule,
 )
+from app.services.preflight import PreflightSpec
 from app.shared import current_user
 
 router = APIRouter()
@@ -29,6 +30,7 @@ class SchedulePatch(BaseModel):
     run_at: str | None = None
     timezone: str | None = Field(default=None, min_length=1, max_length=64)
     enabled: bool | None = None
+    preflight: PreflightSpec | None = None
 
 
 class RunNowRequest(BaseModel):

@@ -119,6 +119,7 @@ def _insert_approval(ctx: ToolContext, kind: str, payload: dict[str, Any]) -> st
             tool_call_id=ctx.tool_call_id,
             influenced_by_untrusted=ctx.untrusted_seen,
             source="agent_tool",
+            instruction=ctx.instruction,
         )
     return approval_id
 
@@ -204,6 +205,8 @@ def _request_image_approval(ctx: ToolContext, args: dict[str, Any]) -> ToolResul
         approval_id = _insert_approval(ctx, "image.generate", payload)
     except sqlite3.Error:
         return _error("이미지 생성 승인 요청을 저장하지 못했습니다.")
+    except HTTPException as exc:
+        return _error(str(exc.detail))
     return ToolResult(
         ok=True,
         content={"status": "approval_pending", "approval_id": approval_id, "kind": "image.generate"},
@@ -222,7 +225,10 @@ def _request_schedule_approval(ctx: ToolContext, args: dict[str, Any]) -> ToolRe
     payload = spec.model_dump(mode="json")
     when = f"cron {spec.cron_expr} ({spec.timezone})" if spec.cron_expr else f"일회 실행 {spec.run_at.isoformat()}"
     payload["title"] = f"예약 작업: {spec.name}\n요청: {spec.prompt}\n실행: {when}"
-    approval_id = _insert_approval(ctx, "schedule.create", payload)
+    try:
+        approval_id = _insert_approval(ctx, "schedule.create", payload)
+    except HTTPException as exc:
+        return _error(str(exc.detail))
     return ToolResult(
         ok=True,
         content={"status": "approval_pending", "approval_id": approval_id, "kind": "schedule.create"},
