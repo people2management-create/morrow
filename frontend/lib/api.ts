@@ -186,3 +186,15 @@ export type ScheduleNotification = {
   read_at: string | null;
   created_at: string;
 };
+
+export type PushConfig = {
+  enabled?: boolean;
+  active?: boolean;
+  public_key?: string | null;
+  vapid_public_key?: string | null;
+};
+
+export type PushSubscriptionPayload = {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+};
