@@ -19,10 +19,12 @@ def list_memories(
     with get_db() as conn:
         rows = conn.execute(
             "SELECT m.id,m.content,m.source,m.created_at,m.updated_at,m.kind,m.status,"
-            "m.source_message_id,m.last_used_at,m.use_count,c.id AS source_conversation_id "
+            "m.source_message_id,m.last_used_at,m.use_count,c.id AS source_conversation_id,"
+            "t.id AS topic_id,t.name AS topic_name "
             "FROM memories m "
             "LEFT JOIN messages sm ON sm.id=m.source_message_id AND sm.role='user' "
             "LEFT JOIN conversations c ON c.id=sm.conversation_id AND c.user_id=m.user_id "
+            "LEFT JOIN memory_topics t ON t.id=m.topic_id "
             "WHERE m.user_id=? AND m.status=? ORDER BY m.updated_at DESC,m.id",
             (user["id"], status),
         ).fetchall()
@@ -110,6 +112,10 @@ def accept_memory_proposal(memory_id: str, user: dict[str, Any] = Depends(curren
             raise HTTPException(status_code=409, detail="이미 처리된 기억 제안입니다.")
         audit(conn, user["id"], "memory.accepted", {"memory_id": memory_id})
     index_memory(memory_id, str(user["id"]))
+    # An accepted fact joins its topic here; the topic itself is not created earlier.
+    from app.services.topic_memory import link_accepted_memory
+
+    link_accepted_memory(memory_id, str(user["id"]))
     with get_db() as conn:
         row = conn.execute(
             f"SELECT {_MEMORY_FIELDS} FROM memories WHERE id=? AND user_id=?",

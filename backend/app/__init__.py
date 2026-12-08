@@ -21,10 +21,12 @@ from app.routers import (
     documents,
     integrations,
     memories,
+    memory_topics,
     mcp,
     push,
     schedules,
     system,
+    tasks,
     vault,
 )
 
@@ -99,6 +101,14 @@ async def lifespan(application: FastAPI):
     scheduler_started = start_backfill_scheduler()
     from app.services.scheduler import start_scheduler, stop_scheduler
     schedule_started = start_scheduler()
+    from app.services.background_tasks import recover_stale_tasks, resume_queued_tasks
+
+    recover_stale_tasks(startup=True)
+    resumed_tasks = resume_queued_tasks()
+    if resumed_tasks:
+        logging.getLogger("morrow.background_tasks").info(
+            "resumed %s queued background task(s)", resumed_tasks
+        )
     vector_available = vector_store_available()
     max_distance = config.rag_vector_max_distance()
     logging.getLogger("morrow.rag").info(
@@ -147,11 +157,13 @@ def create_app() -> FastAPI:
         documents,
         integrations,
         memories,
+        memory_topics,
         mcp,
         push,
         schedules,
         system,
         vault,
+        tasks,
     ):
         application.include_router(route_module.router)
     return application

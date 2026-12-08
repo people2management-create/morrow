@@ -82,6 +82,48 @@ class CreateScheduleArgs(StrictInput):
     run_at: datetime | None = Field(default=None, description="일회 실행 시각(시간대가 포함된 ISO 8601). cron_expr와 함께 지정하지 않습니다.")
     timezone: str = Field(default="Asia/Seoul", min_length=1, max_length=64, description="cron 계산 시간대")
 
+class StartBackgroundTaskArgs(StrictInput):
+    prompt: str = Field(min_length=2, max_length=4000, description="백그라운드에서 진행할 조사·다단계 작업")
+    title: str | None = Field(default=None, max_length=100, description="작업 목록에 표시할 짧은 이름")
+
+
+class CheckBackgroundTaskArgs(StrictInput):
+    task_id: str | None = Field(default=None, max_length=64, description="확인할 작업 ID. 없으면 최근 작업 목록")
+
+
+class ControlBackgroundTaskArgs(StrictInput):
+    task_id: str = Field(min_length=1, max_length=64)
+    action: Literal["steer", "cancel"] = Field(description="실행 중 작업에 지시를 보내거나 취소")
+    message: str | None = Field(default=None, max_length=2000, description="steer일 때 전달할 지시")
+
+
+class SearchMemoryTopicsArgs(StrictInput):
+    query: str = Field(min_length=1, max_length=200, description="주제별 누적 기억에서 찾을 주제·키워드")
+    limit: int = Field(default=5, ge=1, le=20)
+
+
+class SearchMemoryEpisodesArgs(StrictInput):
+    query: str | None = Field(default=None, max_length=200, description="에피소드에서 찾을 키워드")
+    start_at: datetime | None = Field(default=None, description="시간 범위 시작(시간대 포함 ISO 8601)")
+    end_at: datetime | None = Field(default=None, description="시간 범위 끝(시간대 포함 ISO 8601)")
+    limit: int = Field(default=10, ge=1, le=50)
+
+
+class SaveTopicMemoryArgs(StrictInput):
+    topic: str = Field(min_length=1, max_length=60, description="누적할 주제 이름")
+    content: str = Field(min_length=1, max_length=1000, description="주제에 추가할 사실")
+    summary: str | None = Field(default=None, max_length=4000, description="주제 요약(선택)")
+
+
+class RecordMemoryEpisodeArgs(StrictInput):
+    title: str = Field(min_length=1, max_length=160)
+    started_at: datetime
+    ended_at: datetime
+    tldr: str = Field(default="", max_length=2000)
+    topic: str | None = Field(default=None, max_length=60)
+    body: str = Field(default="", max_length=8000)
+
+
 class GenerateImageArgs(StrictInput):
     prompt: str = Field(min_length=3, max_length=2000)
     size: Literal["1024x1024", "1536x1024", "1024x1536"] = "1024x1024"
@@ -450,6 +492,176 @@ def _approval_only(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     return _error("이 도구는 사용자 승인을 거쳐야 합니다.")
 
 
+def _run_start_background_task(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    from app.services.background_tasks import create_task
+
+    try:
+        task = create_task(
+            ctx.user_id,
+            prompt=str(args["prompt"]),
+            title=args.get("title"),
+            conversation_id=ctx.conversation_id,
+        )
+    except HTTPException as exc:
+        return _error(str(exc.detail))
+    return _ok(
+        {
+            "task_id": task["id"],
+            "title": task["title"],
+            "status": task["status"],
+            "created_at": task["created_at"],
+        },
+        f"백그라운드 작업을 시작했습니다. 작업 ID: {task['id']}",
+    )
+
+
+def _run_check_background_task(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    from app.services.background_tasks import get_task, list_tasks
+
+    try:
+        if args.get("task_id"):
+            task = get_task(ctx.user_id, str(args["task_id"]))
+            content = {**task, "events": task.get("events", [])[-20:]}
+            summary = f"{task['title']} 작업은 현재 {task['status']} 상태입니다."
+        else:
+            tasks = list_tasks(ctx.user_id, limit=5)
+            content = tasks
+            summary = f"최근 백그라운드 작업 {len(tasks)}개를 확인했습니다."
+    except HTTPException as exc:
+        return _error(str(exc.detail))
+    return _ok(content, summary)
+
+
+def _run_control_background_task(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    from app.services.background_tasks import cancel_task, steer_task
+
+    try:
+        if args["action"] == "cancel":
+            task = cancel_task(ctx.user_id, str(args["task_id"]))
+            return _ok(
+                {"task_id": task["id"], "status": task["status"]},
+                "백그라운드 작업을 취소했습니다." if task["status"] == "canceled" else f"작업 상태는 {task['status']}입니다.",
+            )
+        message = str(args.get("message") or "").strip()
+        if not message:
+            return _error("steer에는 전달할 지시 내용이 필요합니다.")
+        task = steer_task(ctx.user_id, str(args["task_id"]), message)
+    except HTTPException as exc:
+        return _error(str(exc.detail))
+    return _ok(
+        {"task_id": task["id"], "status": task["status"]},
+        "작업에 지시를 전달했습니다. 다음 단계에서 반영됩니다.",
+    )
+
+
+def _run_search_memory_topics(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    if not ctx.memory_enabled:
+        return _ok([], "기억 사용이 꺼져 있어 주제 기억을 제공하지 않았습니다.")
+    from app.services.topic_memory import search_topics
+
+    hits = search_topics(ctx.user_id, str(args["query"]), int(args.get("limit", 5)))
+    summary = f"주제 기억 {len(hits)}개를 찾았습니다." if hits else "관련 주제 기억을 찾지 못했습니다."
+    return _ok(
+        [
+            {
+                "id": topic["id"],
+                "name": topic["name"],
+                "summary": topic["summary"],
+                "facts": [fact["content"] for fact in topic.get("facts", [])[:10]],
+                "updated_at": topic["updated_at"],
+            }
+            for topic in hits
+        ],
+        summary,
+    )
+
+
+def _run_search_memory_episodes(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    if not ctx.memory_enabled:
+        return _ok([], "기억 사용이 꺼져 있어 에피소드 기억을 제공하지 않았습니다.")
+    from app.services.topic_memory import search_episodes
+
+    try:
+        hits = search_episodes(
+            ctx.user_id,
+            args.get("query"),
+            start_at=args.get("start_at"),
+            end_at=args.get("end_at"),
+            limit=int(args.get("limit", 10)),
+        )
+    except HTTPException as exc:
+        return _error(str(exc.detail))
+    summary = f"에피소드 {len(hits)}개를 찾았습니다." if hits else "조건에 맞는 에피소드를 찾지 못했습니다."
+    return _ok(
+        [
+            {
+                "id": episode["id"],
+                "title": episode["title"],
+                "tldr": episode["tldr"],
+                "started_at": episode["started_at"],
+                "ended_at": episode["ended_at"],
+                "message_count": episode["message_count"],
+            }
+            for episode in hits
+        ],
+        summary,
+    )
+
+
+def _request_topic_memory(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    payload: dict[str, Any] = {
+        "topic": str(args["topic"]).strip(),
+        "content": str(args["content"]).strip(),
+    }
+    summary = str(args.get("summary") or "").strip()
+    if summary:
+        payload["summary"] = summary
+    try:
+        approval_id = _insert_approval(ctx, "memory.topic", payload)
+    except HTTPException as exc:
+        return _error(str(exc.detail))
+    return ToolResult(
+        ok=True,
+        content={"status": "approval_pending", "approval_id": approval_id, "kind": "memory.topic"},
+        summary="주제 기억 저장을 제안했습니다. 승인 전에는 저장되지 않습니다.",
+        approval_id=approval_id,
+        approval_kind="memory.topic",
+        approval_preview={"label": "주제 기억 저장 제안", "requires_review": True},
+    )
+
+
+def _request_memory_episode(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    conversation_id: str | None = None
+    if ctx.conversation_id:
+        with get_db() as conn:
+            owned = conn.execute(
+                "SELECT 1 FROM conversations WHERE id=? AND user_id=?",
+                (ctx.conversation_id, ctx.user_id),
+            ).fetchone()
+        conversation_id = ctx.conversation_id if owned else None
+    payload = {
+        "title": str(args["title"]).strip(),
+        "tldr": str(args.get("tldr") or "").strip(),
+        "started_at": args["started_at"].isoformat(),
+        "ended_at": args["ended_at"].isoformat(),
+        "topic": (str(args.get("topic")).strip() if args.get("topic") else None),
+        "body": str(args.get("body") or ""),
+        "conversation_id": conversation_id,
+    }
+    try:
+        approval_id = _insert_approval(ctx, "memory.episode", payload)
+    except HTTPException as exc:
+        return _error(str(exc.detail))
+    return ToolResult(
+        ok=True,
+        content={"status": "approval_pending", "approval_id": approval_id, "kind": "memory.episode"},
+        summary="시간축 에피소드 저장을 제안했습니다. 승인 전에는 저장되지 않습니다.",
+        approval_id=approval_id,
+        approval_kind="memory.episode",
+        approval_preview={"label": "에피소드 기억 저장 제안", "requires_review": True},
+    )
+
+
 def build_registry(user_id: str | None = None) -> ToolRegistry:
     registry = ToolRegistry()
     definitions = [
@@ -504,6 +716,48 @@ def build_registry(user_id: str | None = None) -> ToolRegistry:
             _schema(SearchMemoriesArgs), "read", _run_search_memories, SearchMemoriesArgs,
         ),
     ]
+    if config.background_tasks_enabled():
+        definitions.append(Tool(
+            "start_background_task",
+            "오래 걸리는 조사·다단계 작업을 백그라운드 작업으로 위임합니다. 즉시 작업 ID를 돌려주며, 진행 상황은 check_background_task로 확인하고 control_background_task로 지시·취소할 수 있습니다. 외부 변경은 백그라운드에서도 승인 절차를 거칩니다.",
+            _schema(StartBackgroundTaskArgs), "read", _run_start_background_task, StartBackgroundTaskArgs,
+        ))
+    if config.background_tasks_enabled():
+        definitions.append(Tool(
+            "check_background_task",
+            "위임한 백그라운드 작업의 상태와 진행 로그를 확인합니다. task_id를 생략하면 최근 작업 목록을 반환합니다.",
+            _schema(CheckBackgroundTaskArgs), "read", _run_check_background_task, CheckBackgroundTaskArgs,
+        ))
+    if config.background_tasks_enabled():
+        definitions.append(Tool(
+            "control_background_task",
+            "실행 중인 백그라운드 작업에 추가 지시를 보내거나(steer) 취소(cancel)합니다.",
+            _schema(ControlBackgroundTaskArgs), "read", _run_control_background_task, ControlBackgroundTaskArgs,
+        ))
+    if config.memory_topics_enabled():
+        definitions.append(Tool(
+            "search_memory_topics",
+            "주제별로 누적된 기억(여행·프로젝트·인물 등)을 검색합니다. 주제 요약과 최근 사실을 반환합니다.",
+            _schema(SearchMemoryTopicsArgs), "read", _run_search_memory_topics, SearchMemoryTopicsArgs,
+        ))
+    if config.memory_topics_enabled():
+        definitions.append(Tool(
+            "search_memory_episodes",
+            "시간축 에피소드 기억을 키워드와 시간 범위(start_at~end_at)로 검색합니다.",
+            _schema(SearchMemoryEpisodesArgs), "read", _run_search_memory_episodes, SearchMemoryEpisodesArgs,
+        ))
+    if config.memory_topics_enabled():
+        definitions.append(Tool(
+            "save_topic_memory",
+            "특정 주제에 사실을 누적 저장하도록 제안합니다. 승인 전에는 저장되지 않습니다.",
+            _schema(SaveTopicMemoryArgs), "write", _approval_only, SaveTopicMemoryArgs, _request_topic_memory,
+        ))
+    if config.memory_topics_enabled():
+        definitions.append(Tool(
+            "record_memory_episode",
+            "대화·작업 구간을 시간축 에피소드(제목·요약·시작/종료 시각)로 저장하도록 제안합니다. 승인 전에는 저장되지 않습니다.",
+            _schema(RecordMemoryEpisodeArgs), "write", _approval_only, RecordMemoryEpisodeArgs, _request_memory_episode,
+        ))
     definitions.append(Tool(
         "create_schedule",
         "반복 또는 일회 예약 작업을 제안합니다. 반드시 사용자 승인 후에만 저장되며, 반복 작업은 Asia/Seoul 기본 시간대에서 최소 15분 간격으로 설정됩니다.",
@@ -542,6 +796,13 @@ def summarize_tool_args(name: str, args: dict[str, Any]) -> str:
         "current_time": "한국 표준시 확인",
         "search_conversations": f"대화 검색어: {str(args.get('query', ''))[:120]}",
         "create_schedule": "예약 작업 생성 제안",
+        "start_background_task": f"백그라운드 작업 위임: {str(args.get('title') or args.get('prompt', ''))[:120]}",
+        "check_background_task": "백그라운드 작업 상태 확인",
+        "control_background_task": f"백그라운드 작업 {str(args.get('action', ''))}",
+        "search_memory_topics": f"주제 기억 검색어: {str(args.get('query', ''))[:120]}",
+        "search_memory_episodes": f"에피소드 검색어: {str(args.get('query', ''))[:120]}",
+        "save_topic_memory": "주제 기억 저장 제안 (내용은 승인 목록에서 확인)",
+        "record_memory_episode": "에피소드 기억 저장 제안 (내용은 승인 목록에서 확인)",
     }
     if name not in summaries:
         from app.tools import browser_tools
@@ -571,4 +832,19 @@ def sanitize_tool_args(name: str, args: dict[str, Any]) -> dict[str, Any]:
     from app.tools import browser_tools
     if name in browser_tools.BROWSER_TOOL_NAMES:
         return browser_tools.browser_safe_args(name, args)
+
+    if name == "start_background_task":
+        return {"title": str(args.get("title") or "")[:100], "prompt": "redacted", "prompt_chars": len(str(args.get("prompt", "")))}
+    if name == "check_background_task":
+        return {"task_id": str(args.get("task_id") or "")[:64]}
+    if name == "control_background_task":
+        return {"task_id": str(args.get("task_id") or "")[:64], "action": str(args.get("action") or ""), **({"message": "redacted"} if args.get("message") else {})}
+    if name == "search_memory_topics":
+        return {"query": str(args.get("query", ""))[:120], "limit": args.get("limit")}
+    if name == "search_memory_episodes":
+        return {"query": str(args.get("query") or "")[:120], "start_at": str(args.get("start_at") or ""), "end_at": str(args.get("end_at") or ""), "limit": args.get("limit")}
+    if name == "save_topic_memory":
+        return {"topic": str(args.get("topic", ""))[:60], "content": "redacted"}
+    if name == "record_memory_episode":
+        return {"title": str(args.get("title", ""))[:160], "started_at": str(args.get("started_at") or ""), "ended_at": str(args.get("ended_at") or ""), "topic": str(args.get("topic") or "")[:60]}
     return {}

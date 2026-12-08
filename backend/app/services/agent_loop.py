@@ -8,7 +8,7 @@ import secrets
 import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
 import httpx
 
@@ -474,8 +474,16 @@ def run_agent_loop(
     image_paths: list[Path] | None = None,
     registry: ToolRegistry | None = None,
     transport: httpx.BaseTransport | None = None,
+    steer_provider: Callable[[], list[str]] | None = None,
+    stop_requested: Callable[[], bool] | None = None,
 ) -> Iterator[dict[str, Any]]:
-    """Yield tool/SSE-compatible events and finish with an internal ``complete`` event."""
+    """Yield tool/SSE-compatible events and finish with an internal ``complete`` event.
+
+    ``steer_provider`` and ``stop_requested`` are optional hooks used by a
+    delegated background segment: the provider returns user instructions that
+    arrived mid-run (appended as a user turn before the next model round) and the
+    stop predicate ends the loop between rounds. Ordinary chat turns pass neither.
+    """
     selected_registry = registry or build_registry(ctx.user_id)
     working = copy.deepcopy(messages)
     tool_events: list[dict[str, Any]] = []
@@ -517,6 +525,29 @@ def run_agent_loop(
     try:
         with client:
             while True:
+                if stop_requested is not None and stop_requested():
+                    yield {"event": "canceled", "data": {"answer": ""}}
+                    return
+                if steer_provider is not None:
+                    steer_messages = [
+                        str(item).strip()
+                        for item in (steer_provider() or [])
+                        if str(item).strip()
+                    ]
+                    if steer_messages:
+                        working.append({
+                            "role": "user",
+                            "content": "\n\n".join(
+                                "[실행 중 추가 지시] " + item[:2000] for item in steer_messages
+                            ),
+                        })
+                        yield {
+                            "event": "steer",
+                            "data": {
+                                "count": len(steer_messages),
+                                "messages": [item[:500] for item in steer_messages],
+                            },
+                        }
                 allow_tools = tool_call_count < tool_call_limit
                 if not allow_tools:
                     add_no_tool_instruction()
