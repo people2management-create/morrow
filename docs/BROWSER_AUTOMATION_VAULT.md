@@ -96,8 +96,9 @@ active ──(browser_request_handover)──▶ handover ──(승인: browser
 - 실제 드라이버는 Chromium 1페이지이며 팝업/새 탭은 추적하지 않는다. 다운로드는 받지 않는다.
 - 세션마다 루프백 고정 프록시(`PinnedProxy`)를 하나 띄우고 Chromium을 그 프록시 뒤에서만
   실행한다. 프록시가 뜨지 않으면 브라우저를 열지 않는다(이름 해석을 브라우저에 맡기지 않기 위해).
-- 캡처(`GET .../screenshot`)는 PNG만 반환하며, 비밀번호/금고 값 필드는 Playwright `mask`로 덮인다
-  (`playwright>=1.28` 필요). 페이지가 필드를 평문으로 바꾼 상태면 409로 거부한다.
+- 스크린샷 GET API는 노출하지 않는다. 내부 캡처 경로를 사용할 때는 비밀번호·카드 입력과
+  `data-morrow-secret` 표식이 있는 모든 vault 입력(HTML 필드 유형 무관)을 Playwright `mask`로 가린다
+  (`playwright>=1.28` 필요). vault로 채운 원래 비밀번호 필드가 평문 표시로 전환되면 캡처 자체를 거부한다.
 - 드라이버 호출은 프로세스 전역 락으로 직렬화된다(단일 테넌트 배포 전제).
 
 ## 4. 환경 변수 (`backend/.env.example`)
@@ -153,7 +154,6 @@ GET    /api/browser/sessions
 POST   /api/browser/sessions        {url}
 GET    /api/browser/sessions/{id}
 GET    /api/browser/sessions/{id}/snapshot?max_chars=&max_elements=
-GET    /api/browser/sessions/{id}/screenshot        (image/png, 비밀번호 필드 마스킹)
 POST   /api/browser/sessions/{id}/close
 ```
 
@@ -177,8 +177,8 @@ python -m ruff check --config ruff.toml .
   만료/상한/사용자 격리, 비밀번호 필드 일반 입력 거부, 금고 값 주입과 미노출, 핸드오프 상태.
 - `test_browser_proxy.py` — 정책이 확인한 주소로만 연결, 사설로 해석되는 호스트·루프백 리터럴·
   허용 밖 포트 거부, CONNECT 터널 고정, 종료 후 포트 닫힘, Chromium 실행 인자.
-- `test_browser_screenshot.py` — 채운 비밀번호의 스냅샷/감사/이미지 미노출, 마스킹 캡처,
-  페이지가 평문으로 바꾼 경우 캡처 거부, 마킹/탐지 스크립트 불변식.
+- `test_browser_screenshot.py` — 스크린샷 GET 라우트 미등록, vault 표식 필드 마스킹,
+  평문으로 전환된 비밀번호 캡처 거부, 마킹/탐지 스크립트와 헬퍼 우회 방지 정적 검사.
 - `test_browser_tools.py` — 도구 등록(opt-in), 승인 전 미실행·승인 후 1회 실행·재승인 멱등,
   거절 시 미실행, 승인 payload/감사/`tool_calls`에 비밀 미기록, 사이트 불일치·비HTTPS·타 사용자
   금고 거부, 핸드오프→승인→resume 흐름, URL 쿼리 토큰 미기록.

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from app import config
@@ -89,21 +89,6 @@ def snapshot(
         )
     except browser_session.BrowserError as exc:
         raise _as_http(exc) from exc
-
-
-@router.get("/api/browser/sessions/{session_id}/screenshot")
-def screenshot(session_id: str, user: dict[str, Any] = Depends(current_user)) -> Response:
-    """PNG of the page. Password fields are masked, and a revealed secret field stops it."""
-    _require_enabled()
-    try:
-        capture = browser_session.SESSIONS.screenshot(str(user["id"]), session_id)
-    except browser_session.BrowserError as exc:
-        raise _as_http(exc) from exc
-    return Response(
-        content=capture["image"],
-        media_type=str(capture["mime"]),
-        headers={"Cache-Control": "no-store", "X-Morrow-Password-Masked": "1"},
-    )
 
 
 @router.post("/api/browser/sessions/{session_id}/close")

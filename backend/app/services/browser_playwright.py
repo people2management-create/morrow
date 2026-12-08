@@ -27,33 +27,46 @@ Hardening choices in this adapter:
 
 from __future__ import annotations
 
-from typing import Any
+from contextlib import contextmanager
+from typing import Any, Iterator
 
 from app import config
 from app.services.browser_proxy import PinnedProxy
 from app.services.browser_session import BrowserDriver, BrowserError, validate_url
 
-# Marks a field that received a vault secret, so a later capture can tell a masked
-# field from one the page has switched to plain text.
+# Marks every field that received a vault secret. Password fields get a second marker
+# so capture can distinguish a revealed password from an ordinary text input.
 _MARK_SECRET_JS = """
 (el) => {
   const type = String((el && el.getAttribute && el.getAttribute('type')) || '').toLowerCase();
-  if (el && el.dataset && type === 'password') { el.dataset.morrowSecret = '1'; }
+  if (el && el.dataset) {
+    el.dataset.morrowSecret = '1';
+    if (type === 'password') { el.dataset.morrowSecretPassword = '1'; }
+  }
   return true;
 }
 """
 
-# Refs of secret fields whose value the page now renders as plain text. An empty list
-# means every secret field is still masked (type=password).
+# Refs of vault-filled password fields whose type changed away from password. Ordinary
+# text/email/TOTP fields are always masked during capture and do not trigger refusal.
 _REVEALED_SECRETS_JS = """
 () => {
-  const fields = Array.from(document.querySelectorAll('input'))
-    .filter((el) => el.dataset && el.dataset.morrowSecret === '1');
+  const fields = Array.from(document.querySelectorAll('[data-morrow-secret-password="1"]'));
   return fields
     .filter((el) => String(el.getAttribute('type') || '').toLowerCase() !== 'password')
     .map((el) => String(el.getAttribute('data-morrow-ref') || ''));
 }
 """
+
+_CAPTURE_MASK_SELECTOR = (
+    'input[type="password"], [autocomplete*="cc-"], [data-morrow-secret="1"]'
+)
+
+
+@contextmanager
+def mask_sensitive_fields_for_capture(page: Any) -> Iterator[Any]:
+    """Yield a Playwright mask locator for password, card, and vault-filled fields."""
+    yield page.locator(_CAPTURE_MASK_SELECTOR)
 
 
 def chromium_launch_args(proxy_url: str | None) -> list[str]:
@@ -267,10 +280,11 @@ class PlaywrightDriver:
         # The value is used by the page and dropped here; never logged or returned.
         try:
             locator = self._locator(ref)
-            locator.fill(value)
             # Remember which fields hold a vault secret so a capture can refuse while
-            # the page shows one in plain text.
+            # an original password field is shown in plain text. Mark before fill so
+            # page event handlers cannot erase the original field type first.
             locator.evaluate(_MARK_SECRET_JS)
+            locator.fill(value)
         except Exception as exc:
             raise BrowserError(f"비밀 값을 입력하지 못했습니다. ({type(exc).__name__})") from exc
 
@@ -284,19 +298,19 @@ class PlaywrightDriver:
         return [str(ref) for ref in refs] if isinstance(refs, list) else []
 
     def screenshot(self) -> bytes:
-        """Capture the page with every password field painted over.
+        """Capture the page with every password, card, and vault-filled field masked.
 
         A password input normally renders bullets, but a site can flip it to
         ``type=text`` to "show password". Rather than trust the page, this refuses to
-        capture at all while a secret field is revealed, and otherwise masks each
-        password/secret field with Playwright's own ``mask`` overlays.
+        capture at all while an original password field is revealed. Other vault-filled
+        fields are masked regardless of their HTML input type.
         """
         page = self._require_page()
         if self.revealed_secret_refs():
             raise BrowserError("비밀 값이 화면에 드러난 상태여서 캡처하지 않았습니다. 입력란을 가린 뒤 다시 시도해 주세요.")
         try:
-            mask = [page.locator('input[type="password"], [data-morrow-secret="1"]')]
-            return page.screenshot(type="png", full_page=False, mask=mask)
+            with mask_sensitive_fields_for_capture(page) as mask:
+                return page.screenshot(type="png", full_page=False, mask=[mask])
         except Exception as exc:
             raise BrowserError(f"화면을 캡처하지 못했습니다. ({type(exc).__name__})") from exc
 
@@ -322,4 +336,4 @@ class PlaywrightDriver:
         self._browser = None
 
 
-__all__ = ["PlaywrightDriver"]
+__all__ = ["PlaywrightDriver", "mask_sensitive_fields_for_capture"]
