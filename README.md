@@ -264,6 +264,12 @@ export GOOGLE_TOKEN_ENCRYPTION_KEY="$(.venv/bin/python -c 'from cryptography.fer
 
 회로가 열린 동안 하이브리드 검색 대신 FTS5만 쓰는 것은 의도된 B9 동작입니다. 운영자는 `EMBEDDINGS_BREAKER_SECONDS`(기본 60초)와 `EMBEDDINGS_BREAKER_FAILURES`(기본 2회)로 회로 설정을 조정할 수 있습니다.
 
+#### Wave 5 J3 — 문서 관련성 판단(shadow 전용)
+
+이 기능은 기본적으로 꺼져 있습니다(`RAG_JUDGE_MODE=off`). 운영자가 별도 `.env`에서 `RAG_JUDGE_MODE=shadow`와 `RAG_JUDGE_URL`을 설정하면, 검색 결과에 대해 Clef-flash 판단을 **백그라운드로** 요청합니다. `RAG_JUDGE_URL`은 운영자가 `<EVO-X2 tailnet 주소>`로 설정하며 저장소에는 실제 주소를 두지 않습니다. 요청에는 질문과 검색 청크가 포함되므로 신뢰하는 판단 서비스만 연결하세요. 선택적인 `RAG_JUDGE_API_KEY`도 저장소 밖의 환경 변수로만 제공합니다.
+
+판단은 결과를 기록할 뿐 검색 결과를 걸러내거나 순서를 바꾸지 않습니다. `RAG_JUDGE_MODE=enforce`를 설정해도 `shadow`로 낮춰 처리합니다. 큐가 가득 차거나 판단 서비스·응답 처리·감사 기록이 실패해도 사용자 요청은 기다리지 않고 기존 검색 결과를 그대로 받습니다. 로그와 감사 기록에는 원문 질문·청크 텍스트·서비스 주소 대신 호출 시간, 점수와 청크 ID 같은 요약만 남깁니다. 임계값은 J1 벤치마크 기준 `0.5`이며 결과에는 적용되지 않습니다.
+
 ### Memory 2.0 (G1)
 
 채팅은 질문과 관련된 활성 기억을 최대 `MEMORY_TOP_K`개(기본 5개)만 문맥에 넣습니다. FTS5와 선택적 벡터 검색을 RRF로 결합하며, 검색 결과가 없을 때 최근 활성 기억 폴백은 기본적으로 꺼져 있습니다(`MEMORY_FALLBACK_RECENT=0`, 범위 0–100). 임베딩이 꺼져 FTS5만 사용하는 환경에서는 검색 결과가 비기 쉬우므로, 최근 기억 폴백이 필요하면 `MEMORY_FALLBACK_RECENT=3`–`5`를 고려하세요. `proposed`와 `archived` 상태의 기억은 채팅 주입과 읽기 도구 검색에서 제외됩니다. 임베딩 endpoint가 없거나 서킷이 열려 있으면 외부 호출 없이 FTS5를 사용합니다. 누락된 활성 기억 벡터는 `MEMORY_BACKFILL_LIMIT`(기본 200개)씩 채웁니다.

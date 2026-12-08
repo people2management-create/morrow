@@ -15,6 +15,7 @@ from app.database import get_db
 from app.services.chunking import chunk_document
 from app.services.embeddings import add_open_listener, add_recovery_listener, circuit_state, embed_texts
 from app.shared import iso_now
+from app.services.rag_judge import submit_shadow_judgement
 
 logger = logging.getLogger("morrow.rag")
 _FTS_TOKEN = re.compile(r"[\w]+", re.UNICODE)
@@ -640,4 +641,9 @@ def search_documents(
             "snippet": _snippet(text, cleaned),
             "score": round(float(item["rrf_score"]), 8),
         })
+    try:
+        submit_shadow_judgement(cleaned, user_id, results)
+    except Exception:
+        # The optional shadow observer must never change a successful search.
+        logger.warning("RAG judge shadow hook failed; returning search results unchanged")
     return results
