@@ -255,6 +255,101 @@ def run_systemone(
     return [individual, batch]
 
 
+def _rerank_endpoint(base: str) -> str:
+    root = base.strip().rstrip("/")
+    if root.endswith("/v1/rerank") or root.endswith("/rerank"):
+        return root
+    if root.endswith("/v1"):
+        return root + "/rerank"
+    return root + "/v1/rerank"
+
+
+def _parse_rerank_payload(payload: Any, candidate_count: int) -> list[tuple[int, float]]:
+    if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+        raise ValueError("rerank 응답에 results 배열이 없습니다")
+    parsed: list[tuple[int, float]] = []
+    seen_indices: set[int] = set()
+    for item in payload["results"]:
+        if not isinstance(item, dict):
+            raise ValueError("rerank 응답 항목이 객체가 아닙니다")
+        raw_index = item.get("index")
+        if isinstance(raw_index, bool) or not isinstance(raw_index, int):
+            raise ValueError("rerank 응답 인덱스가 정수가 아닙니다")
+        if raw_index < 0 or raw_index >= candidate_count:
+            raise ValueError("rerank 응답 인덱스가 범위를 벗어났습니다")
+        if raw_index in seen_indices:
+            raise ValueError("rerank 응답에 중복 인덱스가 있습니다")
+        try:
+            score = float(item["relevance_score"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("rerank 점수 형식이 올바르지 않습니다") from exc
+        if not math.isfinite(score):
+            raise ValueError("rerank 점수가 유효하지 않습니다")
+        seen_indices.add(raw_index)
+        parsed.append((raw_index, score))
+    if seen_indices != set(range(candidate_count)):
+        raise ValueError("rerank 응답에서 후보 점수가 누락되었습니다")
+    return parsed
+
+
+def _elapsed_ms(started: float) -> float:
+    return round((time.perf_counter() - started) * 1000, 3)
+
+
+def run_rerank_preflight(
+    environment: dict[str, str], *, transport: httpx.BaseTransport | None = None,
+) -> dict[str, Any]:
+    """Make exactly one synthetic, read-only request when an endpoint is configured."""
+    base = environment.get("RERANK_API_BASE", "").strip()
+    if not base:
+        return {
+            "status": "skipped",
+            "message": "GGUF 대기: RERANK_API_BASE가 없어 연결 요청을 보내지 않았습니다.",
+            "latency_ms": None,
+        }
+    model = environment.get("RERANK_MODEL", "bge-reranker-v2-m3").strip() or "bge-reranker-v2-m3"
+    timeout_seconds = _timeout(environment, "RERANK_TIMEOUT")
+    body = {
+        "model": model,
+        "query": "사전 점검용 합성 검색 질의",
+        "documents": ["사전 점검용 합성 문서 한 건입니다."],
+    }
+    started = time.perf_counter()
+    try:
+        with httpx.Client(timeout=httpx.Timeout(timeout_seconds), transport=transport) as client:
+            response = client.post(
+                _rerank_endpoint(base), headers={"Content-Type": "application/json"}, json=body,
+            )
+            response.raise_for_status()
+            _parse_rerank_payload(response.json(), 1)
+    except httpx.TimeoutException:
+        return {"status": "error", "message": "시간 초과: 리랭커 서버 응답 시간과 준비 상태를 확인하세요.", "latency_ms": _elapsed_ms(started)}
+    except httpx.ConnectError:
+        return {"status": "error", "message": "연결 실패: 서버가 실행 중인지, 주소와 포트를 확인하세요.", "latency_ms": _elapsed_ms(started)}
+    except httpx.HTTPStatusError as exc:
+        status_code = exc.response.status_code
+        if status_code in {401, 403}:
+            message = f"인증 거부 (HTTP {status_code}): 서버 인증 설정을 확인하세요."
+        elif status_code == 404:
+            message = "경로 없음 (HTTP 404): API 경로가 /v1/rerank인지 확인하세요."
+        elif status_code >= 500:
+            message = f"서버 오류 (HTTP {status_code}): 리랭커 모델 적재 상태를 확인하세요."
+        else:
+            message = f"HTTP 오류 ({status_code}): 엔드포인트 설정을 확인하세요."
+        return {"status": "error", "message": message, "latency_ms": _elapsed_ms(started)}
+    except (ValueError, TypeError):
+        return {"status": "error", "message": "응답 형식 오류: results/index/relevance_score 형식을 확인하세요.", "latency_ms": _elapsed_ms(started)}
+    except httpx.RequestError:
+        return {"status": "error", "message": "요청 실패: 네트워크 경로와 서버 상태를 확인하세요.", "latency_ms": _elapsed_ms(started)}
+    except Exception:
+        return {"status": "error", "message": "사전 점검 실패: 응답 형식 또는 요청 처리를 확인하세요.", "latency_ms": _elapsed_ms(started)}
+    return {
+        "status": "ok",
+        "message": "연결·응답 형식 확인 PASS (합성 요청 1회, 읽기 전용)",
+        "latency_ms": _elapsed_ms(started),
+    }
+
+
 def run_rerank(
     candidates: list[dict[str, Any]], environment: dict[str, str],
     *, transport: httpx.BaseTransport | None = None,
@@ -262,10 +357,10 @@ def run_rerank(
     base = environment.get("RERANK_API_BASE", "").strip()
     model = environment.get("RERANK_MODEL", "bge-reranker-v2-m3").strip() or "bge-reranker-v2-m3"
     if not base:
-        return _skipped("rerank", "higher", "RERANK_API_BASE 없음", model=model)
+        return _skipped("rerank", "higher", "RERANK_API_BASE 없음 (GGUF 대기)", model=model)
     result = _base_result("rerank", "higher", model=model)
     timeout_seconds = _timeout(environment, "RERANK_TIMEOUT")
-    url = _endpoint(base, "/rerank")
+    url = _rerank_endpoint(base)
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in candidates:
         grouped[str(row["query_id"])].append(row)
@@ -281,37 +376,17 @@ def run_rerank(
             try:
                 response = client.post(url, headers={"Content-Type": "application/json"}, json=body)
                 response.raise_for_status()
-                payload = response.json()
-                if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
-                    raise ValueError("rerank 응답에 results 배열이 없습니다")
-                pending_scores: list[dict[str, Any]] = []
-                seen_indices: set[int] = set()
-                for item in payload["results"]:
-                    if not isinstance(item, dict):
-                        raise ValueError("rerank 응답 항목이 객체가 아닙니다")
-                    raw_index = item["index"]
-                    if isinstance(raw_index, bool) or not isinstance(raw_index, int):
-                        raise ValueError("rerank 응답 인덱스가 정수가 아닙니다")
-                    index = raw_index
-                    if index < 0 or index >= len(ordered):
-                        raise ValueError("rerank 응답 인덱스가 범위를 벗어났습니다")
-                    if index in seen_indices:
-                        raise ValueError("rerank 응답에 중복 인덱스가 있습니다")
-                    seen_indices.add(index)
-                    score = float(item["relevance_score"])
-                    if not math.isfinite(score):
-                        raise ValueError("rerank 점수가 유효하지 않습니다")
-                    row = ordered[index]
-                    pending_scores.append({"query_id": query_id, "chunk_id": row["chunk_id"], "score": score})
-                if seen_indices != set(range(len(ordered))):
-                    raise ValueError("rerank 응답에서 후보 점수가 누락되었습니다")
-                result["scores"].extend(pending_scores)
+                parsed = _parse_rerank_payload(response.json(), len(ordered))
+                result["scores"].extend(
+                    {"query_id": query_id, "chunk_id": ordered[index]["chunk_id"], "score": score}
+                    for index, score in parsed
+                )
             except httpx.TimeoutException:
                 result["timeouts"] += 1
             except Exception:
                 result["errors"] += 1
             finally:
-                result["latencies_ms"].append(round((time.perf_counter() - started) * 1000, 3))
+                result["latencies_ms"].append(_elapsed_ms(started))
     return result
 
 

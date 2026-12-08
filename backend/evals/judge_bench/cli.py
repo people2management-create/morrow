@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,12 +20,15 @@ from evals.judge_bench.datasets import (
     write_json,
 )
 from evals.judge_bench.metrics import evaluate_run, score_coverage
-from evals.judge_bench.providers import run_selected
+from evals.judge_bench.providers import run_rerank_preflight, run_selected
 from evals.judge_bench.report import render_report
+from evals.judge_bench.rerank_eval import DEFAULT_K, render_report as render_rerank_report, run_reranker_eval
 
 PROVIDERS = {"distance", "systemone", "rerank", "llm_yesno"}
 DEFAULT_RESULTS = Path("evals/judge_bench/out/results.json")
 DEFAULT_REPORT = Path("evals/judge_bench/out/report.md")
+DEFAULT_RERANK_RESULTS = Path("evals/judge_bench/out/reranker-eval.json")
+DEFAULT_RERANK_REPORT = Path("evals/judge_bench/out/reranker-eval.md")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -50,6 +54,15 @@ def _parser() -> argparse.ArgumentParser:
     report_parser.add_argument("--results", default=str(DEFAULT_RESULTS), help="run 결과 JSON")
     report_parser.add_argument("--candidates", default=str(DEFAULT_SAMPLE_CANDIDATES), help="평가 라벨이 포함된 후보 JSONL")
     report_parser.add_argument("--output", default=str(DEFAULT_REPORT), help="Markdown 보고서 출력 경로")
+
+    preflight_parser = subparsers.add_parser("preflight", help="리랭커 API를 합성 요청 1회로 읽기 전용 점검")
+    preflight_parser.set_defaults(command="preflight")
+
+    rerank_parser = subparsers.add_parser("rerank-eval", help="동일 후보 파일로 거리·Clef 청크별·리랭커 비교")
+    rerank_parser.add_argument("--candidates", default=str(DEFAULT_SAMPLE_CANDIDATES), help="평가 라벨이 포함된 후보 JSONL")
+    rerank_parser.add_argument("--k", type=int, default=DEFAULT_K, help=f"평가 순위 깊이 (기본 {DEFAULT_K})")
+    rerank_parser.add_argument("--output", default=str(DEFAULT_RERANK_REPORT), help="Markdown 보고서 경로")
+    rerank_parser.add_argument("--results", default=str(DEFAULT_RERANK_RESULTS), help="비교 결과 JSON 경로")
     return parser
 
 
@@ -145,6 +158,35 @@ def _report(args: argparse.Namespace) -> int:
     return 0
 
 
+def _preflight() -> int:
+    result = run_rerank_preflight(dict(os.environ))
+    print(f"리랭커 사전 점검: {result['message']}")
+    if result.get("latency_ms") is not None:
+        print(f"요청 지연: {result['latency_ms']:.3f} ms")
+    return 1 if result["status"] == "error" else 0
+
+
+def _reranker_eval(args: argparse.Namespace) -> int:
+    if args.k < 1:
+        raise ValueError("--k는 1 이상이어야 합니다")
+    candidates = load_candidates(args.candidates)
+    report = run_reranker_eval(candidates, dict(os.environ), k=args.k)
+    markdown = render_rerank_report(report)
+    payload = {
+        "created_at": datetime.now(timezone.utc).isoformat(),
+        "candidate_manifest": _candidate_manifest(args.candidates, candidates),
+        "report": report,
+    }
+    write_json(args.results, payload)
+    destination = Path(args.output)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    destination.write_text(markdown, encoding="utf-8")
+    print(markdown, end="")
+    print(f"\n보고서 저장: {destination}", file=sys.stderr)
+    print(f"결과 저장: {args.results}", file=sys.stderr)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
@@ -155,6 +197,10 @@ def main(argv: list[str] | None = None) -> int:
             return _run(args)
         if args.command == "report":
             return _report(args)
+        if args.command == "preflight":
+            return _preflight()
+        if args.command == "rerank-eval":
+            return _reranker_eval(args)
     except (OSError, ValueError, RuntimeError, json.JSONDecodeError) as exc:
         print(f"오류: {exc}", file=sys.stderr)
         return 2

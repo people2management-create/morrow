@@ -103,7 +103,7 @@
 | 10 | **MCP-failfast** | 연결 거부·DNS 실패를 15초 기다리지 않고 즉시 오류 | S | 1 | 없음 |
 | 11 | **N4-prompt** | 캘린더 미연결 시 `calendar_propose_event`가 "연결 안내"를 돌려줌(데모 캘린더 대체 정책은 사용자 결정, 이번엔 안내만) | S | 1 | 없음 |
 | 12 | **P1-4a-calendar** | 일정 조회 도구 확장: `calendar_find_free_slots`·`calendar_check_conflicts`(읽기 전용; 메일은 사용자 결정으로 제외) | M | 1 | 없음 |
-| 13 | **Reranker-eval** | GGUF 리랭커가 오면 바로 돌릴 수 있는 평가 하네스·사전 점검(바이너리 없음) | S–M | 1 | 없음 |
+| 13 | **Reranker-eval** | GGUF 리랭커가 오면 바로 돌릴 수 있는 평가 하네스·사전 점검(바이너리 없음). **진행 현황:** [PR #69](https://github.com/people2management-create/morrow/pull/69) 열림; 하네스·사전 점검 구현, Actions **4/4 통과**, strict `REQUIRE_SQLITE_VEC=1` **503 passed, 0 xfailed**; GGUF 준비·실측·채택 검토는 사용자 대기. | S–M | 1 | 없음 |
 | 14 | **P1-7-ready** | 샌드박스 이미지 사전 점검 스크립트(읽기 전용)·운영자 런북 | S | 1 | 없음 |
 | 15 | **P1-3a-push** | 웹 푸시 백엔드(VAPID·구독 API·알림 전송), 기본 off | M | 1 | **`0018`** |
 | 16 | **P1-3b-pwa-shell** | PWA 매니페스트·서비스 워커(푸시 전용, 캐시 없음)·구독 UI, 기본 off | M | 2(P1-3a 뒤) | 없음 |
