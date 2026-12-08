@@ -272,7 +272,11 @@ export GOOGLE_TOKEN_ENCRYPTION_KEY="$(.venv/bin/python -c 'from cryptography.fer
 
 #### Wave 6 J3-perchunk — 청크별 병렬 판단(shadow 전용)
 
-검색 결과 상위 `RAG_TOP_K`개까지를 **청크당 요청 하나씩** 판단하고, bounded thread pool로 병렬 처리합니다. 동시성은 `RAG_JUDGE_CONCURRENCY`(기본값은 `RAG_TOP_K`, 범위 1–20)로 제한합니다. 각 HTTP 요청은 `RAG_JUDGE_TIMEOUT`(기본 5초)을 따르고, 한 검색의 전체 판단 작업은 그 두 배를 넘기지 않습니다. 서킷은 연속 3회 요청 실패 뒤 60초 동안 열리며, 만료 후 한 요청만 시험합니다. `GET /api/health`의 `rag_judge.circuit`은 `closed`, `open`, `half_open` 중 하나입니다. 감사 기록은 기존 `rag.judge.shadow` 액션과 요약 점수를 유지하면서 전체 상태·지연·질의 SHA-256 앞 12자·`request_shape=per_chunk` 및 청크별 상태를 추가합니다. 질의·답변·청크 원문과 서비스 주소는 기록하지 않으며, 응답과 검색 결과는 계속 불변입니다.
+검색 결과 상위 `RAG_TOP_K`개까지를 **청크당 요청 하나씩** 판단하고, bounded thread pool로 병렬 처리합니다. 동시성은 `RAG_JUDGE_CONCURRENCY`(기본값은 `RAG_TOP_K`, 범위 1–20)로 제한합니다. 각 HTTP 요청은 `RAG_JUDGE_TIMEOUT`(기본 5초)을 따르고, 한 검색의 전체 판단 작업은 그 두 배를 넘지 않습니다. 서킷은 연속 3회 요청 실패 뒤 60초 동안 열리며, 만료 후 한 요청만 시험합니다. `GET /api/health`의 `rag_judge.circuit`은 `closed`, `open`, `half_open` 중 하나입니다. 감사 기록은 기존 `rag.judge.shadow` 액션과 요약 점수를 유지하면서 전체 상태·지연·질의 SHA-256 앞 12자·`request_shape=per_chunk` 및 청크별 상태를 추가합니다. 질의·답변·청크 원문과 서비스 주소는 기록하지 않으며, 응답과 검색 결과는 계속 불변입니다.
+
+#### Wave 6 J2b-wiring — 답변 자체 점검(shadow 전용)
+
+`AGENT_VERIFY` 기본값은 `off`이며, `shadow`일 때만 저장이 완료된 답변을 백그라운드에서 확인합니다. 기존 J3 `judge_answers` API 한 번으로 답변 모순 여부와 제공 근거의 지지 여부를 함께 평가합니다. 결과는 `answer.verify.shadow` 감사 이벤트와 `verify` 용도의 `llm_calls` 계측에만 남고, 답변 내용·메시지 필드·SSE 이벤트는 바뀌지 않습니다. 근거가 없거나 큐가 가득 차거나 판정·감사·계측에서 오류가 나도 fail-open으로 기존 응답을 유지합니다. 원문 질문·답변·근거는 로그나 감사 세부정보에 기록하지 않습니다. J2 평가 러너의 합성 라벨 64건은 `backend/`에서 `python -m evals.verifier_set.run --judge env`로 실행하며, 실제 서비스 연결은 명시적인 `VERIFIER_SET_ADAPTER`가 제공된 경우에만 이뤄집니다.
 
 ### Memory 2.0 (G1)
 
