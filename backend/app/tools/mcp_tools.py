@@ -16,6 +16,8 @@ def _schema(remote: dict[str, Any]) -> dict[str, Any]:
 def _run(ctx: ToolContext, args: dict[str, Any], server: mcp_manager.MCPServer, remote_name: str) -> ToolResult:
     try:
         result = mcp_manager.call(server, remote_name, args)
+    except mcp_manager.MCPClientError as exc:
+        return ToolResult(False, {"error": str(exc)}, str(exc))
     except Exception as exc:
         return ToolResult(False, {"error": "MCP 도구를 호출하지 못했습니다."}, "MCP 도구 호출에 실패했습니다.")
     return ToolResult(True, result, "MCP 도구 결과를 받았습니다.", untrusted=True)
