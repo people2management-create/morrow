@@ -332,12 +332,19 @@ def save_chat_answer(
     return {"conversation_id": conversation_id, "message": message}
 
 
-def _agent_context(user: dict[str, Any], conversation_id: str, *, untrusted_seen: bool = False) -> ToolContext:
+def _agent_context(
+    user: dict[str, Any],
+    conversation_id: str,
+    *,
+    untrusted_seen: bool = False,
+    instruction: str | None = None,
+) -> ToolContext:
     return ToolContext(
         user_id=str(user["id"]),
         conversation_id=conversation_id,
         memory_enabled=bool(user.get("memory_enabled", True)),
         untrusted_seen=untrusted_seen,
+        instruction=instruction,
     )
 
 
@@ -362,7 +369,7 @@ def send_chat(payload: ChatInput, user: dict[str, Any] = Depends(current_user)) 
     agent_enabled = config.agent_mode() == "auto" and model_configured()
     ctx = prepare_chat(payload, user, legacy_search=not agent_enabled)
     if agent_enabled:
-        generated = list(run_agent_loop(_agent_messages(ctx), _agent_context(user, ctx["conversation_id"], untrusted_seen=ctx["untrusted_seen"]), stream=False, image_paths=ctx["image_paths"]))
+        generated = list(run_agent_loop(_agent_messages(ctx), _agent_context(user, ctx["conversation_id"], untrusted_seen=ctx["untrusted_seen"], instruction=ctx["raw_content"]), stream=False, image_paths=ctx["image_paths"]))
         result = _agent_result(generated)
         if result is not None:
             sources = _merged_sources(ctx["sources"], result.get("sources", []))
@@ -391,7 +398,7 @@ def stream_chat(payload: ChatInput, user: dict[str, Any] = Depends(current_user)
             if agent_enabled:
                 fallback = False
                 completed: dict[str, Any] | None = None
-                for event in run_agent_loop(_agent_messages(ctx), _agent_context(user, ctx["conversation_id"], untrusted_seen=ctx["untrusted_seen"]), stream=True, image_paths=ctx["image_paths"]):
+                for event in run_agent_loop(_agent_messages(ctx), _agent_context(user, ctx["conversation_id"], untrusted_seen=ctx["untrusted_seen"], instruction=ctx["raw_content"]), stream=True, image_paths=ctx["image_paths"]):
                     name = event.get("event")
                     data = event.get("data") or {}
                     if name == "fallback":

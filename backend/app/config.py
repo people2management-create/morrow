@@ -498,6 +498,48 @@ def scheduler_daily_max_runs() -> int:
     return _bounded_int("SCHEDULER_DAILY_MAX_RUNS", 20, 1, 1000)
 
 
+def scheduler_preflight_enabled() -> bool:
+    """Lightweight run-time condition checks; schedules without a spec are unaffected."""
+    return os.getenv("SCHEDULER_PREFLIGHT_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def scheduler_preflight_timeout() -> float:
+    return _bounded_float("SCHEDULER_PREFLIGHT_TIMEOUT", 5.0, 0.5, 30.0)
+
+
+def scheduler_preflight_max_bytes() -> int:
+    return _bounded_int("SCHEDULER_PREFLIGHT_MAX_BYTES", 65536, 1024, 1048576)
+
+
+def scheduler_preflight_allow_private() -> bool:
+    """Private/loopback targets stay blocked unless the operator opts in."""
+    return os.getenv("SCHEDULER_PREFLIGHT_ALLOW_PRIVATE", "0").strip().lower() in {"1", "true", "yes", "on"}
+
+
+# --- P0-3 follow-up: parameter/condition guard before external actions ---
+def tool_guard_mode() -> str:
+    """off: no check, warn: audit only, block: refuse before execution/approval."""
+    value = os.getenv("TOOL_GUARD_MODE", "block").strip().lower()
+    return value if value in {"off", "warn", "block"} else "block"
+
+
+# --- SQLite concurrency ---
+def sqlite_wal_enabled() -> bool:
+    return os.getenv("SQLITE_WAL_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def sqlite_busy_timeout_ms() -> int:
+    return _bounded_int("SQLITE_BUSY_TIMEOUT_MS", 5000, 0, 60000)
+
+
+def sqlite_commit_retries() -> int:
+    return _bounded_int("SQLITE_COMMIT_RETRIES", 3, 1, 10)
+
+
+def sqlite_commit_retry_delay_ms() -> int:
+    return _bounded_int("SQLITE_COMMIT_RETRY_DELAY_MS", 50, 1, 2000)
+
+
 # --- Track J3: RAG relatedness judge (shadow-only) ---
 def rag_judge_mode() -> str:
     """J3 never enforces judgments; an enforce request is downgraded to shadow."""

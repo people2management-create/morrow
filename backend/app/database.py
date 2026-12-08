@@ -1,15 +1,107 @@
-"""SQLite connection and versioned schema migration management."""
+"""SQLite connection and versioned schema migration management.
+
+Concurrency notes: the scheduler runs agent work in child processes and the web app
+keeps background threads (indexing, verification, push) that write concurrently.
+Every connection therefore opts into WAL with a bounded busy timeout, and a COMMIT
+that still loses the write lock is retried a few times before it is surfaced.
+"""
 
 from __future__ import annotations
 
+import logging
+import random
+import re
 import sqlite3
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any, Callable, TypeVar
 
 from app import config
 
 MIGRATIONS_DIR = Path(__file__).with_name("migrations")
+
+logger = logging.getLogger("morrow.database")
+
+_T = TypeVar("_T")
+
+_LOCKED_MESSAGE = re.compile(
+    r"database is locked|database table is locked|database schema is locked|database is busy",
+    re.IGNORECASE,
+)
+
+
+def is_locked_error(error: BaseException) -> bool:
+    """True when SQLite refused a write only because another connection held the lock."""
+    if not isinstance(error, sqlite3.OperationalError):
+        return False
+    return bool(_LOCKED_MESSAGE.search(str(error)))
+
+
+def apply_pragmas(conn: sqlite3.Connection) -> None:
+    """Apply the connection-level settings every writer in this app expects.
+
+    ``journal_mode=WAL`` is persistent for the database file, so it is set on each
+    connection only to cover databases created before this change (and to keep
+    behaviour identical when the mode cannot be set, such as ``:memory:``).
+    """
+    if config.sqlite_wal_enabled():
+        try:
+            conn.execute("PRAGMA journal_mode = WAL")
+        except sqlite3.OperationalError as exc:  # read-only or locked file: keep going.
+            logger.warning("could not enable WAL journal mode: %s", type(exc).__name__)
+    conn.execute("PRAGMA synchronous = NORMAL")
+    conn.execute(f"PRAGMA busy_timeout = {int(config.sqlite_busy_timeout_ms())}")
+    conn.execute("PRAGMA foreign_keys = ON")
+
+
+def connect(path: str | Path) -> sqlite3.Connection:
+    """Open a configured connection; ``timeout`` mirrors the configured busy timeout."""
+    busy_seconds = max(0.0, config.sqlite_busy_timeout_ms() / 1000)
+    conn = sqlite3.connect(path, timeout=busy_seconds, isolation_level="")
+    conn.row_factory = sqlite3.Row
+    apply_pragmas(conn)
+    return conn
+
+
+def _commit_with_retry(conn: sqlite3.Connection) -> None:
+    """Retry a COMMIT that lost the write lock; SQLite keeps the transaction open."""
+    attempts = max(1, int(config.sqlite_commit_retries()))
+    delay = max(0.001, config.sqlite_commit_retry_delay_ms() / 1000)
+    for attempt in range(1, attempts + 1):
+        try:
+            conn.commit()
+            return
+        except sqlite3.OperationalError as exc:
+            if not is_locked_error(exc) or attempt == attempts:
+                raise
+            # A little jitter keeps two workers from retrying in lockstep.
+            time.sleep(delay * attempt + random.uniform(0, delay))
+            logger.debug("retrying a locked commit (%s/%s)", attempt, attempts)
+
+
+def retry_locked(
+    operation: Callable[[], _T],
+    *,
+    attempts: int | None = None,
+    delay_seconds: float | None = None,
+) -> _T:
+    """Run ``operation`` again while it fails only because the database is locked.
+
+    Callers must pass an operation that is safe to repeat as a whole, typically one
+    that opens its own transaction and has no side effects outside the database.
+    """
+    total = max(1, int(attempts if attempts is not None else config.sqlite_commit_retries()))
+    delay = max(0.001, delay_seconds if delay_seconds is not None else config.sqlite_commit_retry_delay_ms() / 1000)
+    for attempt in range(1, total + 1):
+        try:
+            return operation()
+        except sqlite3.OperationalError as exc:
+            if not is_locked_error(exc) or attempt == total:
+                raise
+            time.sleep(delay * attempt)
+    raise AssertionError("unreachable")  # pragma: no cover - loop always returns or raises
 
 
 @contextmanager
@@ -17,14 +109,15 @@ def get_db():
     """Yield a configured connection using the current configured database path."""
     path = Path(config.DB_PATH)
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, timeout=15)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
+    conn = connect(path)
     try:
         yield conn
-        conn.commit()
-    except Exception:
-        conn.rollback()
+        _commit_with_retry(conn)
+    except BaseException:
+        try:
+            conn.rollback()
+        except sqlite3.Error:  # the original error matters more than a failed rollback
+            pass
         raise
     finally:
         conn.close()
@@ -65,9 +158,10 @@ def init_db() -> None:
     """Apply pending migrations, creating a pre-migration backup for existing DBs."""
     path = Path(config.DB_PATH)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with sqlite3.connect(path, timeout=30) as conn:
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
+    # Decide whether a backup is needed before any connection touches the file,
+    # because enabling WAL writes a header into a previously empty database.
+    has_existing_content = path.exists() and path.stat().st_size > 0
+    with connect(path) as conn:
         has_migration_table = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'"
         ).fetchone()
@@ -80,7 +174,7 @@ def init_db() -> None:
             for version, migration_path in _migration_files()
             if version not in applied_versions
         ]
-        if pending_migrations:
+        if pending_migrations and has_existing_content:
             _backup_before_migration(path, pending_migrations[0][0])
 
         for version, migration_path in pending_migrations:

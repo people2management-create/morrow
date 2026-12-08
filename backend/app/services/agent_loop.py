@@ -17,6 +17,7 @@ from app.shared import _model_request, audit
 from app.database import get_db
 from app.services.untrusted import detect as detect_injection
 from app.services.untrusted import source_for_tool, source_kind_for_tool, text_leaves, wrap_value
+from app.services import param_guard
 from app.tools.base import ToolContext, ToolRegistry, ToolResult
 from app.tools.builtin import build_registry, sanitize_tool_args, summarize_tool_args
 
@@ -848,6 +849,33 @@ def run_agent_loop(
                         return True
                     return False
 
+                def guard_denial(plan: dict[str, Any]) -> ToolResult | None:
+                    """Refuse a call whose arguments contradict the user's instruction."""
+                    verdict = param_guard.evaluate_call(
+                        tool_name=plan["name"],
+                        args=plan["validated_args"] or plan["args"],
+                        instruction=ctx.instruction,
+                    )
+                    details = {
+                        "tool": plan["name"] or "unknown_tool",
+                        "call_id": plan["id"],
+                        "conversation_id": ctx.conversation_id,
+                        "codes": verdict.codes(),
+                    }
+                    if verdict.allowed:
+                        if verdict.warnings:
+                            _audit(ctx.user_id, "tool.param_guard_warning", details)
+                        return None
+                    _audit(ctx.user_id, "tool.param_guard_blocked", details)
+                    return ToolResult(
+                        ok=False,
+                        content={
+                            "error": verdict.reason,
+                            "violations": [issue.code for issue in verdict.violations],
+                        },
+                        summary=verdict.reason,
+                    )
+
                 def execute_one(plan: dict[str, Any]) -> Iterator[dict[str, Any]]:
                     if plan["repeated"]:
                         result = ToolResult(ok=False, content={"error": "같은 도구와 인자가 반복되어 안전을 위해 중단했습니다."}, summary="같은 도구 요청이 반복되어 중단했습니다.")
@@ -862,7 +890,12 @@ def run_agent_loop(
                         status = "error"
                         duration_ms = int((time.monotonic() - plan["started"]) * 1000)
                     elif plan["risk"] != "read":
-                        if plan["tool"].request_approval is None:
+                        denial = guard_denial(plan)
+                        if denial is not None:
+                            result = denial
+                            status = "denied"
+                            duration_ms = int((time.monotonic() - plan["started"]) * 1000)
+                        elif plan["tool"].request_approval is None:
                             result = ToolResult(ok=False, content={"error": "승인 절차가 설정되지 않아 실행하지 않았습니다."}, summary="안전한 승인 절차가 없어 실행하지 않았습니다.")
                             status = "denied"
                             duration_ms = int((time.monotonic() - plan["started"]) * 1000)

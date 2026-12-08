@@ -14,6 +14,7 @@ from fastapi import HTTPException
 
 from app import config
 from app.database import get_db
+from app.services import param_guard
 from app.shared import audit, iso_now
 
 logger = logging.getLogger("morrow.approvals")
@@ -64,9 +65,42 @@ def insert_approval(
     tool_call_id: str | None = None,
     influenced_by_untrusted: bool = False,
     source: str = "agent_tool",
+    instruction: str | None = None,
 ) -> str:
-    """Insert an approval with policy metadata using the caller's transaction."""
+    """Insert an approval with policy metadata using the caller's transaction.
+
+    When the caller passes the user's instruction for this turn, the parameter
+    guard re-checks the stored payload against it before a pending request exists.
+    """
     config.approval_policy()
+    guard = param_guard.evaluate_approval(kind=kind, payload=payload, instruction=instruction)
+    if not guard.allowed:
+        audit(
+            conn,
+            user_id,
+            "approval.param_guard_blocked",
+            {
+                "kind": kind,
+                "codes": guard.codes(),
+                "tool_call_id": tool_call_id,
+                "conversation_id": conversation_id,
+                "source": source,
+            },
+        )
+        raise HTTPException(status_code=400, detail=guard.reason)
+    if guard.warnings:
+        audit(
+            conn,
+            user_id,
+            "approval.param_guard_warning",
+            {
+                "kind": kind,
+                "codes": guard.codes(),
+                "tool_call_id": tool_call_id,
+                "conversation_id": conversation_id,
+                "source": source,
+            },
+        )
     approval_id = secrets.token_hex(16)
     now = iso_now()
     key = idempotency_key or "agent-" + secrets.token_urlsafe(24)

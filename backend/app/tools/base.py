@@ -17,6 +17,8 @@ class ToolContext:
     memory_enabled: bool = True
     untrusted_seen: bool = False
     tool_call_id: str | None = None
+    # The user's own words for this turn; the parameter guard compares them with a call.
+    instruction: str | None = None
 
 
 @dataclass

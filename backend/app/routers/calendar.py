@@ -62,6 +62,7 @@ def _create_calendar_proposal(payload: CalendarProposalInput, user: dict[str, An
             tool_call_id=getattr(approval_context, "tool_call_id", None),
             influenced_by_untrusted=bool(getattr(approval_context, "untrusted_seen", False)),
             source="agent_tool" if approval_context is not None else "calendar_api",
+            instruction=getattr(approval_context, "instruction", None),
         )
     return {"id": approval_id, "kind": "calendar.create", "status": "pending", "payload": body, "requires_explicit_approval": True}
 
