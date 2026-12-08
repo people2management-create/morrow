@@ -97,7 +97,10 @@ def test_relative_weekdays_resolve_against_the_base_date_and_timezone():
 
     # A bare weekday means the nearest occurrence, counting today.
     assert dates("화요일", sunday) == frozenset({date(2026, 12, 15)})
-    assert dates("화요일", datetime(2026, 12, 15, 9, 0, tzinfo=SEOUL)) == frozenset({date(2026, 12, 15)})
+    # Asked on that very weekday, today and the same weekday a week later are both accepted.
+    assert dates("화요일", datetime(2026, 12, 15, 9, 0, tzinfo=SEOUL)) == frozenset(
+        {date(2026, 12, 15), date(2026, 12, 22)}
+    )
 
     # A stated date next to a weekday does not gain a second candidate from the weekday.
     assert dates("3월 2일 월요일", datetime(2026, 2, 25, 9, 0, tzinfo=SEOUL)) == frozenset({date(2026, 3, 2)})
@@ -469,3 +472,25 @@ def test_default_mode_only_warns_on_a_heuristic_korean_false_positive(monkeypatc
     )
     assert mismatch.allowed
     assert "time_mismatch" in [issue.code for issue in mismatch.warnings]
+
+
+def test_midnight_and_same_weekday_readings_are_not_false_positives():
+    now = datetime(2026, 12, 8, 20, 30, tzinfo=SEOUL)  # a Tuesday evening
+
+    def check(instruction, starts):
+        return param_guard.evaluate_call(
+            tool_name="calendar_propose_event",
+            args={"starts_at": starts.isoformat(), "ends_at": (starts + timedelta(hours=1)).isoformat()},
+            instruction=instruction,
+            now=now,
+            mode="block",
+        )
+
+    midnight = datetime(2026, 12, 9, 0, 0, tzinfo=SEOUL)
+    assert check("밤 12시에 내일 일정 알림", midnight).allowed
+    assert not check("밤 12시에 내일 일정 알림", midnight.replace(hour=12)).allowed
+    assert check("밤 9시 내일 회의", datetime(2026, 12, 9, 21, 0, tzinfo=SEOUL)).allowed
+    assert check("내일 밤 1시 야식", datetime(2026, 12, 9, 1, 0, tzinfo=SEOUL)).allowed
+    assert check("화요일 오후 3시 회의", datetime(2026, 12, 15, 15, 0, tzinfo=SEOUL)).allowed
+    assert check("화요일 오후 3시 회의", datetime(2026, 12, 8, 15, 0, tzinfo=SEOUL)).allowed
+    assert not check("화요일 오후 3시 회의", datetime(2026, 12, 16, 15, 0, tzinfo=SEOUL)).allowed

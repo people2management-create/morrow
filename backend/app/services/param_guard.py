@@ -169,7 +169,11 @@ def _weekday_dates(text: str, today: date) -> set[date]:
         weekday = _WEEKDAY_INDEX[match.group("weekday")]
         offset = _WEEK_PREFIX_OFFSET.get(prefix)
         if offset is None:
-            found.add(today + timedelta(days=(weekday - today.weekday()) % 7))
+            nearest = today + timedelta(days=(weekday - today.weekday()) % 7)
+            found.add(nearest)
+            if nearest == today:
+                # Asked on that very weekday, "화요일" more often means the next one.
+                found.add(nearest + timedelta(days=7))
             continue
         target = week_start + timedelta(days=7 * offset + weekday)
         found.add(target)
@@ -236,7 +240,15 @@ def extract_constraints(instruction: str | None, *, now: datetime | None = None,
         if minute_group is not None:
             hour_only = False
         amp = match.group("ampm")
-        if amp in {"오후", "저녁", "밤"}:
+        if amp == "밤":
+            # "밤 12시" is midnight (00:00), "밤 1~5시" is the small hours, "밤 9시" is 21:00.
+            if hour in (0, 12, 24):
+                candidates = {0}
+            elif hour <= 5:
+                candidates = {hour, hour + 12}
+            else:
+                candidates = {hour % 12 + 12}
+        elif amp in {"오후", "저녁"}:
             candidates = {hour % 12 + 12}
         elif amp in {"오전", "아침"}:
             candidates = {hour % 12}
