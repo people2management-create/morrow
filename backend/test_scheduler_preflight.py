@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -254,6 +255,175 @@ def test_private_probe_targets_are_refused_by_default_and_fail_open(tmp_path, mo
 
     monkeypatch.setenv("SCHEDULER_PREFLIGHT_ALLOW_PRIVATE", "1")
     assert config.scheduler_preflight_allow_private() is True
+
+
+def test_probe_connects_to_the_validated_address_with_host_and_sni_kept(monkeypatch):
+    """One resolution feeds both the policy check and the connection (no rebinding window)."""
+    from app.services import preflight as preflight_module
+
+    monkeypatch.delenv("SCHEDULER_PREFLIGHT_ALLOW_PRIVATE", raising=False)
+    answers = {"status.example.test": "93.184.216.34"}
+    lookups: list[tuple[str, int | None]] = []
+
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        lookups.append((host, port))
+        if host not in answers:
+            raise OSError("no such host")
+        return [(2, 1, 6, "", (answers[host], port or 0))]
+
+    monkeypatch.setattr(preflight_module.socket, "getaddrinfo", fake_getaddrinfo)
+    seen: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["host"] = request.headers.get("host")
+        seen["sni"] = request.extensions.get("sni_hostname")
+        return httpx.Response(200, json={"latest": {"version": "1.0.1"}}, request=request)
+
+    monkeypatch.setattr(preflight_module, "PROBE_TRANSPORT", httpx.MockTransport(handler))
+    observation = preflight_module._observe(
+        PreflightSpec(url="https://status.example.test/feed?x=1", json_field="latest.version")
+    )
+
+    assert observation.status_code == 200
+    assert observation.value == "1.0.1"
+    assert seen["url"] == "https://93.184.216.34/feed?x=1"
+    assert seen["host"] == "status.example.test"
+    assert seen["sni"] == "status.example.test"
+    # Exactly one lookup: the connection uses that answer instead of resolving again.
+    assert lookups == [("status.example.test", None)]
+
+
+def test_probe_ignores_a_rebinding_second_answer(monkeypatch):
+    from app.services import preflight as preflight_module
+
+    monkeypatch.delenv("SCHEDULER_PREFLIGHT_ALLOW_PRIVATE", raising=False)
+    answers = iter(["93.184.216.34", "10.1.2.3"])
+    lookups: list[str] = []
+
+    def fake_getaddrinfo(host, port, *args, **kwargs):
+        lookups.append(host)
+        return [(2, 1, 6, "", (next(answers), port or 0))]
+
+    monkeypatch.setattr(preflight_module.socket, "getaddrinfo", fake_getaddrinfo)
+    connected: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        connected.append(request.url.host)
+        return httpx.Response(204, request=request)
+
+    monkeypatch.setattr(preflight_module, "PROBE_TRANSPORT", httpx.MockTransport(handler))
+    observation = preflight_module._observe(PreflightSpec(url="https://rebind.example/status"))
+
+    assert observation.status_code == 204
+    assert connected == ["93.184.216.34"]
+    assert len(lookups) == 1
+
+
+def test_plain_http_probe_pins_the_address_and_keeps_the_port_in_the_host_header(monkeypatch):
+    from app.services import preflight as preflight_module
+
+    monkeypatch.delenv("SCHEDULER_PREFLIGHT_ALLOW_PRIVATE", raising=False)
+    monkeypatch.setattr(
+        preflight_module.socket,
+        "getaddrinfo",
+        lambda host, port, *args, **kwargs: [(2, 1, 6, "", ("93.184.216.34", port or 0))],
+    )
+    seen: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["host"] = request.headers.get("host")
+        seen["sni"] = request.extensions.get("sni_hostname")
+        return httpx.Response(200, text="release 2.0", request=request)
+
+    monkeypatch.setattr(preflight_module, "PROBE_TRANSPORT", httpx.MockTransport(handler))
+    observation = preflight_module._observe(
+        PreflightSpec(url="http://status.example.test:8080/feed", body_contains="release")
+    )
+
+    assert observation.value == "release 2.0"
+    assert seen["url"] == "http://93.184.216.34:8080/feed"
+    assert seen["host"] == "status.example.test:8080"
+    assert seen["sni"] is None
+
+
+def test_a_literal_address_is_used_as_written_without_resolving(monkeypatch):
+    from app.services import preflight as preflight_module
+
+    monkeypatch.setenv("SCHEDULER_PREFLIGHT_ALLOW_PRIVATE", "1")
+
+    def unexpected_lookup(*args, **kwargs):
+        raise AssertionError("an address literal must not be resolved")
+
+    monkeypatch.setattr(preflight_module.socket, "getaddrinfo", unexpected_lookup)
+    seen: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen["url"] = str(request.url)
+        seen["host"] = request.headers.get("host")
+        seen["sni"] = request.extensions.get("sni_hostname")
+        return httpx.Response(200, request=request)
+
+    monkeypatch.setattr(preflight_module, "PROBE_TRANSPORT", httpx.MockTransport(handler))
+    preflight_module._observe(PreflightSpec(url="http://127.0.0.1:8080/probe"))
+
+    assert seen["url"] == "http://127.0.0.1:8080/probe"
+    assert seen["host"] == "127.0.0.1:8080"
+    assert seen["sni"] is None
+
+
+def test_probe_tries_the_next_validated_address_when_the_first_cannot_connect(monkeypatch):
+    from app.services import preflight as preflight_module
+
+    monkeypatch.delenv("SCHEDULER_PREFLIGHT_ALLOW_PRIVATE", raising=False)
+    monkeypatch.setattr(
+        preflight_module.socket,
+        "getaddrinfo",
+        lambda host, port, *args, **kwargs: [
+            (10, 1, 6, "", ("2606:2800:220:1:248:1893:25c8:1946", port or 0, 0, 0)),
+            (2, 1, 6, "", ("93.184.216.34", port or 0)),
+        ],
+    )
+    attempts: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        attempts.append(request.url.host)
+        if request.url.host.startswith("2606"):
+            raise httpx.ConnectError("unreachable", request=request)
+        return httpx.Response(200, text="ok", request=request)
+
+    monkeypatch.setattr(preflight_module, "PROBE_TRANSPORT", httpx.MockTransport(handler))
+    observation = preflight_module._observe(
+        PreflightSpec(url="https://status.example.test/feed", body_contains="ok")
+    )
+
+    assert observation.value == "ok"
+    assert attempts == ["2606:2800:220:1:248:1893:25c8:1946", "93.184.216.34"]
+
+
+def test_a_name_resolving_to_a_private_address_fails_open_without_connecting(monkeypatch):
+    from app.services import preflight as preflight_module
+
+    monkeypatch.delenv("SCHEDULER_PREFLIGHT_ALLOW_PRIVATE", raising=False)
+    monkeypatch.setattr(
+        preflight_module.socket,
+        "getaddrinfo",
+        lambda host, port, *args, **kwargs: [(2, 1, 6, "", ("10.1.2.3", port or 0))],
+    )
+    connected: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        connected.append(str(request.url))
+        return httpx.Response(200, request=request)
+
+    monkeypatch.setattr(preflight_module, "PROBE_TRANSPORT", httpx.MockTransport(handler))
+    spec = PreflightSpec(url="https://rebind.example/status")
+    outcome = evaluate(spec, None)
+
+    assert outcome.decision == "run"
+    assert outcome.reason == "preflight_error"
+    assert connected == []
 
 
 def test_schedule_api_accepts_and_returns_a_preflight_condition(tmp_path, monkeypatch):

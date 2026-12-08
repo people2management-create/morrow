@@ -66,6 +66,25 @@ _ISO_DATE = re.compile(r"(?<!\d)(?P<y>20\d{2})\s*[-./년]\s*(?P<m>\d{1,2})\s*[-.
 _MONTH_DAY = re.compile(r"(?<!\d)(?P<m>\d{1,2})\s*월\s*(?P<d>\d{1,2})\s*일")
 _SLASH_DATE = re.compile(r"(?<![\d/])(?P<m>\d{1,2})/(?P<d>\d{1,2})(?![\d/])")
 _RELATIVE_DATE = re.compile(r"(?P<word>오늘|내일|모레|글피)")
+# "이번 주 화요일" / "다음 주 금요일" / "다다음 주 월요일". The week prefix is optional so a
+# bare "화요일" also counts as the nearest upcoming occurrence. The trailing "요일" keeps
+# the pattern from matching a month token such as the "월" in "3월".
+_RELATIVE_WEEKDAY = re.compile(
+    r"(?P<prefix>이번\s*주|금주|다음\s*주|차주|다다음\s*주|다음다음\s*주|그다음\s*주)?\s*"
+    r"(?P<weekday>[월화수목금토일])\s*요일"
+)
+# "3월 2일 월요일" states the date already; the weekday must not add another candidate.
+_DAY_NUMBER_BEFORE = re.compile(r"\d{1,2}\s*일\s*$")
+_WEEKDAY_INDEX = {"월": 0, "화": 1, "수": 2, "목": 3, "금": 4, "토": 5, "일": 6}
+_WEEK_PREFIX_OFFSET = {
+    "이번주": 0,
+    "금주": 0,
+    "다음주": 1,
+    "차주": 1,
+    "다다음주": 2,
+    "다음다음주": 2,
+    "그다음주": 2,
+}
 _CLOCK_TIME = re.compile(r"(?<!\d)(?P<h>\d{1,2}):(?P<min>[0-5]\d)(?!\d)")
 _HOUR_TIME = re.compile(
     r"(?P<ampm>오전|오후|아침|저녁|밤)?\s*(?P<h>\d{1,2})\s*시(?!간)(?:\s*(?P<min>\d{1,2})\s*분)?"
@@ -113,6 +132,8 @@ class _Constraint:
     hour_only: bool
     amount_cap: int | None
     emails: frozenset[str]
+    # "5만 원 미만" is exclusive: the cap itself is already too much. "이하/까지/최대" are not.
+    amount_cap_exclusive: bool = False
 
     @property
     def empty(self) -> bool:
@@ -129,6 +150,32 @@ def _zone(name: str) -> timezone | ZoneInfo:
 def _truncate(value: Any) -> str:
     text = str(value)
     return text if len(text) <= _MAX_VALUE_CHARS else text[:_MAX_VALUE_CHARS] + "…"
+
+
+def _weekday_dates(text: str, today: date) -> set[date]:
+    """Resolve Korean relative weekdays ("다음 주 화요일") against the base date's week.
+
+    Weeks start on Monday, as Korean calendars are read. "이번 주 X" that already passed
+    is also read as the coming X, because a user asking for a day of this week usually
+    means the next time it arrives; both readings stay as candidates so the guard keeps
+    only the readings a normal request can have.
+    """
+    found: set[date] = set()
+    week_start = today - timedelta(days=today.weekday())
+    for match in _RELATIVE_WEEKDAY.finditer(text):
+        prefix = re.sub(r"\s+", "", match.group("prefix") or "")
+        if not prefix and _DAY_NUMBER_BEFORE.match(text[: match.start()]):
+            continue
+        weekday = _WEEKDAY_INDEX[match.group("weekday")]
+        offset = _WEEK_PREFIX_OFFSET.get(prefix)
+        if offset is None:
+            found.add(today + timedelta(days=(weekday - today.weekday()) % 7))
+            continue
+        target = week_start + timedelta(days=7 * offset + weekday)
+        found.add(target)
+        if offset == 0 and target < today:
+            found.add(target + timedelta(days=7))
+    return found
 
 
 def _amount_value(number: str, unit: str | None) -> int:
@@ -149,6 +196,7 @@ def extract_constraints(instruction: str | None, *, now: datetime | None = None,
     today = (now or datetime.now(timezone.utc)).astimezone(_zone(timezone_name)).date()
 
     dates: set[date] = set()
+    dates |= _weekday_dates(text, today)
     for match in _ISO_DATE.finditer(text):
         try:
             dates.add(date(int(match.group("y")), int(match.group("m")), int(match.group("d"))))
@@ -199,17 +247,30 @@ def extract_constraints(instruction: str | None, *, now: datetime | None = None,
             times.add((candidate, minute))
 
     amount_cap: int | None = None
+    amount_cap_exclusive = False
     for pattern in (_AMOUNT_LIMIT, _AMOUNT_MAX):
         for match in pattern.finditer(text):
-            unit = match.groupdict().get("unit")
+            groups = match.groupdict()
+            unit = groups.get("unit")
             value = _amount_value(match.group("num"), unit)
             # A unit-less small number next to "까지" is a date or a count, not money.
             if unit is None and value < 1000:
                 continue
-            amount_cap = value if amount_cap is None else min(amount_cap, value)
+            # The tightest stated limit wins; at equal values "미만" is the stricter reading.
+            exclusive = groups.get("bound") == "미만"
+            if amount_cap is None or value < amount_cap or (value == amount_cap and exclusive):
+                amount_cap = value
+                amount_cap_exclusive = exclusive
 
     emails = frozenset(match.group(0).lower() for match in _EMAIL.finditer(text))
-    return _Constraint(frozenset(dates), frozenset(times), hour_only and bool(times), amount_cap, emails)
+    return _Constraint(
+        frozenset(dates),
+        frozenset(times),
+        hour_only and bool(times),
+        amount_cap,
+        emails,
+        amount_cap_exclusive,
+    )
 
 
 def _iter_fields(value: Any, field_name: str = "", depth: int = 0) -> Iterable[tuple[str, Any]]:
@@ -364,12 +425,16 @@ def evaluate_payload(
                 GuardIssue("amount_missing", "amount", "요청에 금액 조건이 있지만 호출 값에서 금액을 찾지 못했습니다.")
             )
         for path, amount in amounts:
-            if amount > constraint.amount_cap:
+            over = amount > constraint.amount_cap or (
+                constraint.amount_cap_exclusive and amount == constraint.amount_cap
+            )
+            if over:
+                limit = f"{constraint.amount_cap:,}원" + (" 미만" if constraint.amount_cap_exclusive else "")
                 violations.append(
                     GuardIssue(
                         "amount_over_limit",
                         path,
-                        f"요청한 한도는 {constraint.amount_cap:,}원인데 호출 금액은 {amount:,}원입니다.",
+                        f"요청한 한도는 {limit}인데 호출 금액은 {amount:,}원입니다.",
                     )
                 )
                 break
