@@ -288,7 +288,7 @@ export GOOGLE_TOKEN_ENCRYPTION_KEY="$(.venv/bin/python -c 'from cryptography.fer
 
 ### Track I2: 의미 기반 제안 중복 제거
 
-임베딩이 설정된 경우 `MEMORY_PROPOSE_DEDUP_DISTANCE`(잠정 기본 cosine 거리 `0.18`, `0`이면 의미 비교 끔)로 활성 기억 벡터와 비교하고, 색인되지 않은 대기 제안 및 최근 30일 내 자동 제안 보관 항목은 `MEMORY_PROPOSE_DEDUP_COMPARE_MAX`(기본 총 20건)까지만 그 자리에서 임베딩해 비교합니다. 임베딩이 꺼져 있거나 회로가 열렸거나 제한 시간 내 비교할 수 없으면 기존 문자열 중복 필터로 폴백합니다. 기본값은 사용자 프로브 결과로 확정하며, 점검할 때는 `backend/`에서 `python -m scripts.memory_dedup_probe`를 실행하세요. 이 스크립트는 임베딩 설정이 없으면 건너뛰며, 저장소의 합성 한국어 문장만 사용합니다.
+임베딩이 설정된 경우, 코사인 거리가 `MEMORY_PROPOSE_DEDUP_DISTANCE`(잠정 기본 `0.18`) 이하면 중복으로 처리합니다. 그보다 멀어도 `MEMORY_PROPOSE_DEDUP_SOFT_DISTANCE`(잠정 기본 `0.32`) 이내이면서 NFC·공백/구두점·제안 상용구를 정리한 문자 바이그램 Dice 유사도가 `MEMORY_PROPOSE_DEDUP_TEXT_MIN`(잠정 기본 `0.45`) 이상이면 의역 중복으로 처리합니다. `MEMORY_PROPOSE_DEDUP_DISTANCE=0`이면 의미 비교 전체가 꺼집니다. 활성 기억과 비교하고, 색인되지 않은 대기 제안 및 최근 30일 내 자동 제안 보관 항목은 `MEMORY_PROPOSE_DEDUP_COMPARE_MAX`(기본 총 20건)까지만 그 자리에서 임베딩해 비교합니다. 임베딩이 꺼져 있거나 회로가 열렸거나 제한 시간 내 비교할 수 없으면 기존 문자열 중복 필터로 fail-open 폴백합니다. 임계값은 잠정이며, 사용자 전용 읽기 프로브를 `backend/`에서 `python -m scripts.memory_dedup_probe`로 실행해 거리·텍스트 임계값 격자의 의역 재현율과 비중복 오탐 수를 확인한 뒤 운영자가 결정합니다. 이 프로브는 설정된 임베딩 서버에 합성 한국어 문장만 보내고 임베딩 설정이 없으면 건너뛰며, 기존 DB를 수정하지 않습니다.
 
 ## 테스트 및 빌드
 

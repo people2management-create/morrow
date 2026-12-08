@@ -10,6 +10,7 @@ import sqlite3
 import threading
 import time
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass
 from datetime import timedelta
 from difflib import SequenceMatcher
@@ -110,6 +111,63 @@ def _is_sensitive(text: str) -> bool:
 def _normalize(text: str) -> str:
     normalized = unicodedata.normalize("NFKC", text).casefold()
     return re.sub(r"[\W_]+", "", normalized, flags=re.UNICODE)
+
+
+_PROPOSAL_PREFIXES = ("사용자는",)
+_PROPOSAL_ENDINGS = tuple(sorted((
+    "을선호합니다", "를선호합니다", "을선호한다", "를선호한다", "을선호함", "를선호함",
+    "선호합니다", "선호한다", "선호함", "선호해요",
+    "을좋아합니다", "를좋아합니다", "을좋아한다", "를좋아한다", "을좋아함", "를좋아함",
+    "좋아합니다", "좋아한다", "좋아함", "좋아해요",
+    "을마십니다", "를마십니다", "을마신다", "를마신다", "을마심", "를마심",
+    "마십니다", "마신다", "마심", "마셔요",
+    "을함", "를함", "합니다", "한다", "함", "해요",
+), key=len, reverse=True))
+
+
+def _normalize_dedup_text(text: str) -> str:
+    """Normalize proposal boilerplate while retaining the Korean content words."""
+    normalized = unicodedata.normalize("NFC", text).casefold()
+    normalized = re.sub(r"[\W_]+", "", normalized, flags=re.UNICODE)
+    for prefix in _PROPOSAL_PREFIXES:
+        if normalized.startswith(prefix):
+            normalized = normalized[len(prefix):]
+            break
+    for ending in _PROPOSAL_ENDINGS:
+        if normalized.endswith(ending):
+            normalized = normalized[:-len(ending)]
+            break
+    return normalized
+
+
+def _dedup_text_similarity(left: str, right: str) -> float:
+    """Return character-bigram Dice similarity after I2 proposal normalization."""
+    a = _normalize_dedup_text(left)
+    b = _normalize_dedup_text(right)
+    if not a or not b:
+        return 0.0
+    if a == b:
+        return 1.0
+    a_bigrams = Counter(a[index:index + 2] for index in range(len(a) - 1))
+    b_bigrams = Counter(b[index:index + 2] for index in range(len(b) - 1))
+    if not a_bigrams or not b_bigrams:
+        return 0.0
+    overlap = sum((a_bigrams & b_bigrams).values())
+    return 2.0 * overlap / (sum(a_bigrams.values()) + sum(b_bigrams.values()))
+
+
+def _is_semantic_duplicate(
+    distance: float,
+    left_text: str,
+    right_text: str,
+    *,
+    hard_threshold: float,
+    soft_threshold: float,
+    text_min: float,
+) -> bool:
+    if distance <= hard_threshold:
+        return True
+    return distance <= soft_threshold and _dedup_text_similarity(left_text, right_text) >= text_min
 
 
 def _similar(left: str, right: str) -> bool:
@@ -221,6 +279,8 @@ def _semantic_duplicate_targets(
     proposal_targets: list[dict[str, str]],
     *,
     threshold: float,
+    soft_threshold: float,
+    text_min: float,
     deadline: float,
 ) -> dict[int, set[str]] | None:
     """Compare candidate vectors to active vectors and a bounded proposal sample."""
@@ -247,7 +307,7 @@ def _semantic_duplicate_targets(
     candidate_vectors = vectors[:len(candidate_texts)]
     target_vectors = vectors[len(candidate_texts):]
     matches: dict[int, set[str]] = {}
-    earlier_candidates: list[list[float]] = []
+    earlier_candidates: list[tuple[list[float], str]] = []
     try:
         with get_db() as conn:
             vector_store_ready = ensure_memory_vector_store(conn)
@@ -258,25 +318,41 @@ def _semantic_duplicate_targets(
                 target_kinds: set[str] = set()
                 if vector_table_exists:
                     try:
-                        row = conn.execute(
-                            "SELECT MIN(vec_distance_cosine(v.embedding, ?)) AS distance "
-                            "FROM memory_vectors v WHERE v.memory_id IN ("
-                            "SELECT m.id FROM memories m WHERE m.user_id=? AND m.status='active')",
+                        rows = conn.execute(
+                            "SELECT m.content, vec_distance_cosine(v.embedding, ?) AS distance "
+                            "FROM memory_vectors v JOIN memories m ON m.id=v.memory_id "
+                            "WHERE m.user_id=? AND m.status='active'",
                             (json.dumps(vector, separators=(",", ":")), user_id),
-                        ).fetchone()
-                        if row is not None and row["distance"] is not None and float(row["distance"]) <= threshold:
+                        ).fetchall()
+                        if any(
+                            row["distance"] is not None
+                            and _is_semantic_duplicate(
+                                float(row["distance"]), candidate_texts[index], str(row["content"]),
+                                hard_threshold=threshold, soft_threshold=soft_threshold, text_min=text_min,
+                            )
+                            for row in rows
+                        ):
                             target_kinds.add("active")
                     except sqlite3.Error:
                         logger.warning("active memory vector dedup failed; using other dedup checks")
                 for target, target_vector in zip(proposal_targets, target_vectors):
-                    if _cosine_distance(vector, target_vector) <= threshold:
+                    if _is_semantic_duplicate(
+                        _cosine_distance(vector, target_vector), candidate_texts[index], target["content"],
+                        hard_threshold=threshold, soft_threshold=soft_threshold, text_min=text_min,
+                    ):
                         target_kinds.add(target["kind"])
-                if any(_cosine_distance(vector, earlier) <= threshold for earlier in earlier_candidates):
+                if any(
+                    _is_semantic_duplicate(
+                        _cosine_distance(vector, earlier_vector), candidate_texts[index], earlier_text,
+                        hard_threshold=threshold, soft_threshold=soft_threshold, text_min=text_min,
+                    )
+                    for earlier_vector, earlier_text in earlier_candidates
+                ):
                     target_kinds.add("pending")
                 if target_kinds:
                     matches[index] = target_kinds
                 else:
-                    earlier_candidates.append(vector)
+                    earlier_candidates.append((vector, candidate_texts[index]))
     except Exception as exc:
         logger.warning("memory proposal vector comparison failed (%s)", type(exc).__name__)
         return None
@@ -302,6 +378,8 @@ def _process_task(task: ProposalTask) -> None:
         return
     deadline = time.monotonic() + config.memory_propose_timeout()
     dedup_distance = config.memory_propose_dedup_distance()
+    dedup_soft_distance = config.memory_propose_dedup_soft_distance()
+    dedup_text_min = config.memory_propose_dedup_text_min()
     candidates = _extract_candidates(task.user_message)
     if not candidates:
         return
@@ -337,6 +415,8 @@ def _process_task(task: ProposalTask) -> None:
         [candidate["content"] for candidate in string_candidates],
         proposal_targets,
         threshold=dedup_distance,
+        soft_threshold=dedup_soft_distance,
+        text_min=dedup_text_min,
         deadline=deadline,
     )
     if duplicate_targets is None:
