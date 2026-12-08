@@ -38,3 +38,23 @@
 {"id":"distinct-coffee-decor","label":"non_duplicate","left":"오후 늦게 커피를 마시지 않는다","right":"창문에 작은 방울 장식을 단다"}
 {"id":"distinct-travel-timer","label":"non_duplicate","left":"여행 계획에 쉬는 시간을 넣는다","right":"주방 타이머를 파란색으로 바꾼다"}
 {"id":"distinct-alerts-bell","label":"non_duplicate","left":"불필요한 앱 알림을 꺼 둔다","right":"책장 맨 위에 작은 종을 올려 둔다"}
+{"id":"dup-yoga","label":"duplicate","left":"평일 저녁에 요가를 한다","right":"퇴근 후 요가 수업을 듣는 편이다"}
+{"id":"dup-yogurt","label":"duplicate","left":"무가당 요거트를 자주 먹는다","right":"요거트는 설탕 없는 제품을 고른다"}
+{"id":"dup-subtitles","label":"duplicate","left":"영화는 자막이 있는 버전을 선호한다","right":"영화를 볼 때 자막을 켜 두는 편이다"}
+{"id":"dup-meeting-agenda","label":"duplicate","left":"회의 전에 안건을 정리해 둔다","right":"미팅 전 논의할 주제를 미리 적어 둔다"}
+{"id":"dup-houseplants","label":"duplicate","left":"창가에 둔 식물을 자주 돌본다","right":"집 안 화분을 창문 가까이에 두고 키운다"}
+{"id":"dup-salad","label":"duplicate","left":"점심에는 가벼운 샐러드를 먹는다","right":"낮 식사는 샐러드 위주로 간단히 한다"}
+{"id":"dup-vocabulary-notes","label":"duplicate","left":"새로운 단어를 노트에 적어 둔다","right":"모르는 표현은 별도 노트에 기록한다"}
+{"id":"dup-transit-travel","label":"duplicate","left":"여행할 때 대중교통을 이용한다","right":"여행지에서는 버스와 지하철로 이동한다"}
+{"id":"dup-focus-notifications","label":"duplicate","left":"작업할 때 알림을 잠시 꺼 둔다","right":"집중 시간에는 앱 알림을 중지한다"}
+{"id":"dup-neighborhood-park","label":"duplicate","left":"주말에는 가까운 공원을 산책한다","right":"쉬는 날 집 근처 공원을 걷는다"}
+{"id":"distinct-soup-score","label":"non_duplicate","left":"휴일 오전에 수프를 만든다","right":"저녁에는 모자를 걸어 둔다"}
+{"id":"distinct-vegetables-music","label":"non_duplicate","left":"채소는 냉장고 아래 칸에 보관한다","right":"악보를 파일에 넣어 둔다"}
+{"id":"distinct-box-schedule","label":"non_duplicate","left":"정리함은 파란색을 좋아한다","right":"버스 시간표를 확인한다"}
+{"id":"distinct-crosswalk-greens","label":"non_duplicate","left":"출근길에 횡단보도를 건넌다","right":"주말에는 잎채소를 산다"}
+{"id":"distinct-lamp-calendar","label":"non_duplicate","left":"책상에 작은 조명을 둔다","right":"달력에는 휴가 일정을 표시한다"}
+{"id":"distinct-lunch-recycle","label":"non_duplicate","left":"배달 대신 도시락을 챙긴다","right":"종이 상자를 재활용한다"}
+{"id":"distinct-gloves-notes","label":"non_duplicate","left":"겨울에는 장갑을 찾아 둔다","right":"수업 중에는 메모를 펼친다"}
+{"id":"distinct-plant-suitcase","label":"non_duplicate","left":"오전 열 시에 화분에 물을 준다","right":"여행 가방은 침대 밑에 둔다"}
+{"id":"distinct-window-cups","label":"non_duplicate","left":"창문을 열어 환기를 한다","right":"커피잔은 선반 위에 둔다"}
+{"id":"distinct-walk-towels","label":"non_duplicate","left":"산책 코스에 작은 다리가 있다","right":"수건은 두 번 접어 보관한다"}
