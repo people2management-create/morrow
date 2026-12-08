@@ -1,4 +1,6 @@
+import os
 import sqlite3
+from pathlib import Path
 
 from app import config
 from app import database
@@ -153,3 +155,97 @@ def test_migration_runner_applies_missing_version_below_an_already_recorded_vers
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='should_not_repeat'"
         ).fetchone() is None
     assert len(list((tmp_path / "backups").glob("version-gap.pre-migration-v0004-*.sqlite3"))) == 1
+
+
+def test_agent_backup_retention_keeps_newest_two_and_only_removes_matching_files(tmp_path, monkeypatch):
+    monkeypatch.delenv("PREMIGRATION_BACKUP_KEEP", raising=False)
+    database_path = tmp_path / "agent.sqlite3"
+    backup_dir = tmp_path / "backups"
+    with sqlite3.connect(database_path) as conn:
+        conn.execute("CREATE TABLE retained (value TEXT)")
+        conn.execute("INSERT INTO retained VALUES ('fixture')")
+
+    unrelated = {
+        backup_dir / "notes.txt",
+        backup_dir / "other.pre-migration-v0001-20260101T000000.000000Z.sqlite3",
+        backup_dir / "agent.pre-migration-v0001-20260101T000000Z.txt",
+    }
+    backup_dir.mkdir()
+    for path in unrelated:
+        path.write_text("keep", encoding="utf-8")
+
+    created = []
+    for version in range(1, 4):
+        backup = database._backup_before_migration(database_path, version)
+        assert backup is not None
+        os.utime(backup, (1_700_000_000 + version, 1_700_000_000 + version))
+        created.append(backup)
+        if version == 1:
+            Path(f"{backup}-wal").write_text("wal", encoding="utf-8")
+            Path(f"{backup}-shm").write_text("shm", encoding="utf-8")
+
+    remaining = set(backup_dir.glob("agent.pre-migration-v*.sqlite3"))
+    assert remaining == set(created[1:])
+    assert not created[0].exists()
+    assert not Path(f"{created[0]}-wal").exists()
+    assert not Path(f"{created[0]}-shm").exists()
+    assert all(path.exists() for path in unrelated)
+
+
+def test_nonpositive_backup_retention_disables_cleanup(tmp_path, monkeypatch):
+    for keep in ("0", "-3"):
+        monkeypatch.setenv("PREMIGRATION_BACKUP_KEEP", keep)
+        fixture_dir = tmp_path / f"keep-{keep.replace('-', 'negative-')}"
+        fixture_dir.mkdir()
+        database_path = fixture_dir / "agent.sqlite3"
+        with sqlite3.connect(database_path) as conn:
+            conn.execute("CREATE TABLE retained (value TEXT)")
+        for version in range(1, 4):
+            assert database._backup_before_migration(database_path, version) is not None
+        matching = list((fixture_dir / "backups").glob("agent.pre-migration-v*.sqlite3"))
+        assert len(matching) == 3
+
+
+def test_other_database_backup_does_not_prune_agent_backups(tmp_path, monkeypatch):
+    monkeypatch.setenv("PREMIGRATION_BACKUP_KEEP", "1")
+    backup_dir = tmp_path / "backups"
+    backup_dir.mkdir()
+    agent_backups = [
+        backup_dir / f"agent.pre-migration-v0001-20260101T00000{index}.000000Z.sqlite3"
+        for index in range(3)
+    ]
+    for index, backup in enumerate(agent_backups):
+        backup.write_bytes(b"fixture")
+        os.utime(backup, (1_700_000_000 + index, 1_700_000_000 + index))
+
+    other_database = tmp_path / "legacy.sqlite3"
+    with sqlite3.connect(other_database) as conn:
+        conn.execute("CREATE TABLE retained (value TEXT)")
+
+    database._backup_before_migration(other_database, 1)
+
+    assert all(backup.exists() for backup in agent_backups)
+
+
+def test_backup_retention_failure_does_not_block_migration(tmp_path, monkeypatch, caplog):
+    monkeypatch.delenv("PREMIGRATION_BACKUP_KEEP", raising=False)
+    database_path = tmp_path / "agent.sqlite3"
+    monkeypatch.setattr(config, "DB_PATH", database_path)
+    with sqlite3.connect(database_path) as conn:
+        conn.execute("CREATE TABLE legacy (value TEXT)")
+        conn.execute("INSERT INTO legacy VALUES ('preserved')")
+
+    def fail_cleanup(*_args):
+        raise OSError("fixture cleanup failure")
+
+    monkeypatch.setattr(database, "_prune_premigration_backups", fail_cleanup)
+
+    init_db()
+
+    assert len(list((tmp_path / "backups").glob("agent.pre-migration-v*.sqlite3"))) == 1
+    with sqlite3.connect(database_path) as migrated:
+        assert migrated.execute("SELECT value FROM legacy").fetchone() == ("preserved",)
+        assert migrated.execute("SELECT MAX(version) FROM schema_migrations").fetchone() == (
+            _latest_migration_version(),
+        )
+    assert "could not prune pre-migration backups; continuing migration" in caplog.text

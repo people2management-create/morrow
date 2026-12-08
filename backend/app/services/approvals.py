@@ -13,7 +13,7 @@ from typing import Any, Callable
 from fastapi import HTTPException
 
 from app import config
-from app.database import get_db
+from app.database import get_db, retry_locked
 from app.services import param_guard
 from app.shared import audit, iso_now
 
@@ -54,6 +54,39 @@ def _is_expired(expires_at: str | None, now: datetime) -> bool:
         return True
 
 
+def _audit_outside_transaction(user_id: str, action: str, details: dict[str, Any]) -> None:
+    """Persist an audit row even when the caller's transaction is rolled back later.
+
+    A parameter-guard block raises HTTPException, so the caller's ``with get_db()`` block
+    rolls back and every row written on that connection (including the blocked-attempt
+    audit entry) disappears. Recording the refusal on its own connection and committing
+    it immediately keeps the evidence that an action was attempted and refused.
+
+    The caller may hold SQLite's single write lock, in which case this connection cannot
+    commit until the caller finishes. It therefore waits only briefly and retries; if the
+    row still cannot be stored, the refusal itself stands and the details go to the log.
+    """
+
+    def write() -> None:
+        conn = sqlite3.connect(str(config.DB_PATH), timeout=0.25, isolation_level=None)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            audit(conn, user_id, action, details)
+            conn.commit()
+        finally:
+            conn.close()
+
+    try:
+        retry_locked(write, attempts=3, delay_seconds=0.05)
+    except sqlite3.Error as exc:
+        logger.error(
+            "could not persist %s outside the caller transaction (%s): %s",
+            action,
+            type(exc).__name__,
+            json.dumps(details, ensure_ascii=False),
+        )
+
+
 def insert_approval(
     conn: sqlite3.Connection,
     user_id: str,
@@ -75,8 +108,7 @@ def insert_approval(
     config.approval_policy()
     guard = param_guard.evaluate_approval(kind=kind, payload=payload, instruction=instruction)
     if not guard.allowed:
-        audit(
-            conn,
+        _audit_outside_transaction(
             user_id,
             "approval.param_guard_blocked",
             {

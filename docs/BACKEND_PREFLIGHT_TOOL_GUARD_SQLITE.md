@@ -32,7 +32,7 @@
 
 감사 로그: `scheduler.preflight_skipped`(`preflight_reason` 포함), 생성/수정 감사에 `preflight` 여부 기록.
 
-환경 변수: `SCHEDULER_PREFLIGHT_ENABLED`(기본 1), `SCHEDULER_PREFLIGHT_TIMEOUT`(기본 5초), `SCHEDULER_PREFLIGHT_MAX_BYTES`(기본 64KiB), `SCHEDULER_PREFLIGHT_ALLOW_PRIVATE`(기본 0).
+여러 환경 변수를 추가했다: `SCHEDULER_PREFLIGHT_ENABLED`(기본 1), `SCHEDULER_PREFLIGHT_TIMEOUT`(기본 5초), `SCHEDULER_PREFLIGHT_MAX_BYTES`(기본 64KiB), `SCHEDULER_PREFLIGHT_ALLOW_PRIVATE`(기본 0). 모두 `backend/.env.example`에 값과 설명이 들어 있다.
 
 ## 2. 도구 실행 직전 파라미터·조건 대조 가드 (`#6`)
 
@@ -42,9 +42,9 @@
 
 | 항목 | 사용자 지시에서 읽는 것 | 호출 인자에서 보는 것 |
 |---|---|---|
-| 날짜 | `2026-12-10`, `12월 10일`, `12/10`, `오늘/내일/모레/글피` | `starts_at`, `ends_at`, `run_at`, `date`, `deadline` 등 |
+| 날짜 | `2026-12-10`, `12월 10일`, `12/10`, `오늘/내일/모레/글피`, `이번 주 화요일`, `다음 주 화요일`, `다다음 주 월요일`, 맨 `화요일` | `starts_at`, `ends_at`, `run_at`, `date`, `deadline` 등 |
 | 시각 | `오후 3시`, `15:30`, `3시 30분` | 위 날짜 필드의 시각(지시에 분이 없으면 시만 비교) |
-| 금액 | `5만원 이하`, `3만원까지`, `최대 10,000원` | `amount`, `price`, `total`, `cost` 등 |
+| 금액 | `5만원 이하`, `5만원 미만`, `3만원까지`, `최대 10,000원` | `amount`, `price`, `total`, `cost` 등 |
 | 수신자 | 이메일 주소 | `to`, `recipient`, `email`, `cc` 등 |
 
 - **불일치**(high confidence)는 `block` 모드에서 실행·승인 생성 전에 차단하고(`warn`에서는 감사만), `tool_result`에 `denied`와 한국어 사유를 남긴다. 감사: `tool.param_guard_blocked`.
@@ -69,6 +69,14 @@
 
 환경 변수: `SQLITE_WAL_ENABLED`(기본 1), `SQLITE_BUSY_TIMEOUT_MS`(기본 5000), `SQLITE_COMMIT_RETRIES`(기본 3), `SQLITE_COMMIT_RETRY_DELAY_MS`(기본 50).
 
+## 4. PR #78 후속 보완
+
+1. **상대 요일 파싱**: `param_guard.extract_constraints`가 `이번 주/다음 주/다다음 주`(+ `금주`, `차주`, `그다음 주`, 붙여쓰기) + 요일을 기준 시각·타임존의 주(월요일 시작)로 환산한다. 접두사가 없는 `화요일`은 가장 가까운 해당 요일(오늘 포함)로 읽고, `3월 2일 월요일`처럼 날짜가 이미 있는 문장에서는 요일 후보를 더하지 않는다. 이미 지난 `이번 주 X`는 다가오는 X도 함께 후보로 둔다. 이 보완으로 "오늘 회의 끝나고 다음 주 화요일 3시로…"가 `block` 모드에서도 `date_mismatch`로 거부되지 않는다(`test_param_guard.py`).
+2. **`미만`과 `이하` 구분**: `5만 원 미만`은 50,000원도 초과로 판정하고(`amount_cap=50000`, `amount_cap_exclusive=True`), `5만 원 이하`·`최대 5만 원`·`까지`는 50,000원을 통과시킨다. 한 문장에 한도가 여럿이면 가장 좁은 한도를 쓰고, 값이 같으면 `미만`이 더 엄격한 해석이다.
+3. **차단 감사 로그 영속화**: `insert_approval`이 파라미터 가드로 400을 올리면 호출자 트랜잭션이 롤백되어 같은 커넥션에 쓴 `approval.param_guard_blocked` 행도 사라졌다. 이제 이 행은 독립 커넥션(`BEGIN IMMEDIATE` + 즉시 커밋, 짧은 busy timeout·재시도)으로 기록해 롤백 뒤에도 남는다. 호출자가 쓰기 잠금을 오래 쥐고 있어도 거부 자체는 그대로 진행되고, 이때는 상세를 오류 로그에 남긴다.
+4. **Preflight DNS 리바인딩 방지**: 검증과 접속이 같은 DNS 응답을 쓰도록 호스트 이름을 한 번만 해석하고, 검증을 통과한 IP로 접속을 고정한다. `Host` 헤더는 원래 호스트 이름(포트 포함)을 유지하고, HTTPS는 `sni_hostname` 확장으로 SNI와 인증서 검증이 여전히 원래 호스트 이름을 대상으로 한다. 주소 리터럴은 해석 없이 그대로 쓰며, 응답한 주소가 여럿이면 앞 주소 접속 실패 시 검증된 다음 주소로 넘어간다.
+5. **`.env.example`**: 위 3·4번과 도구 가드가 추가한 키(`TOOL_GUARD_MODE`, `SCHEDULER_PREFLIGHT_*` 4개, `SQLITE_*` 4개)를 플레이스홀더와 설명으로 채웠다. 실제 값·실제 호스트 이름·비밀값은 넣지 않았다.
+
 ## 테스트
 
 ```bash
@@ -76,5 +84,5 @@ cd backend
 REQUIRE_SQLITE_VEC=1 python -m pytest -q
 ```
 
-- 신규: `test_database_concurrency.py`(7), `test_scheduler_preflight.py`(10), `test_param_guard.py`(7)
-- 기존 스위트 포함 전체 통과(main `cfc98f9` 기준 **543 passed, 1 skipped**), `ruff check --config ruff.toml .` 통과
+- 신규: `test_database_concurrency.py`(7), `test_scheduler_preflight.py`(22 수집, 이번 후속 6개 포함), `test_param_guard.py`(12 수집, 이번 후속 4개 포함)
+- 기존 스위트 포함 전체 통과(main `cda288a` + 이번 후속 기준 **560 passed, 1 skipped**), `ruff check --config ruff.toml .` 통과

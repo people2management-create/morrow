@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -65,6 +65,116 @@ def test_instruction_constraints_are_read_from_dates_times_amounts_and_recipient
     deadline = param_guard.extract_constraints("12/10까지 정리해줘", now=fixed)
     assert deadline.amount_cap is None
     assert datetime(2026, 12, 10).date() in deadline.dates
+
+
+def test_relative_weekdays_resolve_against_the_base_date_and_timezone():
+    tuesday = datetime(2026, 12, 8, 20, 30, tzinfo=SEOUL)  # the day this task started
+
+    def dates(text: str, now: datetime = tuesday) -> frozenset[date]:
+        return param_guard.extract_constraints(text, now=now, timezone_name="Asia/Seoul").dates
+
+    assert dates("다음 주 화요일") == frozenset({date(2026, 12, 15)})
+    assert dates("이번 주 금요일") == frozenset({date(2026, 12, 11)})
+    assert dates("다다음 주 월요일") == frozenset({date(2026, 12, 21)})
+    assert dates("다음주 화요일") == frozenset({date(2026, 12, 15)})
+    assert dates("차주 수요일") == frozenset({date(2026, 12, 16)})
+
+    # Week boundaries: Monday starts the week, Sunday ends it.
+    monday = datetime(2026, 12, 7, 9, 0, tzinfo=SEOUL)
+    assert dates("이번 주 월요일", monday) == frozenset({date(2026, 12, 7)})
+    assert dates("다음 주 월요일", monday) == frozenset({date(2026, 12, 14)})
+    sunday = datetime(2026, 12, 13, 9, 0, tzinfo=SEOUL)
+    assert dates("이번 주 일요일", sunday) == frozenset({date(2026, 12, 13)})
+    assert dates("다음 주 월요일", sunday) == frozenset({date(2026, 12, 14)})
+
+    # A day of "이번 주" that already passed is also read as the one coming up.
+    saturday = datetime(2026, 12, 12, 9, 0, tzinfo=SEOUL)
+    assert dates("이번 주 금요일", saturday) == frozenset({date(2026, 12, 11), date(2026, 12, 18)})
+
+    # The timezone decides the base date, so the same moment in UTC is still the same week here.
+    utc_moment = datetime(2026, 12, 8, 11, 30, tzinfo=timezone.utc)
+    assert dates("다음 주 화요일", utc_moment) == frozenset({date(2026, 12, 15)})
+
+    # A bare weekday means the nearest occurrence, counting today.
+    assert dates("화요일", sunday) == frozenset({date(2026, 12, 15)})
+    # Asked on that very weekday, today and the same weekday a week later are both accepted.
+    assert dates("화요일", datetime(2026, 12, 15, 9, 0, tzinfo=SEOUL)) == frozenset(
+        {date(2026, 12, 15), date(2026, 12, 22)}
+    )
+
+    # A stated date next to a weekday does not gain a second candidate from the weekday.
+    assert dates("3월 2일 월요일", datetime(2026, 2, 25, 9, 0, tzinfo=SEOUL)) == frozenset({date(2026, 3, 2)})
+
+    # Year boundary: the schedule crosses into the next year.
+    year_end = datetime(2026, 12, 31, 9, 0, tzinfo=SEOUL)
+    assert dates("다음 주 목요일", year_end) == frozenset({date(2027, 1, 7)})
+    assert dates("이번 주 목요일", year_end) == frozenset({date(2026, 12, 31)})
+
+
+def test_block_mode_accepts_a_relative_weekday_request_and_still_refuses_a_wrong_day():
+    now = datetime(2026, 12, 8, 20, 30, tzinfo=SEOUL)  # a Tuesday
+    starts = datetime(2026, 12, 15, 15, 0, tzinfo=SEOUL)
+    instruction = "오늘 회의 끝나고 다음 주 화요일 3시로 후속 회의 잡아줘"
+
+    allowed = param_guard.evaluate_call(
+        tool_name="calendar_propose_event",
+        args={"starts_at": starts.isoformat(), "ends_at": (starts + timedelta(hours=1)).isoformat()},
+        instruction=instruction,
+        now=now,
+    )
+    assert allowed.allowed and not allowed.violations
+    assert "date_mismatch" not in allowed.codes()
+
+    two_weeks_out = starts + timedelta(days=7)
+    wrong_day = param_guard.evaluate_call(
+        tool_name="calendar_propose_event",
+        args={"starts_at": two_weeks_out.isoformat(), "ends_at": (two_weeks_out + timedelta(hours=1)).isoformat()},
+        instruction=instruction,
+        now=now,
+    )
+    assert [issue.code for issue in wrong_day.violations] == ["date_mismatch"]
+
+    wrong_hour = param_guard.evaluate_call(
+        tool_name="calendar_propose_event",
+        args={"starts_at": starts.replace(hour=10).isoformat(), "ends_at": starts.replace(hour=11).isoformat()},
+        instruction=instruction,
+        now=now,
+    )
+    assert [issue.code for issue in wrong_hour.violations] == ["time_mismatch"]
+
+
+def test_below_versus_at_most_is_distinguished_for_amounts():
+    fixed = datetime(2026, 12, 8, 9, 0, tzinfo=SEOUL)
+
+    def constraint(text: str):
+        return param_guard.extract_constraints(text, now=fixed)
+
+    below = constraint("5만 원 미만으로 결제해줘")
+    assert (below.amount_cap, below.amount_cap_exclusive) == (50000, True)
+    at_most = constraint("5만 원 이하로 결제해줘")
+    assert (at_most.amount_cap, at_most.amount_cap_exclusive) == (50000, False)
+    maximum = constraint("최대 5만 원까지 결제해줘")
+    assert (maximum.amount_cap, maximum.amount_cap_exclusive) == (50000, False)
+    # The tightest stated limit wins; at the same value "미만" is the stricter reading.
+    tightest = constraint("3만원 미만 그리고 5만원 이하")
+    assert (tightest.amount_cap, tightest.amount_cap_exclusive) == (30000, True)
+    looser = constraint("5만원 미만 3만원 이하")
+    assert (looser.amount_cap, looser.amount_cap_exclusive) == (30000, False)
+
+    def pay(instruction: str, amount: int):
+        return param_guard.evaluate_call(
+            tool_name="mcp_pay__charge", args={"arguments": {"amount": amount}}, instruction=instruction
+        )
+
+    exactly_cap = pay("5만 원 미만으로 결제해줘", 50000)
+    assert not exactly_cap.allowed
+    assert [issue.code for issue in exactly_cap.violations] == ["amount_over_limit"]
+    assert "50,000원 미만" in exactly_cap.reason
+    assert pay("5만 원 미만으로 결제해줘", 49999).allowed
+    assert pay("5만 원 이하로 결제해줘", 50000).allowed
+    assert not pay("5만 원 이하로 결제해줘", 50001).allowed
+    assert pay("최대 5만 원", 50000).allowed
+    assert not pay("최대 5만 원", 50001).allowed
 
 
 def test_date_time_amount_and_recipient_mismatches_block_the_call():
@@ -173,6 +283,42 @@ def test_local_only_tools_and_missing_instructions_are_never_blocked():
         assert verdict.allowed and not verdict.warnings
     assert param_guard.evaluate_call(tool_name="mcp_mail__send", args={"to": "a@b.com"}, instruction=None).allowed
     assert param_guard.evaluate_approval(kind="memory.propose", payload={"content": "내일 3시"}, instruction="내일 3시").allowed
+
+
+def test_blocked_guard_audit_survives_the_caller_transaction_rollback(tmp_path, monkeypatch):
+    """The 400 that refuses the approval also rolls the caller back; the audit must stay."""
+    _database(tmp_path, monkeypatch)
+    payload = {
+        "title": "팀 회의",
+        "starts_at": _tomorrow_at(10).isoformat(),
+        "ends_at": _tomorrow_at(11).isoformat(),
+        "notes": "",
+        "provider": "demo-calendar",
+    }
+
+    with pytest.raises(HTTPException) as exc_info:
+        with get_db() as conn:
+            insert_approval(
+                conn,
+                "owner",
+                "calendar.create",
+                payload,
+                conversation_id="conv-rollback",
+                tool_call_id="call-rollback",
+                instruction="내일 오후 3시에 팀 회의 잡아줘",
+            )
+    assert exc_info.value.status_code == 400
+
+    with get_db() as conn:
+        rows = conn.execute(
+            "SELECT details_json FROM audit_log WHERE action='approval.param_guard_blocked'"
+        ).fetchall()
+        assert conn.execute("SELECT COUNT(*) FROM approvals").fetchone()[0] == 0
+    assert len(rows) == 1
+    details = json.loads(rows[0]["details_json"])
+    assert details["tool_call_id"] == "call-rollback"
+    assert details["conversation_id"] == "conv-rollback"
+    assert {"date_mismatch", "time_mismatch"} & set(details["codes"])
 
 
 def test_approval_creation_refuses_a_payload_that_contradicts_the_instruction(tmp_path, monkeypatch):
@@ -304,7 +450,7 @@ def test_agent_loop_still_creates_the_approval_when_the_time_matches(tmp_path, m
 
 
 def test_default_mode_only_warns_on_a_heuristic_korean_false_positive(monkeypatch):
-    """"오늘" used as context next to an unparsed "다음 주 화요일" must not refuse by default."""
+    """"오늘" used as context next to "다음 주 화요일" is no longer read as a contradiction."""
     monkeypatch.delenv("TOOL_GUARD_MODE", raising=False)
     now = datetime(2026, 12, 8, 20, 30, tzinfo=SEOUL)  # a Tuesday
     starts = datetime(2026, 12, 15, 15, 0, tzinfo=SEOUL)
@@ -315,4 +461,36 @@ def test_default_mode_only_warns_on_a_heuristic_korean_false_positive(monkeypatc
         now=now,
     )
     assert verdict.allowed
-    assert "date_mismatch" in [issue.code for issue in verdict.warnings]
+    assert "date_mismatch" not in verdict.codes()
+
+    # The default still never refuses: a real mismatch is recorded as a warning only.
+    mismatch = param_guard.evaluate_call(
+        tool_name="calendar_propose_event",
+        args={"starts_at": starts.replace(hour=10).isoformat(), "ends_at": starts.replace(hour=11).isoformat()},
+        instruction="다음 주 화요일 오후 3시에 후속 회의 잡아줘",
+        now=now,
+    )
+    assert mismatch.allowed
+    assert "time_mismatch" in [issue.code for issue in mismatch.warnings]
+
+
+def test_midnight_and_same_weekday_readings_are_not_false_positives():
+    now = datetime(2026, 12, 8, 20, 30, tzinfo=SEOUL)  # a Tuesday evening
+
+    def check(instruction, starts):
+        return param_guard.evaluate_call(
+            tool_name="calendar_propose_event",
+            args={"starts_at": starts.isoformat(), "ends_at": (starts + timedelta(hours=1)).isoformat()},
+            instruction=instruction,
+            now=now,
+            mode="block",
+        )
+
+    midnight = datetime(2026, 12, 9, 0, 0, tzinfo=SEOUL)
+    assert check("밤 12시에 내일 일정 알림", midnight).allowed
+    assert not check("밤 12시에 내일 일정 알림", midnight.replace(hour=12)).allowed
+    assert check("밤 9시 내일 회의", datetime(2026, 12, 9, 21, 0, tzinfo=SEOUL)).allowed
+    assert check("내일 밤 1시 야식", datetime(2026, 12, 9, 1, 0, tzinfo=SEOUL)).allowed
+    assert check("화요일 오후 3시 회의", datetime(2026, 12, 15, 15, 0, tzinfo=SEOUL)).allowed
+    assert check("화요일 오후 3시 회의", datetime(2026, 12, 8, 15, 0, tzinfo=SEOUL)).allowed
+    assert not check("화요일 오후 3시 회의", datetime(2026, 12, 16, 15, 0, tzinfo=SEOUL)).allowed
