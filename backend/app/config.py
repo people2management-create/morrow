@@ -290,7 +290,7 @@ def memory_propose_daily_max() -> int:
 
 def memory_propose_dedup_distance() -> float:
     """Conservative cosine-distance threshold; zero disables semantic deduplication."""
-    return _bounded_float("MEMORY_PROPOSE_DEDUP_DISTANCE", 0.18, 0.0, 2.0)
+    return _bounded_float("MEMORY_PROPOSE_DEDUP_DISTANCE", 0.30, 0.0, 2.0)
 
 
 def memory_propose_dedup_soft_distance() -> float:
@@ -300,7 +300,7 @@ def memory_propose_dedup_soft_distance() -> float:
 
 def memory_propose_dedup_text_min() -> float:
     """Minimum normalized character-bigram Dice similarity for soft matches."""
-    return _bounded_float("MEMORY_PROPOSE_DEDUP_TEXT_MIN", 0.45, 0.0, 1.0)
+    return _bounded_float("MEMORY_PROPOSE_DEDUP_TEXT_MIN", 0.0, 0.0, 1.0)
 
 
 def memory_propose_dedup_compare_max() -> int:

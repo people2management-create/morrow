@@ -167,7 +167,7 @@ def _is_semantic_duplicate(
 ) -> bool:
     if distance <= hard_threshold:
         return True
-    return distance <= soft_threshold and _dedup_text_similarity(left_text, right_text) >= text_min
+    return text_min > 0 and distance <= soft_threshold and _dedup_text_similarity(left_text, right_text) >= text_min
 
 
 def _similar(left: str, right: str) -> bool:

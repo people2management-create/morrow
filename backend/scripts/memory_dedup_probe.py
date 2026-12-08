@@ -9,8 +9,8 @@ from app.services.embeddings import embed_texts
 from app.services.memory_propose import _cosine_distance, _is_semantic_duplicate
 
 DATA_PATH = Path(__file__).parent / "data" / "memory_dedup_pairs.jsonl"
-SOFT_DISTANCE_GRID = (0.20, 0.24, 0.28, 0.32, 0.36)
-TEXT_MIN_GRID = (0.35, 0.40, 0.45, 0.50, 0.55)
+DISTANCE_GRID = (0.18, 0.24, 0.28, 0.30, 0.34, 0.38)
+MIN_PAIRS_PER_LABEL = 30
 
 
 def _load_pairs() -> list[dict[str, str]]:
@@ -38,7 +38,23 @@ def _load_pairs() -> list[dict[str, str]]:
     return pairs
 
 
-def _count_table(
+def _count_distance_table(
+    pairs: list[dict[str, str]],
+    distances: list[float],
+    *,
+    threshold: float,
+) -> tuple[int, int]:
+    recall = false_duplicates = 0
+    for pair, distance in zip(pairs, distances):
+        duplicate = distance <= threshold
+        if pair["label"] == "duplicate" and duplicate:
+            recall += 1
+        elif pair["label"] == "non_duplicate" and duplicate:
+            false_duplicates += 1
+    return recall, false_duplicates
+
+
+def _count_text_assisted(
     pairs: list[dict[str, str]],
     distances: list[float],
     *,
@@ -75,8 +91,11 @@ def main() -> int:
 
     duplicates = sum(pair["label"] == "duplicate" for pair in pairs)
     non_duplicates = sum(pair["label"] == "non_duplicate" for pair in pairs)
-    if duplicates < 20 or non_duplicates < 20:
-        print("프로브 데이터가 부족합니다. 중복/비중복을 각각 20쌍 이상 넣어 주세요.", file=sys.stderr)
+    if duplicates < MIN_PAIRS_PER_LABEL or non_duplicates < MIN_PAIRS_PER_LABEL:
+        print(
+            f"프로브 데이터가 부족합니다. 중복/비중복을 각각 {MIN_PAIRS_PER_LABEL}쌍 이상 넣어 주세요.",
+            file=sys.stderr,
+        )
         return 1
 
     texts = [text for pair in pairs for text in (pair["left"], pair["right"])]
@@ -93,52 +112,39 @@ def main() -> int:
         _cosine_distance(vectors[index * 2], vectors[index * 2 + 1])
         for index in range(len(pairs))
     ]
-    hard_threshold = config.memory_propose_dedup_distance()
-    duplicate_distances = [distance for pair, distance in zip(pairs, distances) if pair["label"] == "duplicate"]
-    distinct_distances = [distance for pair, distance in zip(pairs, distances) if pair["label"] == "non_duplicate"]
-    hard_recall, hard_false = _count_table(
-        pairs,
-        distances,
-        hard_threshold=hard_threshold,
-        soft_threshold=0.0,
-        text_min=1.0,
-    )
-
     print("합성 한국어 기억 제안 중복 프로브 (cosine distance; 낮을수록 가까움)")
     print(f"표본: 의역 {duplicates}쌍, 비중복 {non_duplicates}쌍")
-    print(
-        f"하드 거리만 (≤ {hard_threshold:.2f}): 의역 재현 {hard_recall}/{duplicates}, "
-        f"비중복 오탐 {hard_false}/{non_duplicates}"
-    )
-    print("\n소프트 거리 × 문자 바이그램 Dice 격자 (셀: 의역 재현 / 비중복 오탐)")
-    header = "| 소프트 거리 \\ 텍스트 최소 | " + " | ".join(f"{threshold:.2f}" for threshold in TEXT_MIN_GRID) + " |"
-    print(header)
-    print("|---|" + "---:|" * len(TEXT_MIN_GRID))
-    for soft_threshold in SOFT_DISTANCE_GRID:
-        cells = []
-        for text_min in TEXT_MIN_GRID:
-            recall, false_duplicates = _count_table(
-                pairs,
-                distances,
-                hard_threshold=hard_threshold,
-                soft_threshold=soft_threshold,
-                text_min=text_min,
-            )
-            cells.append(f"{recall}/{duplicates} · FP {false_duplicates}/{non_duplicates}")
-        print(f"| {soft_threshold:.2f} | " + " | ".join(cells) + " |")
+    print("\n순수 거리 임계값 표 (셀: 의역 재현 / 비중복 오탐)")
+    print("| 거리 임계값 | 의역 재현 | 비중복 오탐 |")
+    print("|---:|---:|---:|")
+    for threshold in DISTANCE_GRID:
+        recall, false_duplicates = _count_distance_table(pairs, distances, threshold=threshold)
+        print(f"| {threshold:.2f} | {recall}/{duplicates} | {false_duplicates}/{non_duplicates} |")
 
-    default_recall, default_false = _count_table(
-        pairs,
-        distances,
-        hard_threshold=hard_threshold,
-        soft_threshold=0.32,
-        text_min=0.45,
-    )
+    hard_threshold = config.memory_propose_dedup_distance()
+    recall, false_duplicates = _count_distance_table(pairs, distances, threshold=hard_threshold)
     print(
-        f"\n잠정 기본값(소프트 거리 0.32, 텍스트 최소 0.45): 의역 재현 "
-        f"{default_recall}/{duplicates}, 비중복 오탐 {default_false}/{non_duplicates}; "
-        "목표는 재현율 ≥90% 및 오탐 0입니다. 미달이면 조합 규칙을 자동 변경하지 말고 결과와 함께 검토하세요."
+        f"\n현재 기본 거리(≤ {hard_threshold:.2f}): 의역 재현 {recall}/{duplicates}, "
+        f"비중복 오탐 {false_duplicates}/{non_duplicates}"
     )
+    text_min = config.memory_propose_dedup_text_min()
+    if text_min > 0:
+        soft_recall, soft_false = _count_text_assisted(
+            pairs,
+            distances,
+            hard_threshold=hard_threshold,
+            soft_threshold=config.memory_propose_dedup_soft_distance(),
+            text_min=text_min,
+        )
+        print(
+            f"선택 텍스트 보조(최소 {text_min:.2f}): 의역 재현 {soft_recall}/{duplicates}, "
+            f"비중복 오탐 {soft_false}/{non_duplicates}"
+        )
+    else:
+        print("텍스트 유사도 보조: 꺼짐 (MEMORY_PROPOSE_DEDUP_TEXT_MIN=0)")
+
+    duplicate_distances = [distance for pair, distance in zip(pairs, distances) if pair["label"] == "duplicate"]
+    distinct_distances = [distance for pair, distance in zip(pairs, distances) if pair["label"] == "non_duplicate"]
     if duplicate_distances and distinct_distances:
         print(
             f"거리 범위: 의역 {min(duplicate_distances):.4f}–{max(duplicate_distances):.4f}; "
