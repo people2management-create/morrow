@@ -220,6 +220,26 @@ def memory_top_k() -> int:
     return _bounded_int("MEMORY_TOP_K", 5, 1, 20)
 
 
+def memory_vector_agree_distance() -> float | None:
+    """Return the opt-in FTS agreement ceiling, or None when agreement is disabled."""
+    max_distance = memory_vector_max_distance()
+    if max_distance is None or max_distance > 1.2:
+        return None
+    raw_value = os.getenv("MEMORY_VECTOR_AGREE_DISTANCE")
+    if raw_value is None:
+        return max(0.95, max_distance)
+    raw = raw_value.strip().lower()
+    if raw in {"off", "none"}:
+        return None
+    try:
+        value = float(raw)
+    except ValueError:
+        return None
+    if not math.isfinite(value) or value < max_distance or value > 1.2:
+        return None
+    return value
+
+
 def memory_vector_max_distance() -> float | None:
     """Return the memory-only vector distance ceiling; None disables the ceiling."""
     raw = os.getenv("MEMORY_VECTOR_MAX_DISTANCE", "0.9").strip().lower()

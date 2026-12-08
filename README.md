@@ -278,7 +278,7 @@ export GOOGLE_TOKEN_ENCRYPTION_KEY="$(.venv/bin/python -c 'from cryptography.fer
 
 ### Track I1: 기억 검색 정밀도
 
-`MEMORY_VECTOR_MAX_DISTANCE`는 기억 벡터 검색에만 적용되는 거리 상한입니다. 기본값은 잠정 `0.9`이며 허용 범위는 `0.3`–`2.0`입니다. `off` 또는 `none`이면 상한을 적용하지 않습니다. 문서 RAG의 `RAG_VECTOR_MAX_DISTANCE`에는 영향을 주지 않습니다. 맥미니에서 `backend/` 디렉터리로 이동해 `python scripts/memory_distance_probe.py`를 실행하고 관련·무관 질문의 실제 거리를 확인한 뒤 기본값을 조정하세요. 프로브는 합성 기억을 임시 DB에 넣고 설정된 임베딩 서버에만 요청하며, 서버를 띄우거나 기존 DB를 수정하지 않습니다.
+`MEMORY_VECTOR_MAX_DISTANCE`는 기억 벡터 검색에만 적용되는 거리 상한입니다. 기본값은 잠정 `0.9`이며 허용 범위는 `0.3`–`2.0`입니다. `off` 또는 `none`이면 상한을 적용하지 않습니다. `MEMORY_VECTOR_AGREE_DISTANCE`(기본 `0.95`, 현재 상한 이상–`1.2`)는 상한을 조금 넘은 기억을 **같은 기억이 FTS 내용어 검색에도 맞을 때만** 허용합니다. `off` 또는 잘못된 값이면 이 합의 규칙만 꺼져 기존 거리 상한 동작으로 돌아갑니다. 문서 RAG의 `RAG_VECTOR_MAX_DISTANCE`에는 영향을 주지 않습니다. 운영자가 기존 임베딩 서버를 준비한 뒤 `backend/` 디렉터리에서 `python scripts/memory_distance_probe.py`를 실행하면 관련 최대 거리와 무관 최소 거리의 간격, 현행·제안 규칙별 재현율과 누출 수가 표시됩니다. 프로브는 합성 기억을 임시 DB에 넣고 설정된 임베딩 서버에만 요청하며, 서버를 띄우거나 기존 DB를 수정하지 않습니다.
 
 ### Track G2-2: 자동 기억 제안
 
