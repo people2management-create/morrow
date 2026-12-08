@@ -16,6 +16,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -67,11 +68,29 @@ def _sqlite_vec_check() -> Check:
         return Check("sqlite-vec", "WARN", "Python 패키지를 찾지 못했습니다")
     try:
         import sqlite_vec
+    except ImportError:
+        return Check("sqlite-vec", "WARN", "Python 패키지를 찾지 못했습니다")
 
-        # Exercise the extension in an in-memory database; never touch the user's DB.
-        with sqlite3.connect(":memory:") as conn:
-            sqlite_vec.load(conn)
-            version = conn.execute("SELECT vec_version()").fetchone()[0]
+    # Exercise the extension in an in-memory database; never touch the user's DB.
+    try:
+        with closing(sqlite3.connect(":memory:")) as conn:
+            enable_load_extension = getattr(conn, "enable_load_extension", None)
+            if not callable(enable_load_extension):
+                return Check("sqlite-vec", "WARN", "Python sqlite3 확장 로드를 지원하지 않습니다")
+            try:
+                enable_load_extension(True)
+            except (AttributeError, sqlite3.NotSupportedError) as exc:
+                return Check("sqlite-vec", "WARN", "Python sqlite3 확장 로드를 지원하지 않습니다")
+            except sqlite3.OperationalError as exc:
+                message = str(exc).lower()
+                if any(term in message for term in ("not authorized", "not supported", "unsupported", "omitted")):
+                    return Check("sqlite-vec", "WARN", "Python sqlite3 확장 로드를 지원하지 않습니다")
+                return Check("sqlite-vec", "WARN", f"확장 로드 확인 실패 ({type(exc).__name__})")
+            try:
+                sqlite_vec.load(conn)
+                version = conn.execute("SELECT vec_version()").fetchone()[0]
+            finally:
+                enable_load_extension(False)
         return Check("sqlite-vec", "PASS", f"확장 로드 가능 ({version})")
     except Exception as exc:  # availability diagnostics must not mutate user state
         return Check("sqlite-vec", "WARN", f"확장 로드 확인 실패 ({type(exc).__name__})")
