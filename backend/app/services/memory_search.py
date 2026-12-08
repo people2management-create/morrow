@@ -60,6 +60,35 @@ def _memory_filter(conn: sqlite3.Connection, memory_ids: list[str], user_id: str
     return {str(row["id"]): dict(row) for row in rows}
 
 
+def _memory_fts_match_ids(
+    conn: sqlite3.Connection,
+    memory_ids: list[str],
+    user_id: str,
+    fts_match: str,
+) -> set[str]:
+    if not memory_ids or not fts_match:
+        return set()
+    marks = ",".join("?" for _ in memory_ids)
+    rows = conn.execute(
+        "SELECT m.id FROM memories_fts "
+        "JOIN memories m ON m.id=memories_fts.memory_id "
+        f"WHERE memories_fts MATCH ? AND m.user_id=? AND m.status='active' AND m.id IN ({marks})",
+        [fts_match, user_id, *memory_ids],
+    ).fetchall()
+    return {str(row["id"]) for row in rows}
+
+
+def _memory_vector_distance_allowed(
+    distance: float,
+    max_distance: float | None,
+    agree_distance: float | None,
+    fts_hit: bool,
+) -> bool:
+    if max_distance is None or distance <= max_distance:
+        return True
+    return bool(fts_hit and agree_distance is not None and distance <= agree_distance)
+
+
 def search_memories(user_id: str, query: str, top_k: int | None = None) -> list[dict[str, Any]]:
     """Hybrid active-memory search using FTS5 and optional sqlite-vec RRF."""
     cleaned = query.strip()
@@ -88,6 +117,11 @@ def search_memories(user_id: str, query: str, top_k: int | None = None) -> list[
                 max_k = min(config.rag_vector_max_k(), vector_count)
                 k = min(max(100, limit * 20), max_k)
                 max_distance = config.memory_vector_max_distance()
+                agree_distance = config.memory_vector_agree_distance()
+                distance_ceiling = max(
+                    max_distance if max_distance is not None else 0.0,
+                    agree_distance if agree_distance is not None else 0.0,
+                ) if max_distance is not None else None
                 while k:
                     candidates = conn.execute(
                         "SELECT memory_id,distance FROM memory_vectors "
@@ -95,19 +129,44 @@ def search_memories(user_id: str, query: str, top_k: int | None = None) -> list[
                         (json.dumps(query_vectors[0], separators=(",", ":")), k),
                     ).fetchall()
                     distance_ceiling_reached = bool(
-                        max_distance is not None
+                        distance_ceiling is not None
                         and candidates
-                        and float(candidates[-1]["distance"]) > max_distance
+                        and float(candidates[-1]["distance"]) > distance_ceiling
                     )
-                    eligible = [
-                        row for row in candidates
-                        if max_distance is None or float(row["distance"]) <= max_distance
+                    eligible_ids = [
+                        str(row["memory_id"])
+                        for row in candidates
+                        if max_distance is None
+                        or float(row["distance"]) <= max_distance
+                        or (
+                            agree_distance is not None
+                            and float(row["distance"]) <= agree_distance
+                        )
                     ]
-                    candidate_ids = [str(row["memory_id"]) for row in eligible]
-                    allowed = _memory_filter(conn, candidate_ids, user_id)
+                    allowed = _memory_filter(conn, eligible_ids, user_id)
+                    agreement_ids = _memory_fts_match_ids(
+                        conn,
+                        [
+                            str(row["memory_id"])
+                            for row in candidates
+                            if max_distance is not None
+                            and float(row["distance"]) > max_distance
+                            and agree_distance is not None
+                            and float(row["distance"]) <= agree_distance
+                        ],
+                        user_id,
+                        fts_match,
+                    )
                     vector_rows = [
                         (str(row["memory_id"]), float(row["distance"]))
-                        for row in eligible if str(row["memory_id"]) in allowed
+                        for row in candidates
+                        if str(row["memory_id"]) in allowed
+                        and _memory_vector_distance_allowed(
+                            float(row["distance"]),
+                            max_distance,
+                            agree_distance,
+                            str(row["memory_id"]) in agreement_ids,
+                        )
                     ]
                     if (
                         len(vector_rows) >= limit
