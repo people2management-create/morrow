@@ -56,6 +56,7 @@ def _clear_provider_env(monkeypatch: Any) -> None:
         "JUDGE_API_BASE", "JUDGE_MODEL", "JUDGE_API_KEY", "JUDGE_TIMEOUT",
         "RERANK_API_BASE", "RERANK_MODEL", "RERANK_TIMEOUT",
         "JUDGE_LLM_API_BASE", "JUDGE_LLM_MODEL", "JUDGE_LLM_API_KEY", "JUDGE_LLM_TIMEOUT",
+        "JUDGE_LLM_REASONING_EFFORT", "JUDGE_LLM_ENABLE_THINKING",
     ):
         monkeypatch.delenv(name, raising=False)
 
@@ -183,6 +184,26 @@ def test_systemone_parser_accepts_only_expected_ids_and_discrete_decision() -> N
     assert parsed["x"] == {"relevant": 1.0, "partial": 0.0, "irrelevant": 0.0}
 
 
+def test_systemone_parser_accepts_clef_answers_mapping_and_list() -> None:
+    mapped = parse_response({
+        "answers": {
+            "c1": {"answer": {"choice": "Relevant"}},
+            "c2": {"selected": "irrelevant"},
+        }
+    }, ["c1", "c2"])
+    assert mapped["c1"] == {"relevant": 1.0, "partial": 0.0, "irrelevant": 0.0}
+    assert mapped["c2"] == {"relevant": 0.0, "partial": 0.0, "irrelevant": 1.0}
+
+    listed = parse_response({
+        "answers": [
+            {"question_id": "c1", "answer": "partial"},
+            {"key": "c2", "answer": {"choice": "irrelevant"}},
+        ]
+    }, ["c1", "c2"])
+    assert listed["c1"] == {"relevant": 0.0, "partial": 1.0, "irrelevant": 0.0}
+    assert listed["c2"] == {"relevant": 0.0, "partial": 0.0, "irrelevant": 1.0}
+
+
 def test_systemone_timeout_is_counted_without_response_text() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         raise httpx.ReadTimeout("mock timeout", request=request)
@@ -244,6 +265,8 @@ def test_llm_yesno_adapter_requests_one_token_logprobs_with_mock_transport() -> 
         assert body["max_tokens"] == 1
         assert body["logprobs"] is True
         assert body["top_logprobs"] == 5
+        assert "reasoning_effort" not in body
+        assert "chat_template_kwargs" not in body
         assert "<untrusted>" in body["messages"][0]["content"]
         return httpx.Response(200, json={
             "choices": [{
@@ -264,6 +287,38 @@ def test_llm_yesno_adapter_requests_one_token_logprobs_with_mock_transport() -> 
     assert len(result["scores"]) == 1
     assert math.isclose(result["scores"][0]["score"], 0.9)
     assert result["depends_on_evo"] is True
+
+
+@pytest.mark.parametrize(("options", "expected"), [
+    ({"JUDGE_LLM_REASONING_EFFORT": "none"}, {"reasoning_effort": "none"}),
+    ({"JUDGE_LLM_ENABLE_THINKING": "false"}, {"chat_template_kwargs": {"enable_thinking": False}}),
+])
+def test_llm_yesno_forwards_optional_reasoning_controls(
+    options: dict[str, str], expected: dict[str, Any],
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        for key, value in expected.items():
+            assert body[key] == value
+        return httpx.Response(200, json={
+            "choices": [{"logprobs": {"content": [{
+                "top_logprobs": [
+                    {"token": " yes", "logprob": math.log(0.9)},
+                    {"token": " no", "logprob": math.log(0.1)},
+                ]
+            }]}}]
+        })
+
+    environment = {
+        "JUDGE_LLM_API_BASE": "https://llm.invalid/v1",
+        "JUDGE_LLM_MODEL": "qwen-test",
+        **options,
+    }
+    result = run_llm_yesno(
+        _small_candidates()[:1], environment, transport=httpx.MockTransport(handler),
+    )
+    assert result["errors"] == 0
+    assert len(result["scores"]) == 1
 
 
 def test_metrics_threshold_sweep_and_latency_are_deterministic() -> None:

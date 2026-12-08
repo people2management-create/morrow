@@ -19,6 +19,17 @@ def _timeout(environment: dict[str, str], key: str, default: float = 1.5) -> flo
     return min(60.0, max(0.1, value))
 
 
+def _optional_bool(environment: dict[str, str], key: str) -> bool | None:
+    value = environment.get(key, "").strip().casefold()
+    if not value:
+        return None
+    if value in {"1", "true", "yes", "on", "enabled"}:
+        return True
+    if value in {"0", "false", "no", "off", "disabled"}:
+        return False
+    raise ValueError(f"{key}는 true/false 값이어야 합니다")
+
+
 def _endpoint(base: str, suffix: str) -> str:
     root = base.rstrip("/")
     return root if root.endswith(suffix) else root + suffix
@@ -66,29 +77,46 @@ def _choice_question() -> dict[str, Any]:
 
 
 def parse_response(payload: dict[str, Any], expected_ids: list[str]) -> dict[str, dict[str, float]]:
-    """Normalize a SystemOne decision response into choice probability maps.
+    """Normalize Clef ``answers`` or compatible decisions into choice maps.
 
-    The real EVO-X2 response has not yet been captured. The accepted contract is
-    intentionally isolated here; adjust only this parser after inspecting a
-    user-provided response sample. CI fixtures exercise the contract below.
+    Values may be keyed by question ID or supplied as a list of ID/answer
+    objects. Keep response-shape handling isolated here; tests use fixtures and
+    do not contact a judge service.
     """
-    raw: Any = payload.get("decisions", payload.get("results"))
+    if not isinstance(payload, dict):
+        raise ValueError("SystemOne 응답이 객체가 아닙니다")
+    raw: Any = None
+    for field in ("answers", "decisions", "results"):
+        if field in payload:
+            raw = payload[field]
+            break
     if isinstance(raw, list):
-        raw = {
-            str(item.get("id", item.get("question_id", item.get("key", "")))): item
-            for item in raw if isinstance(item, dict)
-        }
+        rows: dict[str, Any] = {}
+        for entry in raw:
+            if not isinstance(entry, dict):
+                continue
+            question_id = entry.get(
+                "id", entry.get("question_id", entry.get("questionId", entry.get("key", "")))
+            )
+            if question_id:
+                rows[str(question_id)] = entry.get("answer", entry)
+        raw = rows
     if not isinstance(raw, dict):
-        raise ValueError("SystemOne 응답에 decisions 객체가 없습니다")
+        raise ValueError("SystemOne 응답에 answers/decisions 객체가 없습니다")
     parsed: dict[str, dict[str, float]] = {}
     for question_id in expected_ids:
         item = raw.get(question_id)
         if item is None:
-            raise ValueError(f"SystemOne 응답에 {question_id} 결정이 없습니다")
+            raise ValueError(f"SystemOne 응답에 {question_id} 답이 없습니다")
         if isinstance(item, str):
             item = {"choice": item}
         if not isinstance(item, dict):
-            raise ValueError(f"SystemOne {question_id} 결정 형식이 올바르지 않습니다")
+            raise ValueError(f"SystemOne {question_id} 답 형식이 올바르지 않습니다")
+        for wrapper in ("answer", "decision", "result", "response"):
+            nested = item.get(wrapper)
+            if isinstance(nested, (str, dict)):
+                item = {"choice": nested} if isinstance(nested, str) else nested
+                break
         distribution: Any = None
         for key in ("probabilities", "distribution", "scores"):
             if isinstance(item.get(key), dict):
@@ -116,8 +144,11 @@ def parse_response(payload: dict[str, Any], expected_ids: list[str]) -> dict[str
                 raise ValueError(f"SystemOne {question_id} 확률 합이 0입니다")
             parsed[question_id] = {label: value / total for label, value in values.items()}
             continue
-        selected = item.get("selected", item.get("label", item.get("value", item.get("choice"))))
-        if isinstance(selected, str) and selected in {"relevant", "partial", "irrelevant"}:
+        selected = item.get(
+            "selected", item.get("label", item.get("value", item.get("choice", item.get("answer"))))
+        )
+        if isinstance(selected, str) and selected.strip().casefold() in {"relevant", "partial", "irrelevant"}:
+            selected = selected.strip().casefold()
             parsed[question_id] = {
                 label: 1.0 if label == selected else 0.0
                 for label in ("relevant", "partial", "irrelevant")
@@ -338,6 +369,8 @@ def run_llm_yesno(
     result = _base_result("llm_yesno", "higher", model=model)
     result["depends_on_evo"] = True
     timeout_seconds = _timeout(environment, "JUDGE_LLM_TIMEOUT")
+    reasoning_effort = environment.get("JUDGE_LLM_REASONING_EFFORT", "").strip()
+    enable_thinking = _optional_bool(environment, "JUDGE_LLM_ENABLE_THINKING")
     url = _endpoint(base, "/chat/completions")
     headers = {"Content-Type": "application/json"}
     api_key = environment.get("JUDGE_LLM_API_KEY", "").strip()
@@ -358,6 +391,10 @@ def run_llm_yesno(
                 "top_logprobs": 5,
                 "temperature": 0,
             }
+            if reasoning_effort:
+                body["reasoning_effort"] = reasoning_effort
+            if enable_thinking is not None:
+                body["chat_template_kwargs"] = {"enable_thinking": enable_thinking}
             started = time.perf_counter()
             try:
                 response = client.post(url, headers=headers, json=body)
