@@ -143,7 +143,36 @@ def _backup_before_migration(path: Path, version: int) -> Path | None:
     backup_path = backup_dir / f"{path.stem}.pre-migration-v{version:04d}-{timestamp}{path.suffix or '.sqlite3'}"
     with sqlite3.connect(path) as source, sqlite3.connect(backup_path) as destination:
         source.backup(destination)
+    if backup_path.name.startswith("agent.pre-migration-v") and backup_path.suffix == ".sqlite3":
+        try:
+            _prune_premigration_backups(backup_dir, config.premigration_backup_keep())
+        except Exception:
+            logger.exception("could not prune pre-migration backups; continuing migration")
     return backup_path
+
+
+def _prune_premigration_backups(backup_dir: Path, keep: int) -> None:
+    """Retain the newest agent backups; never touch files outside their exact pattern."""
+    if keep <= 0:
+        return
+    backups = sorted(
+        (
+            candidate
+            for candidate in backup_dir.glob("agent.pre-migration-v*.sqlite3")
+            if candidate.is_file() and not candidate.is_symlink()
+        ),
+        key=lambda candidate: candidate.stat().st_mtime_ns,
+    )
+    for stale_backup in backups[:-keep]:
+        for stale_file in (
+            stale_backup,
+            Path(f"{stale_backup}-wal"),
+            Path(f"{stale_backup}-shm"),
+        ):
+            try:
+                stale_file.unlink(missing_ok=True)
+            except OSError:
+                logger.exception("could not remove pre-migration backup file %s", stale_file.name)
 
 
 def _migration_files() -> list[tuple[int, Path]]:
