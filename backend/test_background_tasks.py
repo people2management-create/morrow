@@ -38,6 +38,7 @@ def make_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setenv("AGENT_MODE", "auto")
     monkeypatch.setenv("OPENAI_API_BASE", "http://fake-model.test/v1")
     monkeypatch.setenv("OPENAI_API_KEY", "fake-test-key")
+    monkeypatch.setenv("BACKGROUND_TASKS_ENABLED", "1")
     monkeypatch.delenv("BACKGROUND_TASKS_INLINE", raising=False)
     monkeypatch.delenv("BACKGROUND_TASK_MAX_ACTIVE", raising=False)
     api.init_db()
@@ -291,7 +292,7 @@ def test_task_api_requires_agent_mode_and_model(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_MODE", "auto")
     monkeypatch.setenv("BACKGROUND_TASKS_ENABLED", "off")
     response = client.post("/api/tasks", headers=headers, json={"prompt": "작업"})
-    assert response.status_code == 503
+    assert response.status_code == 404  # the whole API is hidden while the flag is off
 
 
 # --- agent loop hooks --------------------------------------------------------
@@ -396,9 +397,37 @@ def test_background_tools_drive_the_task_api(tmp_path, monkeypatch):
     assert builtin._run_control_background_task(ctx, {"task_id": task_id, "action": "steer", "message": "  "}).ok is False
 
 
-def test_registry_exposes_background_tools():
+def test_registry_exposes_background_tools(monkeypatch):
+    monkeypatch.setenv("BACKGROUND_TASKS_ENABLED", "1")
     registry = builtin.build_registry()
     for name in ("start_background_task", "check_background_task", "control_background_task"):
         tool = registry.get(name)
         assert tool.risk == "read"
     assert "백그라운드" in registry.get("start_background_task").description
+
+
+def test_background_tasks_are_off_by_default_routes_404_and_tools_hidden(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    headers, _ = signup(client, "tasks-off@example.com")
+    monkeypatch.delenv("BACKGROUND_TASKS_ENABLED", raising=False)
+    assert config.background_tasks_enabled() is False
+    assert client.get("/api/tasks", headers=headers).status_code == 404
+    assert client.post("/api/tasks", headers=headers, json={"prompt": "조사해줘"}).status_code == 404
+    names = set(builtin.build_registry()._tools)
+    assert not names & {"start_background_task", "check_background_task", "control_background_task"}
+
+
+def test_startup_recovery_fails_every_running_task_regardless_of_age(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    _, user_id = signup(client, "tasks-recover@example.com")
+    now = iso_now()
+    with get_db() as conn:
+        conn.execute(
+            "INSERT INTO background_tasks(id,user_id,title,prompt,status,created_at,updated_at) "
+            "VALUES('fresh-running',?,?,?,'running',?,?)",
+            (user_id, "t", "p", now, now),
+        )
+    assert background_tasks.recover_stale_tasks() == 0
+    assert background_tasks.recover_stale_tasks(startup=True) == 1
+    with get_db() as conn:
+        assert conn.execute("SELECT status FROM background_tasks WHERE id='fresh-running'").fetchone()[0] == "failed"

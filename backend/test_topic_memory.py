@@ -43,7 +43,8 @@ def make_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     monkeypatch.setattr(config, "UPLOAD_DIR", tmp_path / "uploads")
     monkeypatch.setattr(config, "GENERATED_DIR", tmp_path / "generated")
     monkeypatch.delenv("EMBEDDINGS_API_BASE", raising=False)
-    monkeypatch.delenv("MEMORY_TOPICS_ENABLED", raising=False)
+    monkeypatch.setenv("MEMORY_TOPICS_ENABLED", "1")
+    monkeypatch.setenv("MEMORY_EPISODE_AUTO_RECORD", "1")
     api.init_db()
     config.UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     return TestClient(api.app)
@@ -452,7 +453,8 @@ def test_memory_graph_tools_search_and_propose_approval(tmp_path, monkeypatch):
     assert any(item["title"] == "항공 확정" for item in list_episodes(user_id))
 
 
-def test_registry_exposes_memory_graph_tools():
+def test_registry_exposes_memory_graph_tools(monkeypatch):
+    monkeypatch.setenv("MEMORY_TOPICS_ENABLED", "1")
     registry = builtin.build_registry()
     assert registry.get("search_memory_topics").risk == "read"
     assert registry.get("search_memory_episodes").risk == "read"
@@ -481,3 +483,21 @@ def test_memory_list_shows_the_topic_name(tmp_path, monkeypatch):
     payload = exported.json()
     assert payload["memory_topics"][0]["name"] == "싱가포르 여행"
     assert "memory_episodes" in payload and "background_tasks" in payload
+
+
+def test_topic_memory_and_auto_episodes_are_off_by_default(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    monkeypatch.delenv("MEMORY_TOPICS_ENABLED", raising=False)
+    monkeypatch.delenv("MEMORY_EPISODE_AUTO_RECORD", raising=False)
+    assert config.memory_topics_enabled() is False
+    assert config.memory_episode_auto_record() is False
+    monkeypatch.setenv("MEMORY_TOPICS_ENABLED", "1")
+    assert config.memory_episode_auto_record() is False
+    monkeypatch.delenv("MEMORY_TOPICS_ENABLED", raising=False)
+    signup = client.post("/api/auth/signup", json={"email": "topics-off@example.com", "password": "correct horse 42!"})
+    if signup.status_code == 200:
+        headers = {"Authorization": "Bearer " + signup.json()["token"]}
+        assert client.get("/api/memory/topics", headers=headers).status_code == 404
+        assert client.get("/api/memory/episodes", headers=headers).status_code == 404
+    names = set(builtin.build_registry()._tools)
+    assert not names & {"search_memory_topics", "search_memory_episodes", "save_topic_memory", "record_memory_episode"}

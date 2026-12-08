@@ -86,7 +86,7 @@ async def lifespan(application: FastAPI):
     schedule_started = start_scheduler()
     from app.services.background_tasks import recover_stale_tasks, resume_queued_tasks
 
-    recover_stale_tasks()
+    recover_stale_tasks(startup=True)
     resumed_tasks = resume_queued_tasks()
     if resumed_tasks:
         logging.getLogger("morrow.background_tasks").info(

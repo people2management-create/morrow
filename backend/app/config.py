@@ -547,8 +547,8 @@ def sqlite_commit_retry_delay_ms() -> int:
 
 # --- async background tasks (long research / multi-step delegation) ---
 def background_tasks_enabled() -> bool:
-    """Background delegation is on by default; every write inside still uses approvals."""
-    return os.getenv("BACKGROUND_TASKS_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}
+    """Background delegation is opt-in (off by default); it spawns worker processes."""
+    return os.getenv("BACKGROUND_TASKS_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def background_task_max_active() -> int:
@@ -571,7 +571,20 @@ def background_task_inline() -> bool:
 
 # --- topic & episode memory ---
 def memory_topics_enabled() -> bool:
-    return os.getenv("MEMORY_TOPICS_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}
+    """Topic/episode memory (endpoints, tools, chat context) is opt-in (off by default)."""
+    return os.getenv("MEMORY_TOPICS_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def memory_episode_auto_record() -> bool:
+    """Record an episode automatically on context compaction; needs MEMORY_TOPICS_ENABLED too."""
+    return memory_topics_enabled() and os.getenv("MEMORY_EPISODE_AUTO_RECORD", "0").strip().lower() in {
+        "1", "true", "yes", "on"
+    }
+
+
+def background_task_max_memory_mb() -> int:
+    """Address-space cap for a worker process where the OS enforces it (0 disables)."""
+    return _bounded_int("BACKGROUND_TASK_MAX_MEMORY_MB", 2048, 0, 65536)
 
 
 def memory_topic_top_k() -> int:

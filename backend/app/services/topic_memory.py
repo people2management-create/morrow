@@ -788,7 +788,7 @@ def episode_from_summary(
     message_ids: list[str],
 ) -> dict[str, Any] | None:
     """Record the summarized message range as an episode; never raise to the caller."""
-    if not config.memory_topics_enabled() or not message_ids:
+    if not config.memory_episode_auto_record() or not message_ids:
         return None
     try:
         with get_db() as conn:

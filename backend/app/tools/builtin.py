@@ -716,41 +716,48 @@ def build_registry(user_id: str | None = None) -> ToolRegistry:
             _schema(SearchMemoriesArgs), "read", _run_search_memories, SearchMemoriesArgs,
         ),
     ]
-    definitions.append(Tool(
-        "start_background_task",
-        "오래 걸리는 조사·다단계 작업을 백그라운드 작업으로 위임합니다. 즉시 작업 ID를 돌려주며, 진행 상황은 check_background_task로 확인하고 control_background_task로 지시·취소할 수 있습니다. 외부 변경은 백그라운드에서도 승인 절차를 거칩니다.",
-        _schema(StartBackgroundTaskArgs), "read", _run_start_background_task, StartBackgroundTaskArgs,
-    ))
-    definitions.append(Tool(
-        "check_background_task",
-        "위임한 백그라운드 작업의 상태와 진행 로그를 확인합니다. task_id를 생략하면 최근 작업 목록을 반환합니다.",
-        _schema(CheckBackgroundTaskArgs), "read", _run_check_background_task, CheckBackgroundTaskArgs,
-    ))
-    definitions.append(Tool(
-        "control_background_task",
-        "실행 중인 백그라운드 작업에 추가 지시를 보내거나(steer) 취소(cancel)합니다.",
-        _schema(ControlBackgroundTaskArgs), "read", _run_control_background_task, ControlBackgroundTaskArgs,
-    ))
-    definitions.append(Tool(
-        "search_memory_topics",
-        "주제별로 누적된 기억(여행·프로젝트·인물 등)을 검색합니다. 주제 요약과 최근 사실을 반환합니다.",
-        _schema(SearchMemoryTopicsArgs), "read", _run_search_memory_topics, SearchMemoryTopicsArgs,
-    ))
-    definitions.append(Tool(
-        "search_memory_episodes",
-        "시간축 에피소드 기억을 키워드와 시간 범위(start_at~end_at)로 검색합니다.",
-        _schema(SearchMemoryEpisodesArgs), "read", _run_search_memory_episodes, SearchMemoryEpisodesArgs,
-    ))
-    definitions.append(Tool(
-        "save_topic_memory",
-        "특정 주제에 사실을 누적 저장하도록 제안합니다. 승인 전에는 저장되지 않습니다.",
-        _schema(SaveTopicMemoryArgs), "write", _approval_only, SaveTopicMemoryArgs, _request_topic_memory,
-    ))
-    definitions.append(Tool(
-        "record_memory_episode",
-        "대화·작업 구간을 시간축 에피소드(제목·요약·시작/종료 시각)로 저장하도록 제안합니다. 승인 전에는 저장되지 않습니다.",
-        _schema(RecordMemoryEpisodeArgs), "write", _approval_only, RecordMemoryEpisodeArgs, _request_memory_episode,
-    ))
+    if config.background_tasks_enabled():
+        definitions.append(Tool(
+            "start_background_task",
+            "오래 걸리는 조사·다단계 작업을 백그라운드 작업으로 위임합니다. 즉시 작업 ID를 돌려주며, 진행 상황은 check_background_task로 확인하고 control_background_task로 지시·취소할 수 있습니다. 외부 변경은 백그라운드에서도 승인 절차를 거칩니다.",
+            _schema(StartBackgroundTaskArgs), "read", _run_start_background_task, StartBackgroundTaskArgs,
+        ))
+    if config.background_tasks_enabled():
+        definitions.append(Tool(
+            "check_background_task",
+            "위임한 백그라운드 작업의 상태와 진행 로그를 확인합니다. task_id를 생략하면 최근 작업 목록을 반환합니다.",
+            _schema(CheckBackgroundTaskArgs), "read", _run_check_background_task, CheckBackgroundTaskArgs,
+        ))
+    if config.background_tasks_enabled():
+        definitions.append(Tool(
+            "control_background_task",
+            "실행 중인 백그라운드 작업에 추가 지시를 보내거나(steer) 취소(cancel)합니다.",
+            _schema(ControlBackgroundTaskArgs), "read", _run_control_background_task, ControlBackgroundTaskArgs,
+        ))
+    if config.memory_topics_enabled():
+        definitions.append(Tool(
+            "search_memory_topics",
+            "주제별로 누적된 기억(여행·프로젝트·인물 등)을 검색합니다. 주제 요약과 최근 사실을 반환합니다.",
+            _schema(SearchMemoryTopicsArgs), "read", _run_search_memory_topics, SearchMemoryTopicsArgs,
+        ))
+    if config.memory_topics_enabled():
+        definitions.append(Tool(
+            "search_memory_episodes",
+            "시간축 에피소드 기억을 키워드와 시간 범위(start_at~end_at)로 검색합니다.",
+            _schema(SearchMemoryEpisodesArgs), "read", _run_search_memory_episodes, SearchMemoryEpisodesArgs,
+        ))
+    if config.memory_topics_enabled():
+        definitions.append(Tool(
+            "save_topic_memory",
+            "특정 주제에 사실을 누적 저장하도록 제안합니다. 승인 전에는 저장되지 않습니다.",
+            _schema(SaveTopicMemoryArgs), "write", _approval_only, SaveTopicMemoryArgs, _request_topic_memory,
+        ))
+    if config.memory_topics_enabled():
+        definitions.append(Tool(
+            "record_memory_episode",
+            "대화·작업 구간을 시간축 에피소드(제목·요약·시작/종료 시각)로 저장하도록 제안합니다. 승인 전에는 저장되지 않습니다.",
+            _schema(RecordMemoryEpisodeArgs), "write", _approval_only, RecordMemoryEpisodeArgs, _request_memory_episode,
+        ))
     definitions.append(Tool(
         "create_schedule",
         "반복 또는 일회 예약 작업을 제안합니다. 반드시 사용자 승인 후에만 저장되며, 반복 작업은 Asia/Seoul 기본 시간대에서 최소 15분 간격으로 설정됩니다.",

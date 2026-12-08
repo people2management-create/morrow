@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.services.topic_memory import (
@@ -26,7 +26,14 @@ from app.services.topic_memory import (
 )
 from app.shared import current_user
 
-router = APIRouter()
+def _require_enabled() -> None:
+    from app import config
+
+    if not config.memory_topics_enabled():
+        raise HTTPException(status_code=404, detail="주제·에피소드 기억 기능이 꺼져 있습니다.")
+
+
+router = APIRouter(dependencies=[Depends(_require_enabled)])
 
 
 class TopicInput(BaseModel):

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.services.background_tasks import (
@@ -17,7 +17,14 @@ from app.services.background_tasks import (
 )
 from app.shared import current_user
 
-router = APIRouter()
+def _require_enabled() -> None:
+    from app import config
+
+    if not config.background_tasks_enabled():
+        raise HTTPException(status_code=404, detail="백그라운드 작업 기능이 꺼져 있습니다.")
+
+
+router = APIRouter(dependencies=[Depends(_require_enabled)])
 
 
 class CreateTaskInput(BaseModel):

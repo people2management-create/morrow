@@ -598,8 +598,10 @@ def _run_task_in_process(task: dict[str, Any]) -> dict[str, Any]:
     receiver, sender = context.Pipe(duplex=False)
     process = context.Process(
         target=_segment_process_entry,
-        args=(task, sender),
+        args=(task, sender, __import__("os").getpid()),
         name=f"background-task-{task_id[:8]}",
+        # Daemonic: terminated when the API process exits normally, never outliving it.
+        daemon=True,
     )
     started = False
     try:
@@ -661,7 +663,38 @@ def _terminate_process(task_id: str) -> None:
             _ACTIVE_PROCESSES.pop(task_id, None)
 
 
-def _segment_process_entry(task: dict[str, Any], result_pipe: Any) -> None:
+def _limit_worker(parent_pid: int) -> None:
+    """Bound the worker: CPU seconds, address space (where enforced), and parent death."""
+    import os
+    import resource
+
+    timeout = config.background_task_timeout_seconds()
+    try:
+        resource.setrlimit(resource.RLIMIT_CPU, (timeout + 5, timeout + 10))
+    except (ValueError, OSError):
+        logger.warning("background worker CPU limit could not be applied")
+    memory_mb = config.background_task_max_memory_mb()
+    if memory_mb > 0:
+        try:
+            limit = memory_mb * 1024 * 1024
+            resource.setrlimit(resource.RLIMIT_AS, (limit, limit))
+        except (ValueError, OSError):
+            pass  # macOS does not enforce RLIMIT_AS; the CPU limit and timeout still apply
+
+    def watch_parent() -> None:
+        # A SIGKILLed API process cannot terminate its children; exit instead of
+        # running on as an orphan that keeps writing for a supervisor that is gone.
+        while True:
+            time.sleep(1.0)
+            if os.getppid() != parent_pid:
+                os._exit(3)
+
+    threading.Thread(target=watch_parent, name="background-task-parent-watch", daemon=True).start()
+
+
+def _segment_process_entry(task: dict[str, Any], result_pipe: Any, parent_pid: int | None = None) -> None:
+    if parent_pid is not None:
+        _limit_worker(parent_pid)
     try:
         result_pipe.send((True, _run_task_segment(task)))
     except BaseException as exc:  # noqa: BLE001 - the child must always answer the parent
@@ -842,11 +875,17 @@ def resume_queued_tasks() -> int:
     return started
 
 
-def recover_stale_tasks() -> int:
-    """Mark segments that died with the process as failed instead of running forever."""
+def recover_stale_tasks(*, startup: bool = False) -> int:
+    """Mark segments that died with the process as failed instead of running forever.
+
+    At startup no supervisor of this process exists yet, so every ``running`` row is
+    stale regardless of age (its worker died with, or exits after, the old process).
+    """
     stale_before = (
         datetime.now(timezone.utc).timestamp() - max(60, config.background_task_timeout_seconds() * 2)
     )
+    if startup:
+        stale_before = datetime.now(timezone.utc).timestamp() + 1
     cutoff = datetime.fromtimestamp(stale_before, timezone.utc).isoformat(timespec="seconds")
     with get_db() as conn:
         rows = conn.execute(
