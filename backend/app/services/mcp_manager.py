@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import errno
 import hashlib
 import json
 import logging
 import os
 import re
 import shlex
+import socket
+import ssl
 import subprocess
 import threading
 from dataclasses import dataclass
@@ -92,6 +95,59 @@ def _row_to_server(row: Any) -> MCPServer:
         transport=str(row["transport"]), command=row["command"], url=row["url"],
         env_encrypted=row["env_encrypted"], enabled=bool(row["enabled"]),
         allowed_tools=tuple(str(x) for x in allowed if isinstance(x, str)), confirmed=bool(row["confirmed"]),
+    )
+
+
+def _exception_tree(error: BaseException) -> list[BaseException]:
+    """Flatten exception groups and chained causes without exposing their text."""
+    pending = [error]
+    found: list[BaseException] = []
+    seen: set[int] = set()
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        found.append(current)
+        if isinstance(current, BaseExceptionGroup):
+            pending.extend(current.exceptions)
+        if current.__cause__ is not None:
+            pending.append(current.__cause__)
+        if current.__context__ is not None:
+            pending.append(current.__context__)
+    return found
+
+
+def _safe_connection_message(error: BaseException) -> str:
+    """Return a fixed Korean message based on failure type, never host or URL text."""
+    import httpx
+
+    errors = _exception_tree(error)
+    if any(isinstance(item, ssl.SSLError) for item in errors):
+        return "MCP 서버 TLS 연결에 실패했습니다."
+    if any(isinstance(item, socket.gaierror) for item in errors):
+        return "MCP 서버 이름 해석에 실패했습니다."
+    if any(
+        isinstance(item, ConnectionRefusedError)
+        or getattr(item, "errno", None) == errno.ECONNREFUSED
+        for item in errors
+    ):
+        return "MCP 서버 연결이 거부되었습니다."
+    if any(
+        isinstance(item, (httpx.ConnectTimeout, TimeoutError))
+        or getattr(item, "errno", None) == errno.ETIMEDOUT
+        for item in errors
+    ):
+        return "MCP 서버 연결 시간이 초과되었습니다."
+    return "MCP 서버에 연결하지 못했습니다."
+
+
+def _is_transport_failure(error: BaseException) -> bool:
+    import httpx
+
+    return any(
+        isinstance(item, (httpx.TransportError, OSError, TimeoutError))
+        for item in _exception_tree(error)
     )
 
 
@@ -193,7 +249,14 @@ class MCPClient:
 
             if not server.url:
                 raise MCPConnectionError("MCP 서버에 연결하지 못했습니다.")
-            return ClientSession, streamablehttp_client(server.url, headers={})
+            call_timeout = config.mcp_call_timeout()
+            return ClientSession, streamablehttp_client(
+                server.url,
+                headers={},
+                timeout=call_timeout,
+                sse_read_timeout=call_timeout,
+                httpx_client_factory=MCPClient._httpx_client_factory,
+            )
 
         if server.transport == "stdio":
             from mcp.client.stdio import StdioServerParameters, stdio_client
@@ -211,6 +274,30 @@ class MCPClient:
             return ClientSession, stdio_client(parameters, errlog=_STDIO_ERRLOG)
 
         raise MCPProtocolError("MCP 전송 방식이 올바르지 않습니다.")
+
+    @staticmethod
+    def _httpx_client_factory(headers: dict[str, str] | None = None,
+                              timeout: Any = None, auth: Any = None) -> Any:
+        import httpx
+
+        if timeout is None:
+            base_timeout = httpx.Timeout(config.mcp_call_timeout())
+        elif isinstance(timeout, httpx.Timeout):
+            base_timeout = timeout
+        else:
+            base_timeout = httpx.Timeout(timeout)
+        bounded_timeout = httpx.Timeout(
+            connect=config.mcp_connect_timeout(),
+            read=base_timeout.read,
+            write=base_timeout.write,
+            pool=base_timeout.pool,
+        )
+        options: dict[str, Any] = {"timeout": bounded_timeout}
+        if headers is not None:
+            options["headers"] = headers
+        if auth is not None:
+            options["auth"] = auth
+        return httpx.AsyncClient(**options)
 
     @staticmethod
     def _model_dict(value: Any) -> dict[str, Any]:
@@ -256,8 +343,12 @@ class MCPClient:
                                 except Exception as exc:
                                     operation_error = exc
                 if setup_error is not None:
-                    raise MCPConnectionError("MCP 서버에 연결하지 못했습니다.") from setup_error
+                    raise MCPConnectionError(_safe_connection_message(setup_error)) from None
                 if operation_error is not None:
+                    if _is_transport_failure(operation_error):
+                        raise MCPConnectionError(
+                            _safe_connection_message(operation_error)
+                        ) from None
                     raise MCPProtocolError("MCP 프로토콜 처리에 실패했습니다.") from operation_error
                 if operation == "list_tools":
                     tools = response.get("tools") if isinstance(response, dict) else getattr(response, "tools", None)
@@ -272,7 +363,7 @@ class MCPClient:
         except Exception as exc:
             if timeout_scope.expired():
                 raise MCPTimeoutError("MCP 요청 시간이 초과되었습니다.") from exc
-            raise MCPConnectionError("MCP 서버에 연결하지 못했습니다.") from exc
+            raise MCPConnectionError(_safe_connection_message(exc)) from None
 
     @classmethod
     def _normalize_call_result(cls, response: Any) -> Any:
@@ -311,7 +402,7 @@ class MCPClient:
         except MCPClientError:
             raise
         except Exception as exc:
-            raise MCPConnectionError("MCP 서버에 연결하지 못했습니다.") from exc
+            raise MCPConnectionError(_safe_connection_message(exc)) from None
 
     def list_tools(self, server: MCPServer) -> list[dict[str, Any]]:
         try:
@@ -319,7 +410,7 @@ class MCPClient:
         except MCPClientError:
             raise
         except Exception as exc:
-            raise MCPConnectionError("MCP 서버에 연결하지 못했습니다.") from exc
+            raise MCPConnectionError(_safe_connection_message(exc)) from None
         if isinstance(connection, tuple) and len(connection) == 2:
             return self._call_sdk(connection, "list_tools")
         if hasattr(connection, "list_tools"):
@@ -332,7 +423,7 @@ class MCPClient:
         except MCPClientError:
             raise
         except Exception as exc:
-            raise MCPConnectionError("MCP 서버에 연결하지 못했습니다.") from exc
+            raise MCPConnectionError(_safe_connection_message(exc)) from None
         if isinstance(connection, tuple) and len(connection) == 2:
             return self._call_sdk(connection, "call_tool", name, arguments)
         if hasattr(connection, "call_tool"):
