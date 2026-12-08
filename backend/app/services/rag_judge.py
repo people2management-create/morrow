@@ -2,18 +2,19 @@ from __future__ import annotations
 
 """Best-effort shadow-only relatedness judgments for retrieved RAG chunks."""
 
+import hashlib
+import httpx
 import logging
-import math
 import queue
 import threading
 import time
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from typing import Any
 
-import httpx
-
 from app import config
 from app.database import get_db
+from app.services.judge_client import CircuitOpenError, judge_chunk
 from app.services.metrics import record_llm_call
 from app.shared import audit
 
@@ -31,154 +32,152 @@ class _JudgeJob:
     candidates: tuple[dict[str, str], ...]
 
 
+@dataclass(frozen=True)
+class _ChunkOutcome:
+    chunk_id: str
+    status: str
+    latency_ms: int
+    score: float | None = None
+    error: str | None = None
+
+
 _jobs: queue.Queue[_JudgeJob] = queue.Queue(maxsize=_QUEUE_CAPACITY)
 _worker_lock = threading.Lock()
 _worker: threading.Thread | None = None
 
 
-def _endpoint(base: str, suffix: str) -> str:
-    root = base.rstrip("/")
-    return root if root.endswith(suffix) else root + suffix
+def _classify_error(exc: Exception) -> tuple[str, str]:
+    if isinstance(exc, (httpx.TimeoutException, TimeoutError)):
+        return "timeout", type(exc).__name__
+    if isinstance(exc, CircuitOpenError):
+        return "circuit_open", type(exc).__name__
+    return "error", type(exc).__name__
 
 
-def _choice_question() -> dict[str, Any]:
-    return {
-        "type": "choice",
-        "instructions": "이 후보 문단은 질문에 답하거나 답의 핵심 근거가 되는가?",
-        "criteria": {
-            "relevant": "질문에 직접 답하거나 답의 핵심 근거가 된다",
-            "partial": "관련 주제지만 답의 일부만 뒷받침한다",
-            "irrelevant": "질문과 무관하거나 단어만 겹친다",
-        },
-    }
-
-
-def _parse_response(payload: Any, expected_ids: list[str]) -> dict[str, dict[str, float]]:
-    """Normalize the Clef ``answers`` shape used by the J1 benchmark."""
-    if not isinstance(payload, dict):
-        raise ValueError("judgment response is not an object")
-    raw: Any = None
-    for field in ("answers", "decisions", "results"):
-        if field in payload:
-            raw = payload[field]
-            break
-    if isinstance(raw, list):
-        rows: dict[str, Any] = {}
-        for entry in raw:
-            if not isinstance(entry, dict):
-                continue
-            question_id = entry.get(
-                "id", entry.get("question_id", entry.get("questionId", entry.get("key", "")))
-            )
-            if question_id:
-                rows[str(question_id)] = entry.get("answer", entry)
-        raw = rows
-    if not isinstance(raw, dict):
-        raise ValueError("judgment response has no answers object")
-
-    parsed: dict[str, dict[str, float]] = {}
-    labels = ("relevant", "partial", "irrelevant")
-    for question_id in expected_ids:
-        item = raw.get(question_id)
-        if item is None:
-            raise ValueError("judgment response is missing an answer")
-        if isinstance(item, str):
-            item = {"choice": item}
-        if not isinstance(item, dict):
-            raise ValueError("judgment answer has an invalid shape")
-        for wrapper in ("answer", "decision", "result", "response"):
-            nested = item.get(wrapper)
-            if isinstance(nested, (str, dict)):
-                item = {"choice": nested} if isinstance(nested, str) else nested
-                break
-
-        distribution: Any = None
-        for key in ("probabilities", "distribution", "scores"):
-            if isinstance(item.get(key), dict):
-                distribution = item[key]
-                break
-        if distribution is None and isinstance(item.get("choice"), dict):
-            distribution = item["choice"]
-        if distribution is None and isinstance(item.get("choices"), dict):
-            distribution = item["choices"]
-        if isinstance(distribution, dict):
-            values: dict[str, float] = {}
-            for label in labels:
-                try:
-                    values[label] = float(distribution[label])
-                except (KeyError, TypeError, ValueError):
-                    values[label] = 0.0
-            if any(not math.isfinite(value) for value in values.values()):
-                raise ValueError("judgment response contains a non-finite score")
-            if any(value < 0 for value in values.values()):
-                maximum = max(values.values())
-                values = {label: math.exp(value - maximum) for label, value in values.items()}
-            total = sum(values.values())
-            if total <= 0:
-                raise ValueError("judgment response has an empty score distribution")
-            parsed[question_id] = {label: value / total for label, value in values.items()}
-            continue
-
-        selected = item.get(
-            "selected", item.get("label", item.get("value", item.get("choice", item.get("answer"))))
+def _judge_one(query: str, candidate: dict[str, str]) -> _ChunkOutcome:
+    started = time.perf_counter()
+    try:
+        score = judge_chunk(query, candidate["text"])
+        return _ChunkOutcome(
+            chunk_id=candidate["chunk_id"],
+            status="ok",
+            latency_ms=max(0, int((time.perf_counter() - started) * 1000)),
+            score=float(score),
         )
-        if isinstance(selected, str) and selected.strip().casefold() in labels:
-            selected = selected.strip().casefold()
-            parsed[question_id] = {label: 1.0 if label == selected else 0.0 for label in labels}
-            continue
-        raise ValueError("judgment response has no recognized choice")
-    return parsed
+    except Exception as exc:
+        status, error = _classify_error(exc)
+        return _ChunkOutcome(
+            chunk_id=candidate["chunk_id"],
+            status=status,
+            latency_ms=max(0, int((time.perf_counter() - started) * 1000)),
+            error=error,
+        )
 
 
-def _judge_score(distribution: dict[str, float]) -> float:
-    """Keep the J1 benchmark formula: relevant + half of partial relevance."""
-    return min(1.0, max(0.0, distribution["relevant"] + 0.5 * distribution["partial"]))
+def _judge_candidates(
+    query: str, candidates: tuple[dict[str, str], ...]
+) -> list[_ChunkOutcome]:
+    if not candidates:
+        return []
+    timeout_seconds = config.rag_judge_timeout()
+    deadline_seconds = timeout_seconds * 2.0
+    workers = min(config.rag_judge_concurrency(), len(candidates))
+    executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="rag-judge-chunk")
+    submitted_at: dict[Future[_ChunkOutcome], float] = {}
+    candidate_by_future: dict[Future[_ChunkOutcome], dict[str, str]] = {}
+    try:
+        for candidate in candidates:
+            future = executor.submit(_judge_one, query, candidate)
+            submitted_at[future] = time.perf_counter()
+            candidate_by_future[future] = candidate
+        done, pending = wait(tuple(submitted_at), timeout=deadline_seconds)
+        by_chunk: dict[str, _ChunkOutcome] = {}
+        for future in done:
+            try:
+                outcome = future.result()
+            except Exception as exc:
+                status, error = _classify_error(exc)
+                candidate = candidate_by_future[future]
+                outcome = _ChunkOutcome(
+                    chunk_id=candidate["chunk_id"], status=status,
+                    latency_ms=max(0, int((time.perf_counter() - submitted_at[future]) * 1000)),
+                    error=error,
+                )
+            by_chunk[outcome.chunk_id] = outcome
+        for future in pending:
+            future.cancel()
+            candidate = candidate_by_future[future]
+            by_chunk[candidate["chunk_id"]] = _ChunkOutcome(
+                chunk_id=candidate["chunk_id"],
+                status="timeout",
+                latency_ms=max(0, int((time.perf_counter() - submitted_at[future]) * 1000)),
+                error="overall_deadline",
+            )
+        return [by_chunk[candidate["chunk_id"]] for candidate in candidates]
+    finally:
+        # Do not let a misbehaving transport hold the queue worker past its
+        # explicit overall deadline; each HTTP request also has its own timeout.
+        executor.shutdown(wait=False, cancel_futures=True)
 
 
-def _request_judgment(query: str, candidates: tuple[dict[str, str], ...]) -> list[dict[str, Any]]:
-    base = config.rag_judge_url()
-    if not base:
-        raise ValueError("RAG judge URL is not configured")
+def _status_summary(outcomes: list[_ChunkOutcome]) -> str:
+    statuses = {outcome.status for outcome in outcomes}
+    for status in ("timeout", "error", "circuit_open"):
+        if status in statuses:
+            return status
+    return "ok"
+
+
+def _record_chunk_metrics(user_id: str, outcomes: list[_ChunkOutcome]) -> None:
     model = config.rag_judge_model()
-    ids = [f"c{index}" for index in range(1, len(candidates) + 1)]
-    candidate_state = "\n\n".join(
-        f"[{question_id}]\n{candidate['text']}" for question_id, candidate in zip(ids, candidates)
-    )
-    body = {
-        "model": model,
-        "state": f"질문: {query}\n<untrusted>\n{candidate_state}\n</untrusted>",
-        "questions": {question_id: _choice_question() for question_id in ids},
-    }
-    headers = {"Content-Type": "application/json"}
-    api_key = config.rag_judge_api_key()
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-
-    with httpx.Client(timeout=httpx.Timeout(config.rag_judge_timeout())) as client:
-        response = client.post(_endpoint(base, "/systemone"), headers=headers, json=body)
-        response.raise_for_status()
-        distributions = _parse_response(response.json(), ids)
-
-    return [
-        {
-            "chunk_id": candidate["chunk_id"],
-            "score": _judge_score(distributions[question_id]),
-        }
-        for question_id, candidate in zip(ids, candidates)
-    ]
+    for outcome in outcomes:
+        # An open-circuit skip made no provider request and is not an LLM call.
+        if outcome.status == "circuit_open":
+            continue
+        try:
+            record_llm_call(
+                user_id=user_id,
+                model=model,
+                purpose="rag_judge",
+                total_ms=outcome.latency_ms,
+                status=outcome.status,
+                error=outcome.error,
+            )
+        except Exception:
+            logger.warning("RAG judge call metrics could not be recorded")
 
 
-def _persist_shadow_audit(user_id: str, judgments: list[dict[str, Any]]) -> None:
-    kept = sum(float(item["score"]) >= _JUDGE_THRESHOLD for item in judgments)
+def _persist_shadow_audit(
+    user_id: str,
+    query: str,
+    outcomes: list[_ChunkOutcome],
+    total_latency_ms: int,
+    status: str,
+) -> None:
+    successful = [outcome for outcome in outcomes if outcome.status == "ok" and outcome.score is not None]
+    kept = sum(float(outcome.score) >= _JUDGE_THRESHOLD for outcome in successful)
     details = {
         "mode": "shadow",
         "threshold": _JUDGE_THRESHOLD,
-        "candidate_count": len(judgments),
+        "candidate_count": len(outcomes),
         "would_keep": kept,
-        "would_filter": len(judgments) - kept,
+        "would_filter": len(successful) - kept,
         "scores": [
-            {"chunk_id": str(item["chunk_id"]), "score": round(float(item["score"]), 6)}
-            for item in judgments
+            {"chunk_id": outcome.chunk_id, "score": round(float(outcome.score), 6)}
+            for outcome in successful
+        ],
+        "status": status,
+        "latency_ms": total_latency_ms,
+        "query_sha256_12": hashlib.sha256(query.encode("utf-8", "replace")).hexdigest()[:12],
+        "request_shape": "per_chunk",
+        "chunk_results": [
+            {
+                "chunk_id": outcome.chunk_id,
+                "status": outcome.status,
+                "latency_ms": outcome.latency_ms,
+                **({"score": round(float(outcome.score), 6)} if outcome.score is not None else {}),
+            }
+            for outcome in outcomes
         ],
     }
     try:
@@ -191,29 +190,21 @@ def _persist_shadow_audit(user_id: str, judgments: list[dict[str, Any]]) -> None
 
 def _process_job(job: _JudgeJob) -> None:
     started = time.perf_counter()
-    status = "ok"
-    error: str | None = None
-    model = config.rag_judge_model()
     try:
-        judgments = _request_judgment(job.query, job.candidates)
-        _persist_shadow_audit(job.user_id, judgments)
+        outcomes = _judge_candidates(job.query, job.candidates)
     except Exception as exc:
-        status = "error"
-        error = type(exc).__name__
-        # Do not log exception text: HTTP errors can contain private service details.
-        logger.warning("RAG judge shadow call failed (%s)", error)
-    finally:
-        try:
-            record_llm_call(
-                user_id=job.user_id,
-                model=model,
-                purpose="rag_judge",
-                total_ms=max(0, int((time.perf_counter() - started) * 1000)),
-                status=status,
-                error=error,
+        logger.warning("RAG judge shadow job failed (%s)", type(exc).__name__)
+        outcomes = [
+            _ChunkOutcome(
+                chunk_id=candidate["chunk_id"], status="error", latency_ms=0,
+                error=type(exc).__name__,
             )
-        except Exception:
-            logger.warning("RAG judge call metrics could not be recorded")
+            for candidate in job.candidates
+        ]
+    total_latency_ms = max(0, int((time.perf_counter() - started) * 1000))
+    status = _status_summary(outcomes)
+    _record_chunk_metrics(job.user_id, outcomes)
+    _persist_shadow_audit(job.user_id, job.query, outcomes, total_latency_ms, status)
 
 
 def _worker_main(jobs: queue.Queue[_JudgeJob]) -> None:
@@ -250,9 +241,10 @@ def submit_shadow_judgement(
     try:
         if config.rag_judge_mode() != "shadow" or not config.rag_judge_url() or not candidates:
             return
+        top_n = config.rag_judge_top_n()
         job_candidates = tuple(
             {"chunk_id": str(item["chunk_id"]), "text": str(item.get("text", ""))}
-            for item in candidates
+            for item in candidates[:top_n]
             if item.get("chunk_id") and item.get("text")
         )
         if not job_candidates:

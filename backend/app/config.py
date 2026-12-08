@@ -492,3 +492,13 @@ def rag_judge_api_key() -> str | None:
 
 def rag_judge_timeout() -> float:
     return _bounded_float("RAG_JUDGE_TIMEOUT", 5.0, 0.1, 30.0)
+
+
+def rag_judge_top_n() -> int:
+    """Use the existing RAG top-k as the judge candidate cap; add no new env."""
+    return rag_top_k()
+
+
+def rag_judge_concurrency() -> int:
+    """Bound per-chunk calls; default to the effective judge candidate cap."""
+    return _bounded_int("RAG_JUDGE_CONCURRENCY", rag_judge_top_n(), 1, 20)

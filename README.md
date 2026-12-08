@@ -270,6 +270,10 @@ export GOOGLE_TOKEN_ENCRYPTION_KEY="$(.venv/bin/python -c 'from cryptography.fer
 
 판단은 결과를 기록할 뿐 검색 결과를 걸러내거나 순서를 바꾸지 않습니다. `RAG_JUDGE_MODE=enforce`를 설정해도 `shadow`로 낮춰 처리합니다. 큐가 가득 차거나 판단 서비스·응답 처리·감사 기록이 실패해도 사용자 요청은 기다리지 않고 기존 검색 결과를 그대로 받습니다. 로그와 감사 기록에는 원문 질문·청크 텍스트·서비스 주소 대신 호출 시간, 점수와 청크 ID 같은 요약만 남깁니다. 임계값은 J1 벤치마크 기준 `0.5`이며 결과에는 적용되지 않습니다.
 
+#### Wave 6 J3-perchunk — 청크별 병렬 판단(shadow 전용)
+
+검색 결과 상위 `RAG_TOP_K`개까지를 **청크당 요청 하나씩** 판단하고, bounded thread pool로 병렬 처리합니다. 동시성은 `RAG_JUDGE_CONCURRENCY`(기본값은 `RAG_TOP_K`, 범위 1–20)로 제한합니다. 각 HTTP 요청은 `RAG_JUDGE_TIMEOUT`(기본 5초)을 따르고, 한 검색의 전체 판단 작업은 그 두 배를 넘기지 않습니다. 서킷은 연속 3회 요청 실패 뒤 60초 동안 열리며, 만료 후 한 요청만 시험합니다. `GET /api/health`의 `rag_judge.circuit`은 `closed`, `open`, `half_open` 중 하나입니다. 감사 기록은 기존 `rag.judge.shadow` 액션과 요약 점수를 유지하면서 전체 상태·지연·질의 SHA-256 앞 12자·`request_shape=per_chunk` 및 청크별 상태를 추가합니다. 질의·답변·청크 원문과 서비스 주소는 기록하지 않으며, 응답과 검색 결과는 계속 불변입니다.
+
 ### Memory 2.0 (G1)
 
 채팅은 질문과 관련된 활성 기억을 최대 `MEMORY_TOP_K`개(기본 5개)만 문맥에 넣습니다. FTS5와 선택적 벡터 검색을 RRF로 결합하며, 검색 결과가 없을 때 최근 활성 기억 폴백은 기본적으로 꺼져 있습니다(`MEMORY_FALLBACK_RECENT=0`, 범위 0–100). 임베딩이 꺼져 FTS5만 사용하는 환경에서는 검색 결과가 비기 쉬우므로, 최근 기억 폴백이 필요하면 `MEMORY_FALLBACK_RECENT=3`–`5`를 고려하세요. `proposed`와 `archived` 상태의 기억은 채팅 주입과 읽기 도구 검색에서 제외됩니다. 임베딩 endpoint가 없거나 서킷이 열려 있으면 외부 호출 없이 FTS5를 사용합니다. 누락된 활성 기억 벡터는 `MEMORY_BACKFILL_LIMIT`(기본 200개)씩 채웁니다.
