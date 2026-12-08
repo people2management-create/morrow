@@ -545,6 +545,47 @@ def sqlite_commit_retry_delay_ms() -> int:
     return _bounded_int("SQLITE_COMMIT_RETRY_DELAY_MS", 50, 1, 2000)
 
 
+# --- async background tasks (long research / multi-step delegation) ---
+def background_tasks_enabled() -> bool:
+    """Background delegation is on by default; every write inside still uses approvals."""
+    return os.getenv("BACKGROUND_TASKS_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def background_task_max_active() -> int:
+    """How many queued/running/waiting tasks one user may hold at once."""
+    return _bounded_int("BACKGROUND_TASK_MAX_ACTIVE", 3, 1, 20)
+
+
+def background_task_max_per_day() -> int:
+    return _bounded_int("BACKGROUND_TASK_MAX_PER_DAY", 20, 1, 200)
+
+
+def background_task_timeout_seconds() -> int:
+    return _bounded_int("BACKGROUND_TASK_TIMEOUT_SECONDS", 300, 10, 3600)
+
+
+def background_task_inline() -> bool:
+    """Run task segments in the API process instead of a killable child process."""
+    return os.getenv("BACKGROUND_TASKS_INLINE", "0").strip().lower() in {"1", "true", "yes", "on"}
+
+
+# --- topic & episode memory ---
+def memory_topics_enabled() -> bool:
+    return os.getenv("MEMORY_TOPICS_ENABLED", "1").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def memory_topic_top_k() -> int:
+    return _bounded_int("MEMORY_TOPIC_TOP_K", 3, 1, 10)
+
+
+def memory_episode_top_k() -> int:
+    return _bounded_int("MEMORY_EPISODE_TOP_K", 3, 1, 10)
+
+
+def memory_episode_body_max_chars() -> int:
+    return _bounded_int("MEMORY_EPISODE_BODY_MAX_CHARS", 20000, 500, 100000)
+
+
 # --- Track J3: RAG relatedness judge (shadow-only) ---
 def rag_judge_mode() -> str:
     """J3 never enforces judgments; an enforce request is downgraded to shadow."""

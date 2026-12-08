@@ -382,8 +382,104 @@ def _schedule_create_handler(conn: sqlite3.Connection, row: sqlite3.Row, user: d
         response={"id": row["id"], "status": "approved", "result": result, "idempotent_replay": False},
     )
 
+def _topic_memory_handler(conn: sqlite3.Connection, row: sqlite3.Row, user: dict[str, Any]) -> ApprovalExecution:
+    """Merge one approved fact into a topic (#5) without leaving the caller's transaction."""
+    payload = json.loads(row["payload_json"])
+    from app.services.topic_memory import _add_fact, _upsert_topic
+
+    topic = _upsert_topic(
+        conn,
+        str(user["id"]),
+        str(payload.get("topic", "")),
+        summary=str(payload.get("summary") or "") or None,
+        source="AI 제안",
+    )
+    fact = _add_fact(
+        conn,
+        str(user["id"]),
+        str(topic["id"]),
+        str(payload.get("content", "")),
+        source="AI 제안 (사용자 승인)",
+    )
+    result = {
+        "topic_id": topic["id"],
+        "topic": topic["name"],
+        "fact_id": fact["id"],
+        "message": "승인한 기억을 주제에 누적했습니다.",
+    }
+    now = iso_now()
+    conn.execute(
+        "UPDATE approvals SET status='approved',result_json=?,updated_at=? WHERE id=?",
+        (json.dumps(result, ensure_ascii=False), now, row["id"]),
+    )
+    audit(
+        conn,
+        str(user["id"]),
+        "approval.executed",
+        {
+            "approval_id": row["id"],
+            "kind": row["kind"],
+            "topic_id": topic["id"],
+            "tool_call_id": row["tool_call_id"],
+        },
+    )
+    return ApprovalExecution(
+        response={"id": row["id"], "status": "approved", "result": result, "idempotent_replay": False},
+    )
+
+
+def _episode_memory_handler(conn: sqlite3.Connection, row: sqlite3.Row, user: dict[str, Any]) -> ApprovalExecution:
+    """Store an approved time-axis episode (#5)."""
+    from app.services.topic_memory import _insert_episode
+
+    payload = json.loads(row["payload_json"])
+    started_at = datetime.fromisoformat(str(payload["started_at"]).replace("Z", "+00:00"))
+    ended_at = datetime.fromisoformat(str(payload["ended_at"]).replace("Z", "+00:00"))
+    if started_at.tzinfo is None or ended_at.tzinfo is None:
+        raise HTTPException(status_code=400, detail="에피소드 시각에는 시간대 정보가 필요합니다.")
+    started_text = started_at.astimezone(timezone.utc).isoformat(timespec="seconds")
+    ended_text = ended_at.astimezone(timezone.utc).isoformat(timespec="seconds")
+    if ended_text < started_text:
+        raise HTTPException(status_code=400, detail="에피소드 종료 시각은 시작 시각보다 빠를 수 없습니다.")
+    topic_id = None
+    if payload.get("topic"):
+        from app.services.topic_memory import _upsert_topic
+
+        topic_id = str(_upsert_topic(conn, str(user["id"]), str(payload["topic"]), source="AI 제안")["id"])
+    episode_id = _insert_episode(
+        conn,
+        str(user["id"]),
+        title=str(payload.get("title", ""))[:160],
+        tldr=str(payload.get("tldr", ""))[:2000],
+        body=str(payload.get("body", ""))[: config.memory_episode_body_max_chars()],
+        started_at=started_text,
+        ended_at=ended_text,
+        conversation_id=payload.get("conversation_id"),
+        topic_id=topic_id,
+        message_count=0,
+        source="AI 제안 (사용자 승인)",
+    )
+    result = {"episode_id": episode_id, "message": "승인한 에피소드를 기억에 저장했습니다."}
+    now = iso_now()
+    conn.execute(
+        "UPDATE approvals SET status='approved',result_json=?,updated_at=? WHERE id=?",
+        (json.dumps(result, ensure_ascii=False), now, row["id"]),
+    )
+    audit(
+        conn,
+        str(user["id"]),
+        "approval.executed",
+        {"approval_id": row["id"], "kind": row["kind"], "episode_id": episode_id, "tool_call_id": row["tool_call_id"]},
+    )
+    return ApprovalExecution(
+        response={"id": row["id"], "status": "approved", "result": result, "idempotent_replay": False},
+    )
+
+
 APPROVAL_HANDLERS = ApprovalHandlerRegistry()
 APPROVAL_HANDLERS.register("memory.propose", _memory_proposal_handler)
+APPROVAL_HANDLERS.register("memory.topic", _topic_memory_handler)
+APPROVAL_HANDLERS.register("memory.episode", _episode_memory_handler)
 APPROVAL_HANDLERS.register("image.generate", _image_generation_handler)
 APPROVAL_HANDLERS.register("calendar.create", _calendar_create_handler)
 APPROVAL_HANDLERS.register("code.run", _code_run_handler)
