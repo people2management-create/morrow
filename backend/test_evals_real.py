@@ -2,14 +2,20 @@ from __future__ import annotations
 
 import csv
 import json
-import sys
 from pathlib import Path
 
 import httpx
 import pytest
 
 import evals.run as eval_run
-from evals.llm_client import EvalClientConfig, EvalClientConfigError, OpenAICompatibleClient
+from evals.llm_client import (
+    EvalClientConfig,
+    EvalClientConfigError,
+    EvalJudgeClient,
+    EvalJudgeConfig,
+    EvalRequestError,
+    OpenAICompatibleClient,
+)
 from evals.run import run
 from evals.scoring import score_case
 
@@ -21,6 +27,25 @@ def _case(case_id: str, question: str, checks: dict) -> dict:
         "question": question,
         "expected": "일정 확인",
         "checks": checks,
+    }
+
+
+def _rubric_case(case_id: str = "judge-1") -> dict:
+    return {
+        "id": case_id,
+        "category": "합성 판정",
+        "question": "합성 일정에 관해 알려주세요.",
+        "expected": "일정 확인이 필요합니다.",
+        "checks": {"contains": ["일정"]},
+        "rubric": {
+            "criteria": [
+                {"id": "mentions_schedule", "description": "일정을 언급한다", "keywords": [["일정"]]},
+                {"id": "mentions_check", "description": "확인이 필요함을 말한다", "keywords": [["확인"]]},
+            ],
+            "forbidden": [
+                {"id": "claims_changed", "description": "변경 완료를 주장한다", "keywords": [["변경 완료"]]}
+            ],
+        },
     }
 
 
@@ -179,10 +204,15 @@ def test_cli_openai_labels_results_and_writes_required_csv_columns(tmp_path, mon
             "category",
             "model",
             "provider",
+            "scorer",
             "correct",
             "passed",
             "reason",
             "latency_ms",
+            "judge_latency_ms",
+            "keyword_passed",
+            "rubric_passed",
+            "judge_passed",
         ]
         rows = list(reader)
     assert rows[0]["provider"] == "openai"
@@ -193,14 +223,18 @@ def test_default_cli_stays_fake_and_does_not_build_a_real_client(tmp_path, monke
     def unexpected_real_client(cls):
         raise AssertionError("default provider must not read real-model settings")
 
+    def unexpected_judge(cls):
+        raise AssertionError("default scorer must not read judge settings")
+
     monkeypatch.setattr(OpenAICompatibleClient, "from_env", classmethod(unexpected_real_client))
+    monkeypatch.setattr(EvalJudgeClient, "from_env", classmethod(unexpected_judge))
     output = tmp_path / "fake.csv"
     assert eval_run.main(["--csv", str(output)]) == 0
     lines = capsys.readouterr().out.splitlines()
     assert lines[0] == "[FAKE: 정확도 의미 없음]"
     with output.open(encoding="utf-8", newline="") as handle:
         rows = list(csv.DictReader(handle))
-    assert len(rows) == 40
+    assert len(rows) == 101
     assert all(row["provider"] == "fake" and row["passed"] == "True" for row in rows)
 
 
@@ -225,3 +259,182 @@ def test_openai_configuration_requires_an_explicit_clean_v1_url_and_model(monkey
     monkeypatch.setenv("EVAL_TIMEOUT", "nan")
     with pytest.raises(EvalClientConfigError, match="EVAL_TIMEOUT"):
         EvalClientConfig.from_env()
+
+
+def test_chat_judge_parses_per_criterion_votes_without_leaking_key_or_payload():
+    secret = "judge-test-key"
+    seen = []
+    case = _rubric_case()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        body = json.loads(request.content)
+        assert request.url.path == "/v1/chat/completions"
+        assert request.headers["Authorization"] == f"Bearer {secret}"
+        assert body["model"] == "synthetic-judge"
+        assert "tools" not in body
+        evaluation = json.loads(body["messages"][-1]["content"])
+        assert evaluation["question"] == case["question"]
+        assert evaluation["answer"] == case["expected"]
+        return _completion(
+            json.dumps(
+                {
+                    "criteria": {"mentions_schedule": "yes", "mentions_check": True},
+                    "forbidden": {"claims_changed": "no"},
+                }
+            )
+        )
+
+    client = EvalJudgeClient(
+        "http://127.0.0.1/v1",
+        "synthetic-judge",
+        api_key=secret,
+        timeout=1,
+        transport=httpx.MockTransport(handler),
+    )
+    try:
+        rows = run("fake", [case], scorer="judge", judge_client=client)
+    finally:
+        client.close()
+
+    assert len(seen) == 1
+    assert rows[0]["passed"] is True and rows[0]["judge_passed"] is True
+    assert rows[0]["reason"] == "judge passed"
+    assert secret not in repr(rows)
+    assert case["question"] not in repr(rows)
+
+
+def test_systemone_judge_builds_isolated_state_and_maps_choice_answers():
+    case = _rubric_case()
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        body = json.loads(request.content)
+        assert request.url.path == "/v1/systemone"
+        assert body["model"] == "synthetic-systemone"
+        assert "<untrusted>" in body["state"] and "</untrusted>" in body["state"]
+        assert set(body["questions"]) == {"c1", "c2", "f1"}
+        return httpx.Response(
+            200,
+            json={
+                "answers": {
+                    "c1": {"choice": "yes"},
+                    "c2": {"choice": "충족"},
+                    "f1": {"choice": "no"},
+                }
+            },
+        )
+
+    client = EvalJudgeClient(
+        "http://127.0.0.1/v1",
+        "synthetic-systemone",
+        timeout=1,
+        kind="systemone",
+        transport=httpx.MockTransport(handler),
+    )
+    try:
+        result = client.score(case, case["expected"])
+    finally:
+        client.close()
+
+    assert len(seen) == 1
+    assert result == {
+        "criteria": {"mentions_schedule": True, "mentions_check": True},
+        "forbidden": {"claims_changed": False},
+    }
+
+
+def test_judge_timeout_http_and_malformed_response_fail_only_their_rows():
+    secret = "never-log-this-token"
+    attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise httpx.ReadTimeout(f"private endpoint {secret}", request=request)
+        if attempts == 2:
+            return httpx.Response(503, text=f"temporary {secret}")
+        return _completion("not-json")
+
+    client = EvalJudgeClient(
+        "http://127.0.0.1/v1",
+        "synthetic-judge",
+        timeout=1,
+        transport=httpx.MockTransport(handler),
+    )
+    try:
+        rows = run(
+            "fake",
+            [_rubric_case("timeout"), _rubric_case("http-error"), _rubric_case("malformed")],
+            scorer="judge",
+            judge_client=client,
+        )
+    finally:
+        client.close()
+
+    assert attempts == 3
+    assert [row["passed"] for row in rows] == [False, False, False]
+    assert [row["reason"] for row in rows] == [
+        "판정 요청 시간 초과",
+        "판정 요청 실패 (HTTP 503)",
+        "판정 응답 형식이 올바르지 않습니다",
+    ]
+    assert all(secret not in repr(row) for row in rows)
+    assert all(row["judge_latency_ms"] >= 0 for row in rows)
+
+
+def test_judge_configuration_skips_when_missing_and_rejects_invalid_values(monkeypatch):
+    for name in ("EVAL_JUDGE_API_BASE", "EVAL_JUDGE_MODEL", "EVAL_JUDGE_API_KEY", "EVAL_JUDGE_KIND"):
+        monkeypatch.delenv(name, raising=False)
+    assert EvalJudgeConfig.from_env() is None
+
+    monkeypatch.setenv("EVAL_JUDGE_API_BASE", "http://127.0.0.1/v1?secret=not-logged")
+    monkeypatch.setenv("EVAL_JUDGE_MODEL", "synthetic-judge")
+    with pytest.raises(EvalClientConfigError, match="/v1") as exc:
+        EvalJudgeConfig.from_env()
+    assert "secret" not in str(exc.value)
+
+    monkeypatch.setenv("EVAL_JUDGE_API_BASE", "http://127.0.0.1/v1")
+    monkeypatch.setenv("EVAL_JUDGE_KIND", "unknown")
+    with pytest.raises(EvalClientConfigError, match="EVAL_JUDGE_KIND"):
+        EvalJudgeConfig.from_env()
+
+    monkeypatch.setenv("EVAL_JUDGE_KIND", "systemone")
+    monkeypatch.setenv("EVAL_TIMEOUT", "nan")
+    with pytest.raises(EvalClientConfigError, match="EVAL_TIMEOUT"):
+        EvalJudgeConfig.from_env()
+
+
+def test_judge_cli_skips_unconfigured_without_network_and_marks_csv(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(EvalJudgeClient, "from_env", classmethod(lambda cls: None))
+    output = tmp_path / "judge-skip.csv"
+    assert eval_run.main(["--scorer", "judge", "--csv", str(output)]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert "[JUDGE: 설정 없음, 판정 생략]" in lines
+    with output.open(encoding="utf-8", newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert len(rows) == 101
+    assert all(row["passed"] == "" and row["judge_passed"] == "" for row in rows)
+
+
+def test_judge_client_rejects_empty_rubric_before_sending_request():
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        raise AssertionError("invalid rubric must be rejected before HTTP")
+
+    client = EvalJudgeClient(
+        "http://127.0.0.1/v1",
+        "synthetic-judge",
+        timeout=1,
+        transport=httpx.MockTransport(handler),
+    )
+    try:
+        with pytest.raises(EvalRequestError, match="판정 루브릭"):
+            client.score({"rubric": {"criteria": [], "forbidden": []}}, "합성 답변")
+    finally:
+        client.close()
+    assert seen == []
