@@ -72,6 +72,33 @@ def summarize_messages(
     return answer.strip()[:SUMMARY_MAX_CHARS]
 
 
+def _record_episode(
+    conversation_id: str,
+    user_id: str,
+    messages: list[dict[str, Any]],
+    summary: str,
+    *,
+    title: str = "",
+) -> None:
+    """Keep the summarized range on the memory time axis; never raise to the caller."""
+    message_ids = [str(message.get("id") or "") for message in messages]
+    message_ids = [message_id for message_id in message_ids if message_id]
+    if not message_ids:
+        return
+    try:
+        from app.services.topic_memory import episode_from_summary
+
+        episode_from_summary(
+            user_id,
+            conversation_id,
+            title=title,
+            summary=summary,
+            message_ids=message_ids,
+        )
+    except Exception:
+        return
+
+
 def _store_summary(
     conversation_id: str,
     user_id: str,
@@ -124,6 +151,7 @@ def compact_context_messages(
         _store_summary(conversation_id, user_id, cutoff, new_summary)
     except Exception:
         return messages
+    _record_episode(conversation_id, user_id, dropped, new_summary)
     remaining = history_rows[dropped_count:]
     compacted, _, _ = fit_context_messages(
         system_content, remaining, latest_content, new_summary, max_tokens=maximum
@@ -140,7 +168,8 @@ def compact_conversation(
     """Manually summarize older messages while preserving the newest messages."""
     keep_recent = max(1, min(40, int(keep_recent)))
     with get_db() as conn:
-        owned_conversation(conn, conversation_id, user_id)
+        conversation_row = owned_conversation(conn, conversation_id, user_id)
+        conversation_title = str(conversation_row["title"] or "")
         summary_row = conn.execute(
             "SELECT upto_message_id,text FROM conversation_summaries WHERE conversation_id=?",
             (conversation_id,),
@@ -174,6 +203,7 @@ def compact_conversation(
         _store_summary(conversation_id, user_id, cutoff, summary)
     except Exception:
         return {"status": "unavailable", "summarized_messages": 0, "upto_message_id": upto}
+    _record_episode(conversation_id, user_id, older, summary, title=conversation_title)
     return {"status": "compacted", "summarized_messages": len(older), "upto_message_id": cutoff}
 
 

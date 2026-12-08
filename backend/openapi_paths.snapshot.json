@@ -159,6 +159,36 @@
   "/api/memories/{memory_id}/reject": [
     "post"
   ],
+  "/api/memory/episodes": [
+    "get",
+    "post"
+  ],
+  "/api/memory/episodes/{episode_id}": [
+    "delete",
+    "get",
+    "patch"
+  ],
+  "/api/memory/topics": [
+    "get",
+    "post"
+  ],
+  "/api/memory/topics/remember": [
+    "post"
+  ],
+  "/api/memory/topics/search": [
+    "get"
+  ],
+  "/api/memory/topics/{topic_id}": [
+    "delete",
+    "get",
+    "patch"
+  ],
+  "/api/memory/topics/{topic_id}/facts": [
+    "post"
+  ],
+  "/api/memory/topics/{topic_id}/facts/{fact_id}": [
+    "delete"
+  ],
   "/api/notifications": [
     "get"
   ],
@@ -190,6 +220,22 @@
     "get"
   ],
   "/api/search/documents": [
+    "post"
+  ],
+  "/api/tasks": [
+    "get",
+    "post"
+  ],
+  "/api/tasks/{task_id}": [
+    "get"
+  ],
+  "/api/tasks/{task_id}/cancel": [
+    "post"
+  ],
+  "/api/tasks/{task_id}/events": [
+    "get"
+  ],
+  "/api/tasks/{task_id}/steer": [
     "post"
   ]
 }
