@@ -12,7 +12,7 @@
 
 - **채팅과 기록** — 대화별 메시지 기록, `POST /api/chat/stream` SSE(`meta` / `delta` / `clear` / `done`, 에이전트 모드에서는 `tool_call` / `tool_result` / `approval_required`). 비스트리밍 `POST /api/chat/send`도 유지합니다. 어시스턴트 답변의 Markdown 표를 렌더링합니다.
 - **대화 컨텍스트 압축 (P1-6)** — `CONTEXT_MAX_TOKENS>0`일 때 오래된 대화를 요약해 예산 안에 맞춥니다. 기본 `0`은 최근 12개 메시지 유지(기존 동작).
-- **웹 검색** — 기본 `SEARCH_PROVIDER=searxng,duckduckgo`로 동시에 조회하고 URL 기준으로 합칩니다. `AGENT_MODE=off`에서는 “검색”, “찾아”, “최신”, “출처” 같은 키워드가 있을 때 검색합니다. 출처 카드와 `[n]` 인용.
+- **웹 검색·웹 페이지 읽기 (#93)** — `SEARCH_PROVIDER` 쉼표 목록(기본 `searxng,duckduckgo`, `jina` 추가 가능)을 동시에 조회하고 URL 기준으로 합칩니다. 결과가 모두 비었을 때만 `SEARCH_FALLBACK_PROVIDER`를 조회하며, 운영은 DuckDuckGo를 이 폴백으로만 씁니다. SearXNG는 `SEARXNG_ENGINES`·`SEARXNG_CATEGORIES`를 그대로 전달합니다. `WEB_READ_ENABLED=1`(기본 `0`, 운영은 켬)이면 읽기 전용 도구 `read_web_page`가 공개 페이지 본문을 텍스트로 가져옵니다(설정은 아래 환경 변수 표). `AGENT_MODE=off`에서는 “검색”, “찾아”, “최신”, “출처” 같은 키워드가 있을 때 검색합니다. 출처 카드와 `[n]` 인용.
 - **문서 RAG (P0-2)** — PDF, TXT, Markdown, CSV, JSON, DOCX, 이미지(PNG/JPG/WEBP/GIF) 업로드(최대 10MB). 긴 텍스트 문서는 한국어를 고려한 청크로 색인해 질문과 관련된 부분만 찾고, PDF는 페이지 출처를 표시합니다. 임베딩 서버(`EMBEDDINGS_API_BASE`)가 없거나 실패해도 SQLite FTS5/BM25 검색은 계속 동작하며, 회로 차단·자동 백필로 복구합니다.
 - **문서 관련성 판단 (J3, shadow 전용)** — `RAG_JUDGE_MODE=shadow`와 `RAG_JUDGE_URL`을 설정하면 청크별 판단을 백그라운드로 기록만 합니다. 반환 결과는 바꾸지 않으며 `enforce`는 구현되지 않았습니다(입력해도 shadow로 낮춤). 기본 `off`.
 - **답변 자체 점검 (J2b, shadow 전용)** — `AGENT_VERIFY=shadow`이면 답변 점검 결과를 주석으로만 기록하고 답변·SSE는 바꾸지 않습니다. 기본 `off`.
@@ -20,12 +20,12 @@
 - **주제별·시간축 기억 (#5, 기본 off)** — `MEMORY_TOPICS_ENABLED=1`이면 `/api/memory/topics`·`/api/memory/episodes` API와 `search_memory_topics`·`search_memory_episodes`·`save_topic_memory`·`record_memory_episode` 도구, 채팅 문맥 주입이 켜집니다. 저장 도구는 승인 후에만 저장합니다. `MEMORY_EPISODE_AUTO_RECORD=1`(기본 `0`)은 컨텍스트 압축 때 에피소드를 자동 기록하며 `MEMORY_TOPICS_ENABLED=1`일 때만 동작합니다.
 - **일정 (P1-4a)** — 데모 캘린더와 Google Calendar(`calendar.events.owned`). 조회(`calendar_list_events`), 빈 시간 찾기(`calendar_find_free_slots`), 충돌 확인(`calendar_check_conflicts`)은 읽기 도구이고, 생성(`calendar_propose_event`)은 항상 승인 후입니다. 캘린더가 연결되지 않았으면 구조화된 연결 안내를 돌려줍니다. 메일 읽기(P1-4b)는 아직 없습니다.
 - **예약 작업·알림 (P1-2, 기본 off)** — `SCHEDULER_ENABLED=1`과 `AGENT_MODE=auto`가 필요합니다. `create_schedule` 도구는 승인 카드로 제안하고, `/api/schedules`·`/api/notifications`로 관리합니다. 실행 전 가벼운 HTTP 프리플라이트 조건(`SCHEDULER_PREFLIGHT_*`, PR #78)을 둘 수 있습니다.
-- **웹 푸시·PWA (P1-3, 기본 off)** — 백엔드 `PUSH_ENABLED=1`과 VAPID 키, 프런트 빌드 시 `NEXT_PUBLIC_PWA_ENABLED=1`이 필요합니다. 예약 알림의 제목만 푸시합니다.
+- **웹 푸시·PWA (P1-3, 코드 기본 off)** — 백엔드 `PUSH_ENABLED=1`과 VAPID 키, 프런트 빌드 시 `NEXT_PUBLIC_PWA_ENABLED=1`이 필요합니다. 예약 알림의 제목만 푸시합니다. 운영은 2026-12-08에 켜서 안드로이드 크롬 실기기로 확인했습니다. 푸시 메시지 유효 시간(TTL)이 아직 60초 고정이라 첫 시험 푸시가 도착하지 않을 수 있습니다(로드맵 D1-push-live에서 설정값으로 올릴 예정).
 - **백그라운드 작업 (#3, 기본 off)** — `BACKGROUND_TASKS_ENABLED=1`(그리고 `AGENT_MODE=auto`)이면 `/api/tasks` API와 `start_background_task`·`check_background_task`·`control_background_task` 도구가 켜집니다. 구간마다 별도 작업자 프로세스에서 실행하고, 진행 중 조종(steer)·취소를 지원합니다.
 - **MCP 클라이언트 (P1-1, 기본 off)** — `MCP_ENABLED=1`이면 사용자별 MCP 서버(Streamable HTTP, 관리자가 허용한 경우 stdio)를 등록하고 원격 도구를 승인 경로로 노출합니다. 서버 비밀 저장에는 `MCP_ENCRYPTION_KEY`가 필요합니다.
-- **브라우저 자동화 + 비밀 금고 (#82, 기본 off)** — `BROWSER_ENABLED=1`이면 서버 측 브라우저 세션(`/api/browser/*`)과 `browser_open`·`browser_snapshot`·`browser_click`·`browser_type`·`browser_fill_secret`·`browser_request_handover`·`browser_resume`·`browser_close`와 금고 메타데이터 조회 `vault_list_logins`·`vault_list_cards` 도구가 켜집니다. 열기·스냅샷 외의 페이지 조작(클릭·입력·비밀 채우기·인계·닫기)은 승인 후에만 실행되고 페이지 내용은 비신뢰 데이터로 다룹니다. 실드라이버는 운영자가 Playwright를 따로 설치해야 합니다(`requirements.txt`에 없음). 비밀 금고(`/api/vault/*`, 로그인·카드 저장)는 `VAULT_ENCRYPTION_KEY`(Fernet)가 설정됐을 때만 켜지고(미설정 시 404) 결제 실행은 없습니다. 카드 CVC/PAN 저장 제거·키 회전 등 보안 후속은 로드맵 「남은 구현」에 있습니다. 자세한 내용은 [docs/BROWSER_AUTOMATION_VAULT.md](docs/BROWSER_AUTOMATION_VAULT.md).
+- **브라우저 자동화 + 비밀 금고 (#82, 기본 off)** — `BROWSER_ENABLED=1`이면 서버 측 브라우저 세션(`/api/browser/*`)과 `browser_open`·`browser_snapshot`·`browser_click`·`browser_type`·`browser_fill_secret`·`browser_request_handover`·`browser_resume`·`browser_close`와 금고 메타데이터 조회 `vault_list_logins`·`vault_list_cards` 도구가 켜집니다. 열기·스냅샷 외의 페이지 조작(클릭·입력·비밀 채우기·인계·닫기)은 승인 후에만 실행되고 페이지 내용은 비신뢰 데이터로 다룹니다. 실드라이버는 운영자가 Playwright를 따로 설치해야 합니다(`requirements.txt`에 없음). 비밀 금고(`/api/vault/*`, 로그인·카드 저장)는 `VAULT_ENCRYPTION_KEY`(Fernet)가 설정됐을 때만 켜지고(미설정 시 404) 결제 실행은 없습니다. 카드는 끝 4자리·브랜드·만료 같은 메타데이터만 저장하고 CVC/PAN은 저장하지 않습니다(`0024`). `VAULT_ENCRYPTION_KEYS`(쉼표 목록, 첫 키가 새 비밀을 암호화)로 키를 돌리고 `scripts/rotate_vault_keys.py`로 다시 암호화합니다. Chromium은 검증한 IP로 고정(PinnedProxy)해 DNS 리바인딩을 막고, 스크린샷 API는 없으며 `data-morrow-secret` 표식 필드는 캡처에서 가립니다. 켜기 전 실브라우저 스모크는 로드맵 D4-browser-smoke를 참고하세요. 자세한 내용은 [docs/BROWSER_AUTOMATION_VAULT.md](docs/BROWSER_AUTOMATION_VAULT.md).
 - **코드 실행 샌드박스 (P1-7, 기본 off)** — `SANDBOX_ENABLED=true`이고 운영자가 이미지를 준비한 경우에만 `run_code` 도구가 등록됩니다. 기본은 승인 후 1회 실행, 네트워크 없음.
-- **도구 실행 전 파라미터 가드 (PR #78)** — 쓰기·외부 도구 호출이나 승인 생성 직전에 사용자 요청과 인자의 날짜·금액 등을 대조합니다. `TOOL_GUARD_MODE=warn`(기본)은 감사만, `block`은 거부, `off`는 끔.
+- **도구 실행 전 파라미터 가드 (PR #78)** — 쓰기·외부 도구 호출이나 승인 생성 직전에 사용자 요청과 인자의 날짜·금액 등을 대조합니다. `TOOL_GUARD_MODE=warn`(기본)은 감사만, `block`은 거부, `off`는 끔. `N일/주 뒤`·월말·다음 달 N일 같은 한국어 상대 날짜 후보를 인식하고(#86), 읽기 전용 리포트 `scripts/param_guard_report.py`(#89)로 오탐률을 집계해 `block` 전환 여부를 판단합니다.
 - **이미지 생성** — OpenAI 호환 이미지 API. 화면에서 모델을 고를 수 있습니다. 코드의 `IMAGE_MODEL` 기본값은 `gpt-image-2.5-sunburst`(클라우드 OpenAI용)이고, 로컬 서버를 쓸 때는 보통 `IMAGE_MODEL=z-image-turbo`로 바꿉니다. 본인 이미지만, 확인 후에 삭제할 수 있습니다.
 - **도구 호출 에이전트 (`AGENT_MODE`)** — `off`(기본)는 기존 키워드 검색·채팅 경로입니다. `auto`이면 모델이 `web_search`, `read_document`, `search_documents`, `list_memories`, `search_memories`, `save_memory_proposal`, `search_conversations`, `calendar_list_events`, `calendar_find_free_slots`, `calendar_check_conflicts`, `calendar_propose_event`, `create_schedule`, `generate_image`, `current_time`과 위 플래그로 켜지는 도구를 고릅니다. 쓰기·외부·실행 도구는 승인 전에는 실행되지 않습니다(`APPROVAL_POLICY=strict`만 지원). SSE 이벤트에는 `step`·`index`가 붙습니다.
 - **관측** — 관리자용 `GET /api/admin/metrics`(기본 `METRICS_RANGE_DAYS=7`일), 도구 호출·승인·인젝션 의심 감사 로그. 프롬프트 본문은 저장하지 않습니다.
@@ -502,8 +502,9 @@ sqlite3 data/backups/agent.manual-<시각>.sqlite3 "PRAGMA integrity_check;"
 | 0020 | `0020_background_tasks.sql` | 백그라운드 작업·이벤트 로그(#81) |
 | 0021 | `0021_memory_topics_episodes.sql` | 주제·사실·에피소드 기억과 FTS5(#81) |
 | 0023 | `0023_vault_and_browser.sql` | 암호화 비밀 금고·브라우저 세션(#82) |
+| 0024 | `0024_vault_cards_metadata_only.sql` | 금고 카드의 CVC/PAN 저장 제거, 메타데이터만 유지(#85) |
 
-빈 번호: `0004`·`0006`은 사용하지 않음, `0011`은 P1-7 샌드박스가 스키마가 필요할 때를 위한 예약(현재 불필요), `0017`은 P1-4b 메일 읽기용 예약입니다. `0022`는 빈 번호입니다(#82가 `0023`을 사용).
+빈 번호: `0004`·`0006`은 사용하지 않음, `0011`은 P1-7 샌드박스가 스키마가 필요할 때를 위한 예약(현재 불필요), `0017`은 P1-4b 메일 읽기용 예약입니다. `0022`는 의도된 빈 번호입니다(#82가 `0023`을 사용). 다음 빈 번호는 `0025`이며 로드맵의 「병렬 트랙 세트 — 별도 개발 AI」 절에 사용 규칙이 있습니다.
 
 ### 환경 변수 보충 (#78–#82 기능·디버그·기타)
 
@@ -524,7 +525,8 @@ sqlite3 data/backups/agent.manual-<시각>.sqlite3 "PRAGMA integrity_check;"
 | `SCHEDULER_*` | `.env.example` 참고 | 예약 실행 한도(`SCHEDULER_MAX_PER_USER` 10, `SCHEDULER_MIN_INTERVAL_SECONDS` 900, `SCHEDULER_RUN_TIMEOUT_SECONDS` 120, `SCHEDULER_DAILY_MAX_RUNS` 20, `SCHEDULER_TICK_SECONDS` 30)와 프리플라이트(`SCHEDULER_PREFLIGHT_ENABLED` 1, `_TIMEOUT` 5.0, `_MAX_BYTES` 65536, `_ALLOW_PRIVATE` 0). |
 | `SANDBOX_*`, `DOCKER_HOST` | `.env.example` 참고 | 샌드박스 제한값(메모리 512m, CPU 1, PID 128, 30초, 출력 1 MiB, 동시 1). |
 | `BROWSER_ENABLED` / `BROWSER_DRIVER` | `0` / `playwright` | 브라우저 자동화. 한도는 `BROWSER_NAV_TIMEOUT`(30초)·`BROWSER_SESSION_TTL_SECONDS`(1800)·`BROWSER_MAX_SESSIONS_PER_USER`(3)·`BROWSER_SNAPSHOT_MAX_CHARS`(8000)·`BROWSER_SNAPSHOT_MAX_ELEMENTS`(60), `BROWSER_HEADLESS=1`, `BROWSER_ALLOW_PRIVATE_NETWORKS=0`(SSRF 차단). |
-| `VAULT_ENCRYPTION_KEY` | (없음) | 비밀 금고 Fernet 키. 없으면 금고가 꺼지고 `/api/vault/*`는 404. 키를 잃으면 저장된 비밀은 복구 불가. |
+| `VAULT_ENCRYPTION_KEYS` | (없음) | 비밀 금고 Fernet 키 목록(쉼표 구분, **첫 키가 새 비밀 암호화**, 나머지는 복호화용). 회전은 `<새>,<옛>`으로 배포한 뒤 `python scripts/rotate_vault_keys.py`로 다시 암호화합니다. 키를 잃으면 저장된 비밀은 복구 불가. |
+| `VAULT_ENCRYPTION_KEY` | (없음) | 예전 단일 키 이름(호환용). 키가 하나도 없으면 금고가 꺼지고 `/api/vault/*`는 404. |
 | `RAG_JUDGE_MODEL` | `clef-flash` | J3 판단 모델 이름. 주소 `RAG_JUDGE_URL`은 운영자가 `<EVO-X2 tailnet 주소>` 형태로 설정. |
 | `EVAL_*`, `VERIFIER_SET_ADAPTER` | (없음) | 평가 CLI 전용(`python -m evals.run`, `python -m evals.verifier_set`). 앱 서버는 읽지 않음. |
 | `LLM_FALLBACK_API_BASE` / `LLM_FALLBACK_MODEL` | (없음) | 둘 다 설정해야 채팅 모델 폴백이 활성화됨(기본 off). 주소는 `<폴백 모델 서버 주소>` 자리표시자로 문서화. |
