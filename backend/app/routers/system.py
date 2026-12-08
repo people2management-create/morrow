@@ -8,6 +8,7 @@ from app.shared import *
 from app import config
 from app.services.embeddings import circuit_state
 from app.services.judge_client import circuit_state as rag_judge_circuit_state
+from app.services.llm_fallback import circuit_state as llm_fallback_circuit_state
 from app.services.rag import delete_user_vectors, vector_store_available
 from app.services.memory_index import delete_user_memory_vectors
 import search_providers
@@ -24,6 +25,11 @@ def health() -> dict[str, Any]:
     }
     judge_mode = config.rag_judge_mode()
     judge_configured = bool(config.rag_judge_url())
+    if config.llm_fallback_configured():
+        summary["llm_fallback"] = {
+            "configured": True,
+            "state": llm_fallback_circuit_state(),
+        }
     if judge_mode != "off" or judge_configured:
         summary["rag_judge"] = {
             "mode": judge_mode,

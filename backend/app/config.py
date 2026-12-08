@@ -45,6 +45,34 @@ def model_timeout() -> float:
         return 35.0
 
 
+# --- llm fallback ---
+def llm_fallback_api_base() -> str | None:
+    value = os.getenv("LLM_FALLBACK_API_BASE", "").strip()
+    return value.rstrip("/") or None
+
+
+def llm_fallback_model() -> str | None:
+    value = os.getenv("LLM_FALLBACK_MODEL", "").strip()
+    return value or None
+
+
+def llm_fallback_api_key() -> str | None:
+    value = os.getenv("LLM_FALLBACK_API_KEY", "").strip()
+    return value or None
+
+
+def llm_fallback_configured() -> bool:
+    return bool(llm_fallback_api_base() and llm_fallback_model())
+
+
+def llm_fallback_failures() -> int:
+    return _bounded_int("LLM_FALLBACK_FAILURES", 3, 1, 20)
+
+
+def llm_fallback_cooldown_seconds() -> float:
+    return _bounded_float("LLM_FALLBACK_COOLDOWN_SECONDS", 60.0, 5.0, 3600.0)
+
+
 def image_timeout() -> float:
     try:
         return max(10.0, float(os.getenv("IMAGE_TIMEOUT", "180")))
