@@ -152,6 +152,7 @@ def test_full_legacy_schema_migrates_and_preserves_all_rows_and_pre_migration_ba
     assert "agent.pre-migration-v0001-" in backups[0].name
     with sqlite3.connect(backups[0]) as backup:
         _assert_legacy_rows_preserved(backup, before)
+        assert backup.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         assert backup.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'"
         ).fetchone() is None
