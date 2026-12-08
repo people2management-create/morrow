@@ -12,6 +12,7 @@ import secrets
 import sqlite3
 import time
 import zipfile
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from io import BytesIO
 from pathlib import Path
@@ -28,6 +29,7 @@ from pydantic import BaseModel, EmailStr, Field
 
 from app.config import *
 from app.database import get_db, init_db
+from app.services import llm_fallback
 from agent_orchestrator import AGENT_CATALOG, run_orchestrator
 import search_providers
 
@@ -303,11 +305,19 @@ def call_model(messages: list[dict[str, Any]], image_paths: list[Path] | None = 
     if not model_configured():
         return None
     endpoint = "(unknown)"
+    model = os.getenv("OPENAI_MODEL", "unknown")
+    route = None
+    route_recorded = False
     started = time.monotonic()
     try:
-        endpoint, headers, body = _model_request(messages, image_paths)
+        request = _model_request(messages, image_paths, allow_fallback=True)
+        endpoint, headers, body = request
+        route = getattr(request, "route", None)
+        model = str(body.get("model", "unknown"))
         response = httpx.post(endpoint, headers=headers, json=body, timeout=model_timeout())
         response.raise_for_status()
+        llm_fallback.record_result(route)
+        route_recorded = True
         payload = response.json()
         content = payload["choices"][0]["message"]["content"]
         usage = payload.get("usage")
@@ -329,22 +339,38 @@ def call_model(messages: list[dict[str, Any]], image_paths: list[Path] | None = 
             logger.warning("model metric dispatch failed (%s)", type(metrics_exc).__name__)
         return content
     except Exception as exc:
+        if not route_recorded:
+            llm_fallback.record_result(route, error=exc)
         try:
             from app.services.metrics import record_llm_call
-            record_llm_call(model=os.getenv("OPENAI_MODEL", "unknown"), purpose="chat",
+            record_llm_call(model=model, purpose="chat",
                             total_ms=int((time.monotonic() - started) * 1000), status="error", error=type(exc).__name__, prompt=messages)
         except Exception:
             pass
-        logger.warning("model call to %s failed: %s: %s", endpoint, type(exc).__name__, exc)
+        logger.warning("model call failed: %s", type(exc).__name__)
         return None
 
 
-def _model_request(messages: list[dict[str, Any]], image_paths: list[Path] | None = None, stream: bool = False) -> tuple[str, dict[str, str], dict[str, Any]]:
+@dataclass(frozen=True)
+class _FallbackModelRequest:
+    endpoint: str
+    headers: dict[str, str]
+    body: dict[str, Any]
+    route: llm_fallback.RouteSelection
+
+    def __iter__(self):
+        return iter((self.endpoint, self.headers, self.body))
+
+
+def _model_request(
+    messages: list[dict[str, Any]],
+    image_paths: list[Path] | None = None,
+    stream: bool = False,
+    *,
+    allow_fallback: bool = False,
+) -> tuple[str, dict[str, str], dict[str, Any]] | _FallbackModelRequest:
     api_key = os.getenv("OPENAI_API_KEY")
     base = os.getenv("OPENAI_API_BASE") or os.getenv("OPENAI_BASE_URL") or "https://api.openai.com/v1"
-    endpoint = base.rstrip("/")
-    if not endpoint.endswith("/chat/completions"):
-        endpoint += "/chat/completions"
     prepared = list(messages)
     if image_paths:
         content: list[dict[str, Any]] = [{"type": "text", "text": prepared[-1]["content"]}]
@@ -353,10 +379,31 @@ def _model_request(messages: list[dict[str, Any]], image_paths: list[Path] | Non
             encoded = base64.b64encode(image_path.read_bytes()).decode()
             content.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{encoded}"}})
         prepared[-1] = {**prepared[-1], "content": content}
+    route = None
+    model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
+    if allow_fallback:
+        try:
+            route = llm_fallback.select_route(
+                primary_base=base,
+                primary_model=model,
+                primary_api_key=api_key,
+                has_images=bool(image_paths),
+            )
+        except Exception:
+            route = None
+        if route is not None:
+            base = route.api_base
+            model = route.model
+            api_key = route.api_key
+    endpoint = base.rstrip("/")
+    if not endpoint.endswith("/chat/completions"):
+        endpoint += "/chat/completions"
     headers = {"Authorization": f"Bearer {api_key}"} if api_key else {}
-    body: dict[str, Any] = {"model": os.getenv("OPENAI_MODEL", "gpt-4o-mini"), "messages": prepared, "temperature": 0.4}
+    body: dict[str, Any] = {"model": model, "messages": prepared, "temperature": 0.4}
     if stream:
         body["stream"] = True
+    if route is not None:
+        return _FallbackModelRequest(endpoint, headers, body, route)
     return endpoint, headers, body
 
 
@@ -366,13 +413,17 @@ def stream_model(messages: list[dict[str, Any]], image_paths: list[Path] | None 
     started = time.monotonic()
     endpoint = "(unknown)"
     model = os.getenv("OPENAI_MODEL", "unknown")
+    route = None
     status = "error"
     error_type = None
+    request_error: BaseException | None = None
     usage: dict[str, Any] | None = None
     ttft_ms: int | None = None
     completion_parts: list[str] = []
     try:
-        endpoint, headers, body = _model_request(messages, image_paths, stream=True)
+        request = _model_request(messages, image_paths, stream=True, allow_fallback=True)
+        endpoint, headers, body = request
+        route = getattr(request, "route", None)
         model = str(body.get("model") or "unknown")
         timeout = httpx.Timeout(connect=10.0, read=model_timeout(), write=30.0, pool=10.0)
         with httpx.stream("POST", endpoint, headers=headers, json=body, timeout=timeout) as response:
@@ -408,8 +459,13 @@ def stream_model(messages: list[dict[str, Any]], image_paths: list[Path] | None 
         status = "ok"
     except Exception as exc:
         error_type = type(exc).__name__
+        request_error = exc
         raise
     finally:
+        outcome_error = request_error
+        if status != "ok" and outcome_error is None:
+            outcome_error = GeneratorExit()
+        llm_fallback.record_result(route, error=outcome_error)
         try:
             from app.services.metrics import record_llm_call
 

@@ -512,5 +512,8 @@ sqlite3 data/backups/agent.manual-<시각>.sqlite3 "PRAGMA integrity_check;"
 | `VAULT_ENCRYPTION_KEY` | (없음) | 비밀 금고 Fernet 키. 없으면 금고가 꺼지고 `/api/vault/*`는 404. 키를 잃으면 저장된 비밀은 복구 불가. |
 | `RAG_JUDGE_MODEL` | `clef-flash` | J3 판단 모델 이름. 주소 `RAG_JUDGE_URL`은 운영자가 `<EVO-X2 tailnet 주소>` 형태로 설정. |
 | `EVAL_*`, `VERIFIER_SET_ADAPTER` | (없음) | 평가 CLI 전용(`python -m evals.run`, `python -m evals.verifier_set`). 앱 서버는 읽지 않음. |
+| `LLM_FALLBACK_API_BASE` / `LLM_FALLBACK_MODEL` | (없음) | 둘 다 설정해야 채팅 모델 폴백이 활성화됨(기본 off). 주소는 `<폴백 모델 서버 주소>` 자리표시자로 문서화. |
+| `LLM_FALLBACK_API_KEY` | (없음) | 폴백 서버가 키를 요구할 때만 선택 설정하며 저장소에는 비밀값을 넣지 않음. |
+| `LLM_FALLBACK_FAILURES` / `LLM_FALLBACK_COOLDOWN_SECONDS` | `3` / `60` | 주 모델 연속 네트워크·5xx 실패 임계값(1–20)과 쿨다운 초(5–3600). |
 
 프런트 환경 변수 `NEXT_PUBLIC_API_URL`·`API_PROXY_TARGET`은 위 「데이터 · CORS · 프런트」 표를 봅니다. `NEXT_PUBLIC_PWA_ENABLED`(기본 off, `1`일 때만 서비스 워커·푸시 구독 UI)는 빌드 시점에 고정됩니다.

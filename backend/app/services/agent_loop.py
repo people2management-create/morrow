@@ -15,6 +15,7 @@ import httpx
 from app import config
 from app.shared import _model_request, audit
 from app.database import get_db
+from app.services import llm_fallback
 from app.services.untrusted import detect as detect_injection
 from app.services.untrusted import source_for_tool, source_kind_for_tool, text_leaves, wrap_value
 from app.services import param_guard
@@ -255,13 +256,16 @@ def _request_completion(
 ) -> dict[str, Any]:
     started_at = time.monotonic()
     model = "unknown"
+    route = None
     status = "error"
     error_type = None
     usage: Any = None
     ttft_ms: int | None = None
     completion: Any = None
     try:
-        endpoint, headers, body = _model_request(messages, image_paths)
+        request = _model_request(messages, image_paths, allow_fallback=True)
+        endpoint, headers, body = request
+        route = getattr(request, "route", None)
         model = str(body.get("model") or "unknown")
         if allow_tools:
             body["tools"] = registry.openai_tools()
@@ -274,6 +278,7 @@ def _request_completion(
             with client.stream("POST", endpoint, headers=headers, json=body) as response:
                 response.raise_for_status()
                 parsed = _parse_stream_response(response, started_at=started_at)
+            llm_fallback.record_result(route)
             usage = parsed.pop("usage", None)
             ttft_ms = parsed.pop("ttft_ms", None)
             completion = parsed.get("content") or parsed.get("tool_calls")
@@ -281,6 +286,7 @@ def _request_completion(
             return parsed
         response = client.post(endpoint, headers=headers, json=body)
         response.raise_for_status()
+        llm_fallback.record_result(route)
         payload = response.json()
         usage = payload.get("usage") if isinstance(payload, dict) else None
         choice = (payload.get("choices") or [{}])[0]
@@ -294,6 +300,7 @@ def _request_completion(
         }
     except Exception as exc:
         error_type = type(exc).__name__
+        llm_fallback.record_result(route, error=exc)
         raise
     finally:
         _record_llm_metrics(
@@ -319,13 +326,17 @@ def _request_stream_completion(
 ) -> Iterator[dict[str, Any]]:
     started_at = time.monotonic()
     model = "unknown"
+    route = None
     status = "error"
     error_type = None
+    request_error: BaseException | None = None
     usage: Any = None
     ttft_ms: int | None = None
     completion: Any = None
     try:
-        endpoint, headers, body = _model_request(messages, image_paths)
+        request = _model_request(messages, image_paths, allow_fallback=True)
+        endpoint, headers, body = request
+        route = getattr(request, "route", None)
         model = str(body.get("model") or "unknown")
         if allow_tools:
             body["tools"] = registry.openai_tools()
@@ -346,8 +357,13 @@ def _request_stream_completion(
         status = "ok"
     except Exception as exc:
         error_type = type(exc).__name__
+        request_error = exc
         raise
     finally:
+        outcome_error = request_error
+        if status != "ok" and outcome_error is None:
+            outcome_error = GeneratorExit()
+        llm_fallback.record_result(route, error=outcome_error)
         _record_llm_metrics(
             model=model,
             purpose="agent",
