@@ -511,6 +511,7 @@ def build_registry(user_id: str | None = None) -> ToolRegistry:
     for tool in definitions:
         registry.register(tool)
     register_sandbox_if_enabled(registry)
+    __import__("app.tools.calendar_tools", fromlist=["register_calendar_tools"]).register_calendar_tools(registry)
     if user_id:
         from app.tools.mcp_tools import build_mcp_tools
         for tool in build_mcp_tools(user_id):
