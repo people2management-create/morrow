@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -59,6 +60,13 @@ class CardInput(BaseModel):
                 if field in data:
                     raise ValueError("카드 번호 전체와 CVC는 저장하지 않습니다. last4와 메타데이터만 보내 주세요.")
         return data
+
+    @model_validator(mode="after")
+    def _refuse_pan_in_text(self) -> "CardInput":
+        for text in (self.label, self.cardholder):
+            if len(re.sub(r"[\s-]", "", text)) >= 12 and re.search(r"(?:\d[\s-]?){12,}", text):
+                raise ValueError("라벨·카드 소유자 이름에 카드 번호를 적지 마세요.")
+        return self
 
 
 @router.get("/api/vault/status")

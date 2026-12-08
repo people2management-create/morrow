@@ -23,6 +23,7 @@ any row could not be read.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import sys
 from pathlib import Path
 
@@ -44,7 +45,9 @@ def main(argv: list[str] | None = None) -> int:
     if not keys:
         print("VAULT_ENCRYPTION_KEYS(또는 VAULT_ENCRYPTION_KEY)가 설정되지 않았습니다.", file=sys.stderr)
         return 2
-    print(f"등록된 키 {len(keys)}개 · primary {keys[0][:8]}…")
+    # A one-way fingerprint identifies the primary key without printing any of its characters.
+    fingerprint = hashlib.sha256(keys[0].encode("utf-8")).hexdigest()[:8]
+    print(f"등록된 키 {len(keys)}개 · primary 지문 {fingerprint}")
     if len(keys) == 1:
         print("키가 하나뿐입니다. 새 키를 VAULT_ENCRYPTION_KEYS의 첫 번째로 추가한 뒤 다시 실행하세요.", file=sys.stderr)
 

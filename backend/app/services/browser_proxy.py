@@ -152,7 +152,8 @@ class PinnedProxy:
                 upstream.sendall(rest)
             _pipe(client, upstream)
         except UrlBlocked as exc:
-            self.refused.append(str(exc))
+            if len(self.refused) < 200:
+                self.refused.append(str(exc))
             _send_status(client, 403, "Forbidden")
         except (OSError, ValueError):
             _send_status(client, 502, "Bad Gateway")
@@ -263,9 +264,12 @@ def _split_absolute(target: str) -> tuple[str, int, str]:
 def _rewrite_head(method: str, origin_form: str, version: str, headers: list[tuple[str, str]]) -> bytes:
     lines = [f"{method} {origin_form} {version}"]
     for name, value in headers:
-        if name.lower() in {"proxy-connection", "proxy-authorization"}:
+        if name.lower() in {"proxy-connection", "proxy-authorization", "connection"}:
             continue
         lines.append(f"{name}: {value}")
+    # One request per proxy connection: after the first head this proxy only copies bytes,
+    # so a kept-alive socket must not carry a second request for a host it never checked.
+    lines.append("Connection: close")
     return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
 
 

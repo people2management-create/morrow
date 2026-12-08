@@ -4,7 +4,9 @@
 -- be kept after authorization (PCI DSS 3.2), and keeping the PAN turns the database
 -- into cardholder-data storage. The two ciphertext columns are dropped and every
 -- existing row keeps its label/brand/last4/expiry/cardholder metadata, so a user's
--- saved cards stay listed and deletable while the secrets themselves are shredded.
+-- saved cards stay listed and deletable. Dropping the table removes the ciphertext from the
+-- live schema; SQLite does not zero freed pages, and the automatic pre-migration copy
+-- (kept per PREMIGRATION_BACKUP_KEEP) still holds the old rows until it is pruned.
 --
 -- SQLite cannot drop NOT NULL columns in place, so the table is rebuilt:
 -- create -> copy metadata -> drop the old table -> rename, then recreate the index.

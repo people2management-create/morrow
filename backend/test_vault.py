@@ -301,3 +301,14 @@ def test_sqlite_unique_index_also_guards_a_race(vault_key, user_id):
                 "VALUES(?,?,?,?,?,?,?,?)",
                 ("dup", "user-1", stored["site"], stored["username"], "", "x", "now", "now"),
             )
+
+
+def test_card_text_fields_refuse_a_pasted_card_number(vault_key):
+    from pydantic import ValidationError
+
+    from app.routers.vault import CardInput
+
+    for field in ("label", "cardholder"):
+        with pytest.raises(ValidationError):
+            CardInput(last4="1111", expiry_month=12, expiry_year=2030, **{field: "Visa 4111 1111 1111 1111"})
+    assert CardInput(last4="1111", expiry_month=12, expiry_year=2030, label="개인 카드 2027").label == "개인 카드 2027"

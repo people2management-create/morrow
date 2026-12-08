@@ -400,3 +400,27 @@ def test_no_browser_is_launched_when_the_proxy_cannot_start(monkeypatch):
     with pytest.raises(BrowserError):
         browser_playwright.PlaywrightDriver()
     assert launches == []
+
+
+def test_forwarded_requests_force_connection_close_so_one_socket_cannot_carry_a_second_host():
+    from app.services.browser_proxy import _rewrite_head
+
+    head = _rewrite_head(
+        "GET", "/x", "HTTP/1.1",
+        [("Host", "example.com"), ("Connection", "keep-alive"), ("Proxy-Connection", "keep-alive")],
+    ).decode("latin-1")
+    assert "Connection: close" in head
+    assert "keep-alive" not in head.lower()
+
+
+def test_rotation_script_never_prints_key_characters(monkeypatch, capsys):
+    from cryptography.fernet import Fernet
+    from scripts import rotate_vault_keys
+
+    new, old = Fernet.generate_key().decode(), Fernet.generate_key().decode()
+    monkeypatch.setenv("VAULT_ENCRYPTION_KEYS", f"{new},{old}")
+    monkeypatch.setattr(rotate_vault_keys.vault, "rotate_key_material",
+                        lambda **kw: {"rows": 0, "rotated": 0, "already_current": 0, "failed": 0})
+    assert rotate_vault_keys.main(["--check"]) == 0
+    output = capsys.readouterr()
+    assert new[:6] not in output.out + output.err and old[:6] not in output.out + output.err
