@@ -66,6 +66,17 @@ _ISO_DATE = re.compile(r"(?<!\d)(?P<y>20\d{2})\s*[-./년]\s*(?P<m>\d{1,2})\s*[-.
 _MONTH_DAY = re.compile(r"(?<!\d)(?P<m>\d{1,2})\s*월\s*(?P<d>\d{1,2})\s*일")
 _SLASH_DATE = re.compile(r"(?<![\d/])(?P<m>\d{1,2})/(?P<d>\d{1,2})(?![\d/])")
 _RELATIVE_DATE = re.compile(r"(?P<word>오늘|내일|모레|글피)")
+_RELATIVE_OFFSET_DAYS = re.compile(r"(?<!\d)(?P<n>\d{1,4})\s*일\s*(?:뒤|후)")
+_RELATIVE_OFFSET_WEEKS = re.compile(r"(?<!\d)(?P<n>\d{1,3})\s*주\s*(?:뒤|후)")
+_MONTH_END = re.compile(
+    r"(?P<prefix>다음|이번)\s*(?:달\s*)?(?:월말|말일|말)|(?<!달)(?<!달\s)(?:월말|말일)"
+)
+_NEXT_MONTH_DAY = re.compile(r"다음\s*달\s*(?P<day>\d{1,2})\s*일")
+_NEXT_MONTH_WEEK = re.compile(
+    r"다음\s*달\s*(?P<ordinal>첫째|첫번째|첫|둘째|두번째|둘|셋째|세번째|셋|넷째|네번째|넷|"
+    r"다섯째|다섯번째|다섯|여섯째|여섯번째|여섯)\s*주"
+    r"(?:\s*(?P<weekday>[월화수목금토일])(?:요일)?)?"
+)
 # "이번 주 화요일" / "다음 주 금요일" / "다다음 주 월요일". The week prefix is optional so a
 # bare "화요일" also counts as the nearest upcoming occurrence. The trailing "요일" keeps
 # the pattern from matching a month token such as the "월" in "3월".
@@ -84,6 +95,26 @@ _WEEK_PREFIX_OFFSET = {
     "다다음주": 2,
     "다음다음주": 2,
     "그다음주": 2,
+}
+_WEEK_ORDINALS = {
+    "첫째": 1,
+    "첫번째": 1,
+    "첫": 1,
+    "둘째": 2,
+    "두번째": 2,
+    "둘": 2,
+    "셋째": 3,
+    "세번째": 3,
+    "셋": 3,
+    "넷째": 4,
+    "네번째": 4,
+    "넷": 4,
+    "다섯째": 5,
+    "다섯번째": 5,
+    "다섯": 5,
+    "여섯째": 6,
+    "여섯번째": 6,
+    "여섯": 6,
 }
 _CLOCK_TIME = re.compile(r"(?<!\d)(?P<h>\d{1,2}):(?P<min>[0-5]\d)(?!\d)")
 _HOUR_TIME = re.compile(
@@ -162,7 +193,10 @@ def _weekday_dates(text: str, today: date) -> set[date]:
     """
     found: set[date] = set()
     week_start = today - timedelta(days=today.weekday())
+    next_month_weeks = tuple(_NEXT_MONTH_WEEK.finditer(text))
     for match in _RELATIVE_WEEKDAY.finditer(text):
+        if any(week.start() <= match.start() and match.end() <= week.end() for week in next_month_weeks):
+            continue
         prefix = re.sub(r"\s+", "", match.group("prefix") or "")
         if not prefix and _DAY_NUMBER_BEFORE.match(text[: match.start()]):
             continue
@@ -192,6 +226,31 @@ def _amount_value(number: str, unit: str | None) -> int:
     return value
 
 
+def _next_month_start(today: date) -> date:
+    if today.month == 12:
+        return date(today.year + 1, 1, 1)
+    return date(today.year, today.month + 1, 1)
+
+
+def _month_end(year: int, month: int) -> date:
+    if month == 12:
+        return date(year + 1, 1, 1) - timedelta(days=1)
+    return date(year, month + 1, 1) - timedelta(days=1)
+
+
+def _next_month_week_dates(today: date, ordinal: int, weekday: str | None = None) -> set[date]:
+    month_start = _next_month_start(today)
+    month_end = _month_end(month_start.year, month_start.month)
+    week_anchor = month_start + timedelta(days=7 * (ordinal - 1))
+    monday = week_anchor - timedelta(days=week_anchor.weekday())
+    sunday = monday + timedelta(days=6)
+    if monday > month_end or sunday < month_start:
+        return set()
+    if weekday is not None:
+        return {monday + timedelta(days=_WEEKDAY_INDEX[weekday])}
+    return {monday + timedelta(days=offset) for offset in range(7)}
+
+
 def extract_constraints(instruction: str | None, *, now: datetime | None = None, timezone_name: str = DEFAULT_TIMEZONE) -> _Constraint:
     """Read the explicit conditions a user stated; anything ambiguous is ignored."""
     if not instruction or not instruction.strip():
@@ -201,6 +260,28 @@ def extract_constraints(instruction: str | None, *, now: datetime | None = None,
 
     dates: set[date] = set()
     dates |= _weekday_dates(text, today)
+    for match in _RELATIVE_OFFSET_DAYS.finditer(text):
+        try:
+            dates.add(today + timedelta(days=int(match.group("n"))))
+        except OverflowError:
+            continue
+    for match in _RELATIVE_OFFSET_WEEKS.finditer(text):
+        try:
+            dates.add(today + timedelta(weeks=int(match.group("n"))))
+        except OverflowError:
+            continue
+    next_month_start = _next_month_start(today)
+    for match in _MONTH_END.finditer(text):
+        month_start = next_month_start if match.group("prefix") == "다음" else date(today.year, today.month, 1)
+        dates.add(_month_end(month_start.year, month_start.month))
+    for match in _NEXT_MONTH_DAY.finditer(text):
+        try:
+            dates.add(date(next_month_start.year, next_month_start.month, int(match.group("day"))))
+        except ValueError:
+            continue
+    for match in _NEXT_MONTH_WEEK.finditer(text):
+        ordinal = _WEEK_ORDINALS[match.group("ordinal")]
+        dates.update(_next_month_week_dates(today, ordinal, match.group("weekday")))
     for match in _ISO_DATE.finditer(text):
         try:
             dates.add(date(int(match.group("y")), int(match.group("m")), int(match.group("d"))))
@@ -373,6 +454,7 @@ def evaluate_payload(
 
     payload_dates: list[tuple[str, datetime]] = []
     amounts: list[tuple[str, int]] = []
+    amount_fields_present = False
     recipients: list[tuple[str, set[str]]] = []
     for path, value in fields:
         leaf = path.rsplit(".", 1)[-1].split("[", 1)[0].lower()
@@ -381,6 +463,7 @@ def evaluate_payload(
             if parsed is not None:
                 payload_dates.append((path, parsed))
         if leaf in _AMOUNT_FIELDS:
+            amount_fields_present = True
             amount = _numeric_amount(value)
             if amount is not None:
                 amounts.append((path, amount))
@@ -430,7 +513,7 @@ def evaluate_payload(
                     )
                 )
 
-    if constraint.amount_cap is not None:
+    if constraint.amount_cap is not None and amount_fields_present:
         checked.append("amount")
         if not amounts:
             warnings.append(
