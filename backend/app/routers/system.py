@@ -7,6 +7,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from app.shared import *
 from app import config
 from app.services.embeddings import circuit_state
+from app.services.judge_client import circuit_state as rag_judge_circuit_state
 from app.services.rag import delete_user_vectors, vector_store_available
 from app.services.memory_index import delete_user_memory_vectors
 import search_providers
@@ -24,7 +25,11 @@ def health() -> dict[str, Any]:
     judge_mode = config.rag_judge_mode()
     judge_configured = bool(config.rag_judge_url())
     if judge_mode != "off" or judge_configured:
-        summary["rag_judge"] = {"mode": judge_mode, "configured": judge_configured}
+        summary["rag_judge"] = {
+            "mode": judge_mode,
+            "configured": judge_configured,
+            "circuit": rag_judge_circuit_state(),
+        }
     return summary
 
 @router.post("/api/orchestrator/run")
