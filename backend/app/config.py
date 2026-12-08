@@ -531,3 +531,23 @@ def rag_judge_top_n() -> int:
 def rag_judge_concurrency() -> int:
     """Bound per-chunk calls; default to the effective judge candidate cap."""
     return _bounded_int("RAG_JUDGE_CONCURRENCY", rag_judge_top_n(), 1, 20)
+
+
+# --- push ---
+def push_enabled() -> bool:
+    return os.getenv("PUSH_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def vapid_public_key() -> str | None:
+    value = os.getenv("VAPID_PUBLIC_KEY", "").strip()
+    return value or None
+
+
+def vapid_private_key() -> str | None:
+    value = os.getenv("VAPID_PRIVATE_KEY", "").strip()
+    return value or None
+
+
+def vapid_subject() -> str | None:
+    value = os.getenv("VAPID_SUBJECT", "").strip()
+    return value or None

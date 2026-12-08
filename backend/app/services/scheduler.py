@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app import config
 from app.database import get_db
+from app.services.push import send_notification as send_push_notification
 from app.shared import audit, iso_now
 
 logger = logging.getLogger("morrow.scheduler")
@@ -285,6 +286,7 @@ def _ensure_run_notification(
         "VALUES(?,?,?,?,?,?,?,?)",
         (secrets.token_hex(16), user_id, schedule_id, run_id, title, body[:1000], conversation_id, created_at),
     )
+    send_push_notification(conn, str(user_id), title)
 
 
 def _has_pending_approval(events: Any) -> bool:
