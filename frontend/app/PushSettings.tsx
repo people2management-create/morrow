@@ -102,7 +102,6 @@ export default function PushSettings() {
       const payload: PushSubscriptionPayload = {
         endpoint: nextSubscription.endpoint,
         keys: { p256dh: keys.p256dh, auth: keys.auth },
-        user_agent: navigator.userAgent,
       };
       try {
         await api("/api/push/subscribe", { method: "POST", body: JSON.stringify(payload) });

@@ -70,6 +70,8 @@ test("subscription UI calls only the documented push config and subscribe endpoi
   assert.match(pushSettings, /api<PushConfig>\("\/api\/push\/config"\)/);
   assert.match(pushSettings, /api\("\/api\/push\/subscribe",\s*\{\s*method: "POST"/);
   assert.match(pushSettings, /api\("\/api\/push\/subscribe",\s*\{\s*method: "DELETE"/);
+  assert.match(pushSettings, /keys: \{ p256dh: keys\.p256dh, auth: keys\.auth \}/);
+  assert.doesNotMatch(pushSettings, /user_agent/);
   assert.match(pushSettings, /Notification\.requestPermission\(\)/);
   assert.match(pushSettings, /iPhone·iPad/);
 });
@@ -95,7 +97,7 @@ test("push API helper sends mocked config, subscribe, and unsubscribe requests w
     await api("/api/push/config");
     await api("/api/push/subscribe", {
       method: "POST",
-      body: JSON.stringify({ endpoint: "https://push.example.test/subscription", keys: { p256dh: "p256dh", auth: "auth" }, user_agent: "test-browser" }),
+      body: JSON.stringify({ endpoint: "https://push.example.test/subscription", keys: { p256dh: "p256dh", auth: "auth" } }),
     });
     await api("/api/push/subscribe", {
       method: "DELETE",
@@ -118,7 +120,6 @@ test("push API helper sends mocked config, subscribe, and unsubscribe requests w
     assert.deepEqual(JSON.parse(requests[1].init.body), {
       endpoint: "https://push.example.test/subscription",
       keys: { p256dh: "p256dh", auth: "auth" },
-      user_agent: "test-browser",
     });
     assert.deepEqual(JSON.parse(requests[2].init.body), { endpoint: "https://push.example.test/subscription" });
   } finally {
