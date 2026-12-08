@@ -46,7 +46,7 @@ python -m evals.judge_bench report \
 |---|---|---|
 | `distance` | 없음 | 합성 또는 임베딩 거리의 임계값 스윕. 1.0을 현재 기준선으로 포함 |
 | `systemone` | `JUDGE_API_BASE`; 선택 `JUDGE_MODEL`(기본 `clef-flash`), `JUDGE_API_KEY`, `JUDGE_TIMEOUT` | 청크별 한 요청과 질의별 묶음 요청을 각각 수행. `JUDGE_API_BASE` 예: `https://<EVO-X2 tailnet 주소>:8444/v1` |
-| `rerank` | `RERANK_API_BASE`; 선택 `RERANK_MODEL`(기본 `bge-reranker-v2-m3`), `RERANK_TIMEOUT` | Jina 호환 `POST /rerank`의 relevance score 임계값 스윕 |
+| `rerank` | `RERANK_API_BASE`; 선택 `RERANK_MODEL`(기본 `bge-reranker-v2-m3`), `RERANK_TIMEOUT` | llama.cpp 호환 `POST /v1/rerank` 점수로 후보 순위를 비교. origin, `/v1`, 전체 endpoint를 받음 |
 | `llm_yesno` | `JUDGE_LLM_API_BASE`, `JUDGE_LLM_MODEL`; 선택 `JUDGE_LLM_API_KEY`, `JUDGE_LLM_TIMEOUT`, `JUDGE_LLM_REASONING_EFFORT`, `JUDGE_LLM_ENABLE_THINKING` | OpenAI 호환 채팅 completion의 `max_tokens=1` 및 top logprobs에서 yes/no 확률 계산. 선택 제어값은 요청에 그대로 전달 |
 
 ### Clef-flash 주소 설정
@@ -79,3 +79,31 @@ export JUDGE_LLM_ENABLE_THINKING="false"
 응답 변환은 `providers.py`의 `parse_response()` 한 함수에 격리합니다. Clef의 `answers`와 호환 `decisions`/`results` 응답을 처리하며 테스트는 mock 계약만 검증하고 실제 서비스에는 연결하지 않습니다. 질문 원문이나 응답 원문은 결과에 기록하지 않습니다.
 
 보고서는 정답 라벨이 있는 exact·paraphrase 질문에서 관련 청크를 하나 이상 유지한 비율(골드 전체 질의가 분모), 무관 질의가 남은 수·청크 수, paraphrase top-1, 점수 coverage, 요청 지연 p50/p95, 오류·타임아웃 수를 보여줍니다. 모든 후보 점수를 평가하지 못한 provider는 불완전으로 표시하고 참고 임계값을 추천하지 않습니다. 전체 골드 질의를 유지하는 설정 중 무관 질의 누수가 가장 적은 방식을 우선하며, 동률이면 지연이 짧고 EVO-X2에 의존하지 않는 쪽을 선호한다는 **참고 규칙**도 표시합니다. 표본이 작으므로 자동 채택이나 운영 설정 변경은 하지 않습니다.
+
+## Reranker-eval: 사전 점검과 같은 후보 비교
+
+리랭커가 아직 준비되지 않았으면 먼저 사전 점검을 실행해도 됩니다. `RERANK_API_BASE`가 없을 때는 네트워크 요청 없이 `GGUF 대기`를 표시하고 종료 코드 0으로 끝납니다.
+
+```bash
+python -m evals.judge_bench preflight
+```
+
+리랭커를 사용자가 준비하고 로컬에서 실행한 뒤 실제 API 경로를 설정하면, 사전 점검은 합성 질의·문서로 **POST 1회만** 보내 응답 형식과 지연을 확인합니다. 데이터 변경이나 모델 다운로드는 하지 않습니다. `RERANK_API_BASE`에는 서버 주소, `/v1`, 또는 전체 `/v1/rerank` 경로를 지정할 수 있습니다. preflight는 형식 오류·연결 실패·HTTP 오류·시간 초과를 원문 응답이나 주소를 노출하지 않고 구분해 안내합니다.
+
+```bash
+export RERANK_API_BASE="http://127.0.0.1:8083/v1/rerank"
+export RERANK_MODEL="bge-reranker-v2-m3"  # 선택
+python -m evals.judge_bench preflight
+```
+
+동일 후보 파일에서 거리 기준선, Clef 청크별 점수, 리랭커 점수를 비교하려면 다음 명령을 사용합니다. 기본 평가 깊이는 `k=3`이며 `--k`로 바꿀 수 있습니다.
+
+```bash
+python -m evals.judge_bench rerank-eval \
+  --candidates evals/judge_bench/candidates.sample.jsonl \
+  --k 3
+```
+
+기본 결과는 git에서 무시되는 `evals/judge_bench/out/reranker-eval.md`와 `.json`에 저장됩니다. `JUDGE_API_BASE`가 설정되어 있으면 Clef 청크별 비교 요청도 보내고, `RERANK_API_BASE`가 설정되어 있으면 각 질의의 후보를 리랭커에 보냅니다. 따라서 사용자 코퍼스·질의를 외부에 보내도 되는지 확인한 뒤 실행하세요. 기본 샘플은 합성 데이터이며 테스트는 전부 `httpx.MockTransport`로 네트워크 호출을 막습니다.
+
+보고서는 원래 후보 순서의 상위 k개 중 새 순위 상위 k개에 남은 비율, gold 관련 청크의 회수·손실, 무관 청크 누출, nDCG@k·MRR, HTTP 지연과 점수 완전성을 보여줍니다. 점수 임계 후보는 관찰 점수의 분위수 참고표일 뿐 자동 채택되지 않습니다. 하네스는 검색·운영 경로에 연결되지 않으며 GGUF 준비, 실측, 수치 해석 및 채택은 사용자가 수행합니다.
