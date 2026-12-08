@@ -1,0 +1,9 @@
+{"query_sha256_12":"111111111111","chunk_id":"syn-q1-c1","relevant":false}
+{"query_sha256_12":"111111111111","chunk_id":"syn-q1-c2","relevant":true}
+{"query_sha256_12":"111111111111","chunk_id":"syn-q1-c3","relevant":true}
+{"query_sha256_12":"222222222222","chunk_id":"syn-q2-c1","relevant":false}
+{"query_sha256_12":"222222222222","chunk_id":"syn-q2-c2","relevant":false}
+{"query_sha256_12":"222222222222","chunk_id":"syn-q2-c3","relevant":true}
+{"query_sha256_12":"333333333333","chunk_id":"syn-q3-c1","relevant":false}
+{"query_sha256_12":"333333333333","chunk_id":"syn-q3-c2","relevant":true}
+{"query_sha256_12":"333333333333","chunk_id":"syn-q3-c3","relevant":false}
