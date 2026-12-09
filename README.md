@@ -538,3 +538,22 @@ sqlite3 data/backups/agent.manual-<시각>.sqlite3 "PRAGMA integrity_check;"
 | `LLM_FALLBACK_FAILURES` / `LLM_FALLBACK_COOLDOWN_SECONDS` | `3` / `60` | 주 모델 연속 네트워크·5xx 실패 임계값(1–20)과 쿨다운 초(5–3600). |
 
 프런트 환경 변수 `NEXT_PUBLIC_API_URL`·`API_PROXY_TARGET`은 위 「데이터 · CORS · 프런트」 표를 봅니다. `NEXT_PUBLIC_PWA_ENABLED`(기본 off, `1`일 때만 서비스 워커·푸시 구독 UI)는 빌드 시점에 고정됩니다.
+
+
+### Track D10 — 텔레그램 메신저 채널 (기본 off)
+
+메신저 채널은 기본적으로 꺼져 있습니다(`CHANNELS_ENABLED=0`). 켤 때는 운영자가 백엔드 프로세스 환경에 전용 봇 토큰을 설정하고 `CHANNELS_ENABLED=1`로 배포해야 합니다. 토큰은 API 응답·로그·저장소에 기록하지 않습니다. `TELEGRAM_MODE` 기본값은 `poll`이며, 이 모드에서는 `backend/`에서 `python -m scripts.telegram_poll`을 별도 실행해야 합니다. Cue는 작업자를 설치하거나 자동 시작시키지 않습니다.
+
+로그인한 사용자가 채널 설정 탭에서 일회용 페어링 코드를 발급하고, 텔레그램 봇과의 개인 대화에서 `/pair <코드>`를 보내 연결합니다. 코드는 기본 10분 뒤 만료되며 해시만 저장합니다. 그룹 메시지와 연결되지 않은 발신자는 무시됩니다. 연결된 대화는 기존 채팅 경로를 사용하므로 대화 내용은 일반 대화와 같은 저장·삭제 정책을 따릅니다. 연결 해제는 기존 대화 기록을 삭제하지 않습니다.
+
+승인이 필요한 도구는 기존 승인 게이트에서 대기하며 텔레그램에서 실행하지 않습니다. 봇은 승인 요청의 세부 내용 대신 `APP_PUBLIC_URL`로 지정한 웹 앱 링크만 보냅니다. 주소를 설정하지 않은 경우 준비 점검에 경고가 표시됩니다. 웹훅 모드(`TELEGRAM_MODE=webhook`)는 `TELEGRAM_WEBHOOK_SECRET`과 운영자가 구성한 Telegram webhook endpoint가 필요합니다. 자세한 설정·보안 안내는 [docs/CHANNELS.md](docs/CHANNELS.md)를 참고하세요.
+
+| D10 환경 변수 | 기본값 | 설명 |
+|---|---|---|
+| `CHANNELS_ENABLED` | `0` | 텔레그램 채널 API와 UI를 명시적으로 켭니다. |
+| `TELEGRAM_MODE` | `poll` | `poll` 또는 `webhook`; 잘못된 값은 `poll`로 처리합니다. |
+| `TELEGRAM_BOT_TOKEN` | (없음) | 봇 자격증명. 백엔드 프로세스 환경에서만 제공하고 로그·문서·저장소에는 쓰지 않습니다. |
+| `TELEGRAM_WEBHOOK_SECRET` | (없음) | 웹훅 모드에서 Telegram secret-token 헤더와 비교할 값입니다. |
+| `CHANNEL_PAIRING_CODE_TTL_SECONDS` | `600` | 페어링 코드 유효 시간(60–3600초). |
+| `CHANNEL_RATE_LIMIT_PER_MINUTE` | `10` | 연결된 사용자별 메시지 제한(분당 1–60건). |
+| `APP_PUBLIC_URL` | (없음) | 승인 링크를 위한 공개 웹 앱 기본 주소. 설정되지 않으면 승인 화면 링크를 만들 수 없습니다. |

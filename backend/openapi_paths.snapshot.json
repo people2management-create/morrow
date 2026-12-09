@@ -63,6 +63,18 @@
   "/api/calendar/proposals": [
     "post"
   ],
+  "/api/channels/links/{link_id}": [
+    "delete"
+  ],
+  "/api/channels/pairing": [
+    "post"
+  ],
+  "/api/channels/status": [
+    "get"
+  ],
+  "/api/channels/telegram/webhook": [
+    "post"
+  ],
   "/api/chat/send": [
     "post"
   ],

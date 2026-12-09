@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 
-export type FeatureTabId = "tasks" | "topics" | "metrics";
+export type FeatureTabId = "tasks" | "topics" | "metrics" | "channels";
 export type FeatureTabAvailability = Record<FeatureTabId, boolean>;
 
 export type FeatureTabDefinition = {
@@ -14,10 +14,11 @@ export const FEATURE_TABS: FeatureTabDefinition[] = [
   { id: "tasks", label: "백그라운드 작업", icon: "agents", probePath: "/api/tasks" },
   { id: "topics", label: "주제별 기억", icon: "memory", probePath: "/api/memory/topics" },
   { id: "metrics", label: "관리자 지표", icon: "settings", probePath: "/api/admin/metrics?range=7d" },
+  { id: "channels", label: "메신저", icon: "chat", probePath: "/api/channels/status" },
 ];
 
 const API_BASE = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
-const hiddenAvailability: FeatureTabAvailability = { tasks: false, topics: false, metrics: false };
+const hiddenAvailability: FeatureTabAvailability = { tasks: false, topics: false, metrics: false, channels: false };
 const sessionProbeCache = new Map<string, Promise<FeatureTabAvailability>>();
 
 export function clearFeatureTabAvailabilityCache(): void {
