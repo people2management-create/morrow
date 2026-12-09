@@ -13,6 +13,7 @@ import math
 import os
 import sqlite3
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -24,6 +25,7 @@ from typing import Literal
 from app import config, database
 
 Status = Literal["PASS", "WARN", "FAIL"]
+_INTENTIONALLY_EMPTY_MIGRATION_VERSIONS = frozenset({22})
 
 
 @dataclass(frozen=True)
@@ -159,6 +161,137 @@ def _probe_checks() -> list[Check]:
     return results
 
 
+def _vault_encryption_key_check() -> Check:
+    keys = config.vault_encryption_keys()
+    if not keys:
+        if _truthy(os.getenv("BROWSER_ENABLED")):
+            return Check("vault encryption key", "WARN", "BROWSER_ENABLED=1인데 금고 암호화 키가 없습니다")
+        return Check("vault encryption key", "PASS", "미설정 — 브라우저 기능이 꺼져 있어 필요하지 않습니다")
+
+    try:
+        from cryptography.fernet import Fernet
+
+        for key in keys:
+            Fernet(key.encode("ascii"))
+    except (UnicodeError, TypeError, ValueError):
+        return Check("vault encryption key", "FAIL", "Fernet 키 형식이 아닙니다 (값은 표시하지 않음)")
+    return Check("vault encryption key", "PASS", "Fernet 키 형식 확인 (값은 표시하지 않음)")
+
+
+def _wave7_flag_checks(raw_mode: str) -> list[Check]:
+    checks = [_vault_encryption_key_check()]
+
+    if _truthy(os.getenv("BROWSER_ALLOW_PRIVATE_NETWORKS")):
+        checks.append(Check("BROWSER_ALLOW_PRIVATE_NETWORKS", "WARN", "사설 네트워크 접속 허용 — 대상·승인 경계를 검토하세요"))
+    else:
+        checks.append(Check("BROWSER_ALLOW_PRIVATE_NETWORKS", "PASS", "사설 네트워크 접속 허용 안 함"))
+
+    fallback_base = os.getenv("LLM_FALLBACK_API_BASE", "").strip()
+    fallback_model = os.getenv("LLM_FALLBACK_MODEL", "").strip()
+    if bool(fallback_base) != bool(fallback_model):
+        checks.append(Check("LLM fallback", "WARN", "API_BASE와 MODEL을 함께 설정해야 합니다 (주소·모델 값은 표시하지 않음)"))
+    elif fallback_base:
+        checks.append(Check("LLM fallback", "PASS", "API_BASE와 MODEL이 설정됨 (값은 표시하지 않음)"))
+    else:
+        checks.append(Check("LLM fallback", "PASS", "미설정 — 기본 off"))
+
+    background_tasks_enabled = _truthy(os.getenv("BACKGROUND_TASKS_ENABLED"))
+    if background_tasks_enabled and raw_mode != "auto":
+        checks.append(Check("BACKGROUND_TASKS_ENABLED", "WARN", "백그라운드 작업에는 AGENT_MODE=auto가 필요합니다"))
+    elif background_tasks_enabled:
+        checks.append(Check("BACKGROUND_TASKS_ENABLED", "PASS", "AGENT_MODE=auto"))
+    else:
+        checks.append(Check("BACKGROUND_TASKS_ENABLED", "PASS", "비활성"))
+
+    episode_auto_record = _truthy(os.getenv("MEMORY_EPISODE_AUTO_RECORD"))
+    topics_enabled = _truthy(os.getenv("MEMORY_TOPICS_ENABLED"))
+    if episode_auto_record and not topics_enabled:
+        checks.append(Check("MEMORY_EPISODE_AUTO_RECORD", "WARN", "자동 에피소드 기록에는 MEMORY_TOPICS_ENABLED=1이 필요합니다"))
+    else:
+        checks.append(Check("MEMORY_EPISODE_AUTO_RECORD", "PASS", "주제 기억 설정과 일치"))
+
+    guard_mode = os.getenv("TOOL_GUARD_MODE", "warn").strip().lower() or "warn"
+    if guard_mode == "block":
+        checks.append(Check("TOOL_GUARD_MODE", "WARN", "block 모드 — 근거 리포트 확인"))
+    else:
+        checks.append(Check("TOOL_GUARD_MODE", "PASS", "block 모드가 아님"))
+    return checks
+
+
+def _premigration_backup_keep_check() -> Check:
+    raw = os.getenv("PREMIGRATION_BACKUP_KEEP")
+    if raw is None or not raw.strip():
+        return Check("PREMIGRATION_BACKUP_KEEP", "PASS", "미설정 — 기본값 2개 사용")
+    try:
+        keep = int(raw)
+    except ValueError:
+        return Check("PREMIGRATION_BACKUP_KEEP", "WARN", "정수가 아니어서 기본값 2개를 사용합니다")
+    if keep <= 0:
+        return Check("PREMIGRATION_BACKUP_KEEP", "PASS", f"{keep} — 자동 정리 비활성")
+    return Check("PREMIGRATION_BACKUP_KEEP", "PASS", f"{keep}개 보존")
+
+
+def _database_wal_checks() -> list[Check]:
+    db_path = Path(config.DB_PATH).expanduser().resolve()
+    results: list[Check] = []
+    try:
+        uri = db_path.as_uri() + "?mode=ro"
+        with sqlite3.connect(uri, uri=True, timeout=2.0) as conn:
+            conn.execute("PRAGMA query_only=ON")
+            mode = str(conn.execute("PRAGMA journal_mode").fetchone()[0]).lower()
+        if mode == "wal":
+            results.append(Check("SQLite journal mode", "PASS", "WAL 모드"))
+        else:
+            results.append(Check("SQLite journal mode", "WARN", f"WAL이 아닌 모드 ({mode})"))
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        results.append(Check("SQLite journal mode", "WARN", f"읽기 전용 확인 실패 ({type(exc).__name__})"))
+
+    wal_path = Path(f"{db_path}-wal")
+    try:
+        if wal_path.is_file() and not wal_path.is_symlink():
+            results.append(Check("SQLite WAL sidecar", "PASS", "파일 존재 (내용은 읽지 않음)"))
+        else:
+            results.append(Check("SQLite WAL sidecar", "WARN", "정보성: 파일 없음 — checkpoint 또는 DB 종료 후 정상일 수 있습니다"))
+    except OSError as exc:
+        results.append(Check("SQLite WAL sidecar", "WARN", f"상태 확인 실패 ({type(exc).__name__})"))
+    return results
+
+
+def _recent_database_backup_check() -> Check:
+    db_path = Path(config.DB_PATH).expanduser()
+    backup_targets = (
+        (db_path.parent / "backups", "*.pre-migration-v*.sqlite3"),
+        (db_path.parent / "backups" / "daily", "agent.daily-*.sqlite3"),
+    )
+    candidates: list[float] = []
+    try:
+        for directory, pattern in backup_targets:
+            for candidate in directory.glob(pattern):
+                try:
+                    if candidate.is_file() and not candidate.is_symlink():
+                        candidates.append(candidate.stat().st_mtime)
+                except OSError:
+                    continue
+    except OSError as exc:
+        return Check("database backups", "WARN", f"상태 확인 실패 ({type(exc).__name__})")
+
+    if not candidates:
+        return Check("database backups", "WARN", "정보성: 최근 30일 내 백업 파일 없음 (백업 전이거나 이력이 없을 수 있습니다)")
+    age_seconds = max(0.0, time.time() - max(candidates))
+    if age_seconds <= 30 * 24 * 60 * 60:
+        return Check("database backups", "PASS", "최근 30일 이내 사전 마이그레이션 또는 일일 백업 파일 확인 (내용은 읽지 않음)")
+    age_days = int(age_seconds // (24 * 60 * 60))
+    return Check("database backups", "WARN", f"정보성: 최근 30일 내 백업 파일 없음 (가장 최근 파일은 {age_days}일 전)")
+
+
+def _wave7_checks(raw_mode: str) -> list[Check]:
+    checks = _wave7_flag_checks(raw_mode)
+    checks.append(_premigration_backup_keep_check())
+    checks.extend(_database_wal_checks())
+    checks.append(_recent_database_backup_check())
+    return checks
+
+
 def run_checks(*, probe: bool = False) -> list[Check]:
     """Return readiness checks without writing environment or database state."""
     checks: list[Check] = []
@@ -255,7 +388,7 @@ def run_checks(*, probe: bool = False) -> list[Check]:
             else:
                 current = max(applied)
                 latest = max(expected)
-                extra = sorted(applied - expected)
+                extra = sorted((applied - expected) - _INTENTIONALLY_EMPTY_MIGRATION_VERSIONS)
                 detail = f"최신 저장소 버전 {latest}까지 적용됨 (DB 현재 최대 {current})"
                 if extra:
                     detail += "; 코드에 없는 적용 기록 있음"
@@ -269,6 +402,7 @@ def run_checks(*, probe: bool = False) -> list[Check]:
             ]
         )
 
+    checks.extend(_wave7_checks(raw_mode))
     if probe:
         checks.extend(_probe_checks())
     else:
