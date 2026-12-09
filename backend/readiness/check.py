@@ -203,6 +203,18 @@ def _wave7_flag_checks(raw_mode: str) -> list[Check]:
     else:
         checks.append(Check("BACKGROUND_TASKS_ENABLED", "PASS", "비활성"))
 
+    subagents_enabled = _truthy(os.getenv("SUBAGENTS_ENABLED"))
+    if subagents_enabled and raw_mode != "auto":
+        checks.append(Check("SUBAGENTS_ENABLED", "WARN", "켜졌지만 AGENT_MODE=auto가 아니라 도구 루프가 없어 동작하지 않습니다"))
+    elif subagents_enabled:
+        checks.append(Check(
+            "SUBAGENTS_ENABLED",
+            "PASS",
+            f"활성 — 동시 실행 {config.subagents_max_concurrency()}개, 턴당 {config.subagents_max_per_turn()}개",
+        ))
+    else:
+        checks.append(Check("SUBAGENTS_ENABLED", "PASS", "비활성"))
+
     episode_auto_record = _truthy(os.getenv("MEMORY_EPISODE_AUTO_RECORD"))
     topics_enabled = _truthy(os.getenv("MEMORY_TOPICS_ENABLED"))
     if episode_auto_record and not topics_enabled:

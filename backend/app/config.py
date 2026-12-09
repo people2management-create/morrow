@@ -986,3 +986,41 @@ def channels_readiness() -> tuple[str, str]:
     if telegram_mode() == "webhook" and not telegram_webhook_secret():
         return "WARN", "webhook secret token이 설정되지 않았습니다 (값은 표시하지 않음)"
     return "PASS", f"{telegram_mode()} 모드 설정됨 (비밀 값은 표시하지 않음)"
+
+
+# --- subagents ---
+def subagents_enabled() -> bool:
+    """Real subagents (delegate_task) are opt-in; off removes the tool and the status route."""
+    return os.getenv("SUBAGENTS_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def subagents_max_concurrency() -> int:
+    """Children running at once; 1 matches a single-slot local model server."""
+    return _bounded_int("SUBAGENTS_MAX_CONCURRENCY", 1, 1, 4)
+
+
+def subagents_max_per_turn() -> int:
+    return _bounded_int("SUBAGENTS_MAX_PER_TURN", 3, 1, 10)
+
+
+def subagents_max_steps() -> int:
+    return _bounded_int("SUBAGENTS_MAX_STEPS", 4, 1, 12)
+
+
+def subagents_max_tokens() -> int:
+    """Per-child token cap; only enforced when the model reports usage (0 disables it)."""
+    return _bounded_int("SUBAGENTS_MAX_TOKENS", 4000, 0, 1_000_000)
+
+
+def subagents_timeout_seconds() -> float:
+    """Per-child wall-clock ceiling (the parent tool timeout may make the effective cap lower)."""
+    return _bounded_float("SUBAGENTS_TIMEOUT_SECONDS", 120.0, 1.0, 3600.0)
+
+
+def subagents_turn_budget_seconds() -> float:
+    """Total wall clock for every child of one parent turn."""
+    return _bounded_float("SUBAGENTS_TURN_BUDGET_SECONDS", 300.0, 1.0, 3600.0)
+
+
+def subagents_summary_max_chars() -> int:
+    return _bounded_int("SUBAGENTS_SUMMARY_MAX_CHARS", 4000, 100, 100_000)

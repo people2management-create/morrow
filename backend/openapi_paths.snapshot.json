@@ -250,6 +250,9 @@
   "/api/search/documents": [
     "post"
   ],
+  "/api/subagents/status": [
+    "get"
+  ],
   "/api/tasks": [
     "get",
     "post"
