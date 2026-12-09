@@ -56,7 +56,7 @@ def _create_calendar_proposal(payload: CalendarProposalInput, user: dict[str, An
     key = payload.idempotency_key or secrets.token_urlsafe(18)
     approval_id = secrets.token_hex(16)
     now = iso_now()
-    body = {"title": payload.title.strip(), "starts_at": start, "ends_at": end, "notes": payload.notes.strip(), "provider": payload.provider, "destination": "Google Calendar 기본 캘린더" if payload.provider == "google-calendar" else "로컬 데모 캘린더", "reversible": True}
+    body = {"title": payload.title.strip(), "starts_at": start, "ends_at": end, "notes": payload.notes.strip(), "provider": payload.provider, "destination": "Google Calendar 기본 캘린더" if payload.provider == "google-calendar" else "morrow 자체 캘린더" if payload.provider == "local" else "로컬 데모 캘린더", "reversible": True}
     with get_db() as conn:
         require_calendar(conn, user["id"], payload.provider)
         existing = conn.execute("SELECT * FROM approvals WHERE user_id=? AND idempotency_key=?", (user["id"], key)).fetchone()

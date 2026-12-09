@@ -137,6 +137,17 @@ def mcp_encryption_key() -> str | None:
     return value or None
 
 
+def mcp_local_schema_check() -> str:
+    """D12: check remote MCP arguments locally before an approval card is made.
+
+    "0" keeps the current behavior (no check), "warn" records a code-only audit and
+    proceeds, and "1" rejects the call with an ordinary tool error. Unknown values
+    fall back to "0" so a typo never changes behavior.
+    """
+    value = os.getenv("MCP_LOCAL_SCHEMA_CHECK", "0").strip().lower()
+    return value if value in {"0", "warn", "1"} else "0"
+
+
 def _bounded_int(name: str, default: int, minimum: int, maximum: int) -> int:
     try:
         return min(maximum, max(minimum, int(os.getenv(name, str(default)))))

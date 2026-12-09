@@ -28,6 +28,8 @@ MAX_RANGE = timedelta(days=90)
 GOOGLE_TIMEOUT_SECONDS = 5.0
 GOOGLE_MAX_EVENTS = 250
 MAX_EVENT_ROWS = 5_000
+# The agent tool shows at most 50 own events per call; a full page is reported as truncated.
+TOOL_EVENT_LIMIT = 50
 SEOUL = timezone(timedelta(hours=9))
 
 EVENT_COLUMNS = "id,title,starts_at,ends_at,notes,created_at"
@@ -109,6 +111,27 @@ def list_events(user_id: str, start: str, end: str) -> list[dict[str, Any]]:
         ).fetchall()
     events = [_row_to_event(row) for row in rows]
     return [event for event in events if _overlaps(event, start_utc, end_utc)]
+
+
+def list_events_for_tool(
+    user_id: str, start: str, end: str, limit: int = TOOL_EVENT_LIMIT
+) -> tuple[list[dict[str, Any]], bool]:
+    """Return ``(events, truncated)`` for the agent tool (D12).
+
+    The same window rules as :func:`list_events` apply. One extra row is fetched so a
+    full page can be reported as truncated without a second query.
+    """
+    start_utc, end_utc = _range_bounds(start, end)
+    wide_start = (start_utc - timedelta(days=1)).isoformat(timespec="minutes")
+    wide_end = (end_utc + timedelta(days=1)).isoformat(timespec="minutes")
+    with get_db() as conn:
+        rows = conn.execute(
+            f"SELECT {EVENT_COLUMNS} FROM calendar_events "
+            "WHERE user_id=? AND starts_at<? AND ends_at>? ORDER BY starts_at LIMIT ?",
+            (user_id, wide_end, wide_start, limit + 1),
+        ).fetchall()
+    events = [event for event in (_row_to_event(row) for row in rows) if _overlaps(event, start_utc, end_utc)]
+    return events[:limit], len(events) > limit
 
 
 def create_event(user_id: str, title: str, starts_at: str, ends_at: str, notes: str = "") -> dict[str, Any]:

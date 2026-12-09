@@ -517,6 +517,7 @@ sqlite3 data/backups/agent.manual-<시각>.sqlite3 "PRAGMA integrity_check;"
 | `AGENT_MAX_TOOLS_EXPOSED` | `12` | 요청마다 모델에 노출할 MCP 도구 수 상한(1–100). |
 | `MCP_ENABLED` / `MCP_STDIO_ALLOWED` | `0` / `0` | MCP 클라이언트, 관리자 등록 stdio 서버 허용. |
 | `MCP_ENCRYPTION_KEY` | (없음) | MCP 서버 비밀 저장용 Fernet 키. 없으면 비밀 저장 요청이 503. |
+| `MCP_LOCAL_SCHEMA_CHECK` | `0` | D12-tools-hardening: 원격 MCP 스키마의 최상위 `type`·`required`·`additionalProperties=false`일 때 모르는 키를 승인 카드 전에 검사합니다(새 의존성 없음). `0` = 끔(현재 동작), `warn` = 감사 `mcp.schema_warn`(코드·도구 이름만, 인자 값 없음)을 남기고 진행, `1` = 일반 도구 오류로 거절(외부 호출 0회·승인 카드 미생성). 잘못된 값은 `0`으로 동작합니다. |
 | `LOG_PROMPTS` | `0` | `1`이면 프롬프트 해시·길이만 로그에 허용. 본문은 저장하지 않음. |
 | `METRICS_RANGE_DAYS` | `7` | 관리자 지표 기본 기간(1–365일). |
 | `SQLITE_WAL_ENABLED` / `SQLITE_BUSY_TIMEOUT_MS` | `1` / `5000` | WAL 사용, 잠금 대기(ms). 재시도는 `SQLITE_COMMIT_RETRIES`(3)·`SQLITE_COMMIT_RETRY_DELAY_MS`(50). |

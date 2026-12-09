@@ -154,6 +154,9 @@ def current_user(
 
 
 def require_calendar(conn: sqlite3.Connection, user_id: str, provider: str = "demo-calendar") -> None:
+    if provider == "local":
+        # morrow's own calendar belongs to the user; nothing has to be connected (D12).
+        return
     if provider == "google-calendar":
         row = conn.execute("SELECT 1 FROM google_tokens WHERE user_id=?", (user_id,)).fetchone()
         if not row:

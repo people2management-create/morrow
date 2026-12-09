@@ -277,7 +277,7 @@ def test_untrusted_tool_context_is_recorded_on_later_approval(tmp_path, monkeypa
     assert calls[0]["tools"] and calls[1]["tools"]
 
 
-def test_calendar_proposal_auto_without_connected_calendar_returns_actionable_error(tmp_path, monkeypatch):
+def test_calendar_proposal_auto_without_connected_calendar_uses_the_own_calendar(tmp_path, monkeypatch):
     client = make_client(tmp_path, monkeypatch)
     headers = signup(client)
     user_id = client.get("/api/me", headers=headers).json()["id"]
@@ -289,9 +289,11 @@ def test_calendar_proposal_auto_without_connected_calendar_returns_actionable_er
     })
     assert args["provider"] == "auto"
     result = tool.request_approval(ToolContext(user_id), args)
-    assert result is not None and result.ok is False
-    assert "Google Calendar" in result.summary and "데모 캘린더" in result.summary
-    assert client.get("/api/approvals", headers=headers).json() == []
+    # D12: morrow's own calendar always exists, so there is no connection error any more.
+    assert result is not None and result.ok is True and result.approval_id
+    proposal = next(item for item in client.get("/api/approvals", headers=headers).json() if item["id"] == result.approval_id)
+    assert proposal["payload"]["provider"] == "local"
+    assert proposal["payload"]["destination"] == "morrow 자체 캘린더"
 
 
 def test_calendar_proposal_auto_prefers_google_when_only_google_is_connected(tmp_path, monkeypatch):

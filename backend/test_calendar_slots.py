@@ -218,10 +218,11 @@ def test_google_calendar_lookup_uses_mocked_read_request_and_handles_all_day_eve
     assert calls[0]["params"]["timeMin"] == "2027-01-31T23:00:00Z"
 
 
-def test_unconnected_calendar_returns_guidance_without_calling_google(tmp_path, monkeypatch):
+def test_unconnected_calendar_reads_the_own_calendar_without_calling_google(tmp_path, monkeypatch):
     client = _make_client(tmp_path, monkeypatch)
     headers = _signup(client, "calendar-unconnected@example.com")
     user_id = _user_id(headers)
+    _insert_event(user_id, "own-event", "Synthetic own event", "2027-03-01T09:30:00+09:00", "2027-03-01T10:00:00+09:00")
 
     def unexpected_request(*_args, **_kwargs):
         raise AssertionError("unconnected calendars must not call the Google API")
@@ -236,8 +237,39 @@ def test_unconnected_calendar_returns_guidance_without_calling_google(tmp_path, 
             "duration_minutes": 30,
         },
     )
-    assert result.ok is False
-    assert "연결된 캘린더가 없습니다" in result.summary
+    assert result.ok is True
+    assert result.content["provider"] == "local"
+    assert "연결된 캘린더가 없습니다" not in result.summary
+    assert result.content["slots"][0] == {
+        "starts_at": "2027-03-01T09:00+09:00",
+        "ends_at": "2027-03-01T09:30+09:00",
+    }
+    slot_starts = {slot["starts_at"] for slot in result.content["slots"]}
+    assert "2027-03-01T09:30+09:00" not in slot_starts  # the own event blocks this half hour
+    assert "2027-03-01T10:00+09:00" in slot_starts
+
+
+def test_unconnected_calendar_conflict_check_still_uses_only_the_own_calendar(tmp_path, monkeypatch):
+    client = _make_client(tmp_path, monkeypatch)
+    headers = _signup(client, "calendar-unconnected-conflict@example.com")
+    user_id = _user_id(headers)
+    _insert_event(user_id, "own-event", "Synthetic own event", "2027-03-01T09:00:00+09:00", "2027-03-01T10:00:00+09:00")
+
+    def unexpected_request(*_args, **_kwargs):
+        raise AssertionError("unconnected calendars must not call the Google API")
+
+    monkeypatch.setattr(calendar_slots, "google_calendar_request", unexpected_request)
+    result = _run(
+        "calendar_check_conflicts",
+        user_id,
+        {
+            "start_at": "2027-03-01T09:30:00+09:00",
+            "end_at": "2027-03-01T10:30:00+09:00",
+        },
+    )
+    assert result.ok is True
+    assert result.content["provider"] == "local"
+    assert result.content["has_conflict"] is True
 
 
 def test_invalid_or_oversized_time_ranges_fail_without_calendar_access():

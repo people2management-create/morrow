@@ -71,7 +71,7 @@ class CalendarProposalInput(BaseModel):
     starts_at: str
     ends_at: str
     notes: str = Field(default="", max_length=2000)
-    provider: str = Field(default="demo-calendar", pattern="^(demo-calendar|google-calendar)$")
+    provider: str = Field(default="demo-calendar", pattern="^(demo-calendar|google-calendar|local)$")
     idempotency_key: str | None = Field(default=None, max_length=100)
 
 class CodeInput(BaseModel):

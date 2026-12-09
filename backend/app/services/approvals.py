@@ -280,7 +280,9 @@ def _calendar_create_handler(conn: sqlite3.Connection, row: sqlite3.Row, user: d
         result = {
             "event_id": event_id,
             "verified": True,
-            "message": "로컬 데모 캘린더에 일정이 생성됐습니다.",
+            "message": "morrow 자체 캘린더에 일정이 생성됐습니다."
+            if provider == "local"
+            else "로컬 데모 캘린더에 일정이 생성됐습니다.",
         }
     conn.execute(
         "UPDATE approvals SET status='approved',result_json=?,updated_at=? WHERE id=?",
