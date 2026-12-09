@@ -13,6 +13,7 @@ from app import config
 from app.database import get_db
 from app.deps import current_user, owned_conversation
 from app.services.llm import call_model
+from app.services.doc_vision import enrich_pdf_with_vision
 from app.services.rag import delete_document_vectors, index_document, search_documents
 from app.shared import MAX_UPLOAD_BYTES, audit, extract_document, iso_now
 
@@ -49,6 +50,9 @@ def upload_document(
     stored_path = config.UPLOAD_DIR / f"{doc_id}{suffix}"
     stored_path.write_bytes(data)
     extracted, pages = extract_document(safe_name, data)
+    if suffix == ".pdf":
+        vision_result = enrich_pdf_with_vision(safe_name, data, extracted, pages)
+        extracted, pages = vision_result.extracted_text, vision_result.pages
     mime_type = file.content_type or mimetypes.guess_type(safe_name)[0] or "application/octet-stream"
     created_at = iso_now()
     with get_db() as conn:
