@@ -38,6 +38,22 @@
   "/api/auth/signup": [
     "post"
   ],
+  "/api/browser/sessions": [
+    "get",
+    "post"
+  ],
+  "/api/browser/sessions/{session_id}": [
+    "get"
+  ],
+  "/api/browser/sessions/{session_id}/close": [
+    "post"
+  ],
+  "/api/browser/sessions/{session_id}/snapshot": [
+    "get"
+  ],
+  "/api/browser/status": [
+    "get"
+  ],
   "/api/calendar/events": [
     "get"
   ],
@@ -195,9 +211,6 @@
   "/api/notifications/{notification_id}/read": [
     "post"
   ],
-  "/api/orchestrator/run": [
-    "post"
-  ],
   "/api/push/config": [
     "get"
   ],
@@ -240,5 +253,23 @@
   ],
   "/api/tasks/{task_id}/steer": [
     "post"
+  ],
+  "/api/vault/cards": [
+    "get",
+    "post"
+  ],
+  "/api/vault/cards/{card_id}": [
+    "delete"
+  ],
+  "/api/vault/logins": [
+    "get",
+    "post"
+  ],
+  "/api/vault/logins/{login_id}": [
+    "delete",
+    "patch"
+  ],
+  "/api/vault/status": [
+    "get"
   ]
 }

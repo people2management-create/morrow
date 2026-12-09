@@ -38,14 +38,6 @@ def health() -> dict[str, Any]:
         }
     return summary
 
-@router.post("/api/orchestrator/run")
-def orchestrate_task(payload: OrchestratorInput, user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
-    unknown_agents = sorted(set(payload.agent_ids) - set(AGENT_CATALOG))
-    if unknown_agents: raise HTTPException(status_code=422, detail=f"지원하지 않는 담당 에이전트입니다: {', '.join(unknown_agents)}")
-    result = run_orchestrator(payload.prompt.strip(), payload.agent_ids or None)
-    with get_db() as conn: audit(conn, user["id"], "orchestrator.completed", {"agent_ids": [a["id"] for a in result["agents"]], "mode": "mock", "side_effects": False})
-    return {"run_id": secrets.token_hex(12), "created_at": iso_now(), **result}
-
 LANGUAGE_NAMES = {"python": "Python", "javascript": "JavaScript", "typescript": "TypeScript", "html": "HTML", "css": "CSS", "sql": "SQL", "bash": "Bash", "go": "Go", "rust": "Rust"}
 CODE_ERROR = "코드 초안 생성을 위한 채팅 모델에 연결할 수 없습니다. 서버의 OpenAI 호환 API 설정을 확인해 주세요."
 def code_messages(payload: CodeInput) -> list[dict[str, Any]]:
