@@ -144,7 +144,7 @@
 
 (**이 문단은 웨이브 7 시작 시점(2026-12-08) 기록이다. 현재 상태는 바로 위 문서 머리말과 아래 「웨이브 7 진행 현황」을 따른다.**) 웨이브 1–6과 별도 개발 AI의 #78–#82는 모두 병합·운영 배포됐다(`main` @ [`f717e13`](https://github.com/people2management-create/morrow/commit/f717e13), 운영 마이그레이션 0001–0023, 0022는 의도된 빈 번호, `PREMIGRATION_BACKUP_KEEP=2`). 운영 플래그: `AGENT_MODE=auto`·`AGENT_VERIFY=shadow`·`RAG_JUDGE_MODE=shadow`·`TOOL_GUARD_MODE` 미설정(=warn), 푸시·MCP·샌드박스·예약·백그라운드 작업·주제 기억·브라우저·금고는 off. 웨이브 7은 **「남은 구현」에서 시작 조건이 이미 충족된 것**만 모은 14개 트랙이다. 용량이 모자라면 그룹 1을 먼저 열고, 그룹 1 안에서는 **W7-vault-a·W7-vault-c·W7-llm-fallback → 나머지** 순으로 연다. **운영 서버·`.env`·`.env.local`·`AGENT_MODE`·모델 바이너리·사이드카/판단 모델/리랭커/Colima/Docker 설정은 Cue가 건드리지 않는다.**
 
-### 웨이브 7 진행 현황 (2026-12-09)
+### 웨이브 7 진행 현황 — 구현 트랙 모두 병합, 최종 main 64d0c70
 
 | 트랙 | 그룹 | 상태 | PR / 병합 커밋 |
 |---|---|---|---|
@@ -156,9 +156,9 @@
 | W7-vault-a/-b/-c | G1·G2 | 완료(별도 개발 AI가 구현) | [PR #85](https://github.com/people2management-create/morrow/pull/85) [`fe3f98c`](https://github.com/people2management-create/morrow/commit/fe3f98c), 후속 [PR #92](https://github.com/people2management-create/morrow/pull/92) [`f739317`](https://github.com/people2management-create/morrow/commit/f739317) |
 | W7-ui-0 | G1 | 완료 | [PR #88](https://github.com/people2management-create/morrow/pull/88) |
 | W7-ui-tasks | G2 | 완료 — PR #98 병합(83c8031) | [PR #98](https://github.com/people2management-create/morrow/pull/98); `BACKGROUND_TASKS_ENABLED` 기본값은 off이며, 배포 후 켜기와 운영 스모크는 사용자 몫. |
-| W7-ui-topics | G2 | 완료(기본 off) | [PR #99](https://github.com/people2management-create/morrow/pull/99) |
-| W7-ui-metrics | G2 | 검토 중 | [PR #100](https://github.com/people2management-create/morrow/pull/100); admin.py/test_metrics.py 범위 확장(사용자 승인) |
-| W7-readiness | G2 | 진행 중(초안 PR #95; G1 및 coordinator 승인 대기) | [PR #95](https://github.com/people2management-create/morrow/pull/95) |
+| W7-ui-topics | G2 | 완료(기본 off) | [PR #99](https://github.com/people2management-create/morrow/pull/99) [`43bfdbd`](https://github.com/people2management-create/morrow/commit/43bfdbd) |
+| W7-ui-metrics | G2 | 완료 | [PR #100](https://github.com/people2management-create/morrow/pull/100) [`40bd144`](https://github.com/people2management-create/morrow/commit/40bd144) |
+| W7-readiness | G2 | 완료 | [PR #95](https://github.com/people2management-create/morrow/pull/95) [`c756e44`](https://github.com/people2management-create/morrow/commit/c756e44) |
 | W7-shared-split | G3 | 완료 | [PR #105](https://github.com/people2management-create/morrow/pull/105) [`e4bd79a`](https://github.com/people2management-create/morrow/commit/e4bd79a) |
 
 Cue 트랙이 아닌 병합: [PR #93](https://github.com/people2management-create/morrow/pull/93) [`271b73a`](https://github.com/people2management-create/morrow/commit/271b73a)(Jina 검색 공급자·DuckDuckGo 폴백 전용·SearXNG 엔진/카테고리 전달·읽기 전용 `read_web_page` 도구; 운영은 `WEB_READ_ENABLED=1`, 운영 배포 완료).
