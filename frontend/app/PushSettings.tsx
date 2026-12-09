@@ -7,6 +7,9 @@ const pwaFeatureEnabled = process.env.NEXT_PUBLIC_PWA_ENABLED === "1";
 
 type PermissionState = NotificationPermission | "unsupported";
 
+// The response of POST /api/push/test; kept here because lib/api.ts is owned by another track.
+type TestPushResponse = { ok?: boolean; sent?: number; failed?: number };
+
 function applicationServerKey(value: string): ArrayBuffer {
   const base64 = value.replace(/-/g, "+").replace(/_/g, "/");
   const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
@@ -34,6 +37,9 @@ export default function PushSettings() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [testing, setTesting] = useState(false);
+  const [testNotice, setTestNotice] = useState("");
+  const [testError, setTestError] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -151,6 +157,24 @@ export default function PushSettings() {
     }
   }
 
+  async function sendTestPush() {
+    if (!subscription) return;
+    setTesting(true);
+    setTestError("");
+    setTestNotice("");
+    try {
+      const result = await api<TestPushResponse>("/api/push/test", { method: "POST" });
+      const sent = typeof result.sent === "number" ? result.sent : 0;
+      setTestNotice(sent > 0
+        ? "시험 알림을 보냈습니다. 잠시 뒤 이 기기의 알림을 확인해 주세요."
+        : "시험 알림을 보냈지만 도착 여부를 확인하지 못했습니다. 기기 알림 설정을 확인해 주세요.");
+    } catch (cause) {
+      setTestError(cause instanceof Error ? cause.message : "시험 알림을 보내지 못했습니다.");
+    } finally {
+      setTesting(false);
+    }
+  }
+
   const serverEnabled = configEnabled(config);
   const publicKeyAvailable = Boolean(configPublicKey(config));
   const canSubscribe = pwaFeatureEnabled
@@ -195,5 +219,24 @@ export default function PushSettings() {
       </button>
     </div>
     <div className="info-banner"><span className="info-mark">i</span><p>iPhone·iPad에서는 홈 화면에 추가한 웹 앱과 운영체제의 알림 지원 여부에 따라 사용할 수 있습니다. 알림 내용에는 민감한 정보를 표시하지 않습니다.</p></div>
+    <div className="settings-card">
+      <div className="integration-badge" aria-hidden="true">🔔</div>
+      <div className="settings-card-copy">
+        <strong>시험 알림</strong>
+        <span>{subscription
+          ? "이 기기로 제목만 담은 시험 알림을 한 건 보냅니다."
+          : "이 기기를 먼저 등록해야 시험 알림을 보낼 수 있습니다."}</span>
+        {testError && <span role="alert">{testError}</span>}
+        {testNotice && <span role="status">{testNotice}</span>}
+      </div>
+      <button
+        type="button"
+        className="secondary-btn"
+        disabled={loading || testing || !subscription}
+        onClick={() => void sendTestPush()}
+      >
+        {testing ? "보내는 중…" : "시험 알림 보내기"}
+      </button>
+    </div>
   </section>;
 }

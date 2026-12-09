@@ -9,11 +9,17 @@ self.addEventListener("push", (event) => {
   const title = typeof payload.title === "string" && payload.title.trim()
     ? payload.title.trim().slice(0, 80)
     : "morrow";
+  // A tag replaces an earlier notification of the same kind on the device, so the
+  // server-side dedupe also holds when several pushes arrive close together.
+  const tag = typeof payload.tag === "string" && payload.tag.trim()
+    ? payload.tag.trim().slice(0, 64)
+    : undefined;
 
   event.waitUntil(self.registration.showNotification(title, {
     body: "새 알림이 도착했습니다. 앱에서 확인해 주세요.",
     icon: "/icons/icon-192.png",
     badge: "/icons/icon-192.png",
+    tag,
     data: { url: "/" },
   }));
 });

@@ -14,7 +14,7 @@ from fastapi import HTTPException
 
 from app import config
 from app.database import get_db, retry_locked
-from app.services import param_guard
+from app.services import param_guard, push_events
 from app.shared import audit, iso_now
 
 logger = logging.getLogger("morrow.approvals")
@@ -161,6 +161,7 @@ def insert_approval(
         "approval.requested",
         {"approval_id": approval_id, "kind": kind, "source": source, "tool_call_id": tool_call_id},
     )
+    push_events.notify_approval_pending(conn, user_id)
     return approval_id
 
 

@@ -128,10 +128,10 @@ def test_successful_send_uses_title_only_and_updates_success_time(push_context, 
     client = push_context["client"]
     owner = push_context["tokens"]["owner"]
     assert client.post("/api/push/subscribe", headers=_headers(owner), json=_payload()).status_code == 200
-    sent: list[tuple[dict, dict, str, str]] = []
+    sent: list[tuple[dict, dict, str, str, int, str]] = []
 
-    def capture(subscription_info, *, data, private_key, subject):
-        sent.append((subscription_info, json.loads(data), private_key, subject))
+    def capture(subscription_info, *, data, private_key, subject, ttl, urgency):
+        sent.append((subscription_info, json.loads(data), private_key, subject, ttl, urgency))
         return None
 
     monkeypatch.setattr(push_service, "_send_webpush", capture)
@@ -139,12 +139,14 @@ def test_successful_send_uses_title_only_and_updates_success_time(push_context, 
         push_service.send_notification(conn, "owner", "예약 작업 완료")
 
     assert len(sent) == 1
-    subscription_info, payload, private_key, subject = sent[0]
+    subscription_info, payload, private_key, subject, ttl, urgency = sent[0]
     assert subscription_info["endpoint"] == "https://push.example.net/v1/device"
     assert subscription_info["keys"] == _subscription_keys()
     assert payload == {"title": "예약 작업 완료"}
     assert private_key == "test-private-key-for-encryption"
     assert subject == "mailto:push@example.com"
+    assert ttl == 86400
+    assert urgency == "normal"
     with get_db() as conn:
         row = conn.execute("SELECT failure_count,last_success_at FROM push_subscriptions").fetchone()
         assert row["failure_count"] == 0
@@ -220,7 +222,7 @@ def test_scheduler_notification_survives_provider_failure_and_sends_no_body(push
 
     sent_payloads: list[dict] = []
 
-    def fail(subscription_info, *, data, private_key, subject):
+    def fail(subscription_info, *, data, private_key, subject, ttl, urgency):
         sent_payloads.append(json.loads(data))
         raise _FakePushFailure(503)
 
