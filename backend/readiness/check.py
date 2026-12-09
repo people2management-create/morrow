@@ -228,6 +228,8 @@ def _wave7_flag_checks(raw_mode: str) -> list[Check]:
     else:
         checks.append(Check("TOOL_GUARD_MODE", "PASS", "block 모드가 아님"))
     checks.append(Check("vision", *config.vision_readiness()))
+
+    checks.append(_gmail_readonly_check())
     return checks
 
 
@@ -249,6 +251,16 @@ def _model_roles_check() -> Check:
         f"날짜 주입={'켬' if config.system_prompt_include_date() else '끔'} — 엔드포인트 주소·키는 표시하지 않음"
     )
     return Check("model roles", "PASS", detail)
+
+
+def _gmail_readonly_check() -> Check:
+    """One read-only line: whether Gmail search/read tools are on."""
+    if not config.google_scopes_gmail():
+        return Check("Gmail 읽기 전용", "PASS", "꺼짐 — 도구 등록 안 함")
+    missing = [name for name in ("GOOGLE_CLIENT_ID", "GOOGLE_CLIENT_SECRET", "GOOGLE_REDIRECT_URI") if not os.getenv(name)]
+    if missing:
+        return Check("Gmail 읽기 전용", "WARN", "켜짐 — Google OAuth 설정이 없어 연결할 수 없습니다")
+    return Check("Gmail 읽기 전용", "PASS", "켜짐 — gmail.readonly 검색·읽기만 (보내기·수정 없음)")
 
 
 def _premigration_backup_keep_check() -> Check:

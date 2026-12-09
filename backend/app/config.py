@@ -1072,3 +1072,22 @@ def vision_readiness() -> tuple[str, str]:
     if not renderer_ready:
         return "WARN", "PDF 렌더러(pypdfium2 및 Pillow)를 찾지 못해 스캔 PDF OCR을 사용할 수 없습니다"
     return "PASS", "비전 입력 및 스캔 PDF OCR 활성 설정 확인 (모델 서버는 별도 확인)"
+
+# --- gmail (D8) ---
+def google_scopes_gmail() -> bool:
+    """The Gmail read-only scope and tools are opt-in (off by default).
+
+    Even when on, only ``gmail.readonly`` is requested: sending, modifying,
+    deleting and label changes are out of scope by design.
+    """
+    return os.getenv("GOOGLE_SCOPES_GMAIL", "0").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def gmail_max_body_chars() -> int:
+    """Maximum characters of message body text handed to the model."""
+    return _bounded_int("GMAIL_MAX_BODY_CHARS", 20000, 500, 100000)
+
+
+def gmail_max_results() -> int:
+    """Default and ceiling for one search; the tool allows at most ten per request."""
+    return _bounded_int("GMAIL_MAX_RESULTS", 10, 1, 25)
