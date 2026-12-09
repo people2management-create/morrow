@@ -223,9 +223,10 @@ def find_conflicts(
 
 
 def event_as_dict(event: CalendarEvent, tz: Any) -> dict[str, str]:
+    """Render one event in the given zone (the tool passes APP_TIMEZONE, D12b)."""
     return {
         "id": event.id,
         "title": event.title,
-        "starts_at": event.starts_at.astimezone(tz).isoformat(timespec="minutes"),
-        "ends_at": event.ends_at.astimezone(tz).isoformat(timespec="minutes"),
+        "starts_at": event.starts_at.astimezone(tz).isoformat(timespec="seconds"),
+        "ends_at": event.ends_at.astimezone(tz).isoformat(timespec="seconds"),
     }
