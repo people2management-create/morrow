@@ -31,7 +31,6 @@ from app.routers import (
     system,
     tasks,
     vault,
-    voice,
 )
 
 
@@ -171,9 +170,9 @@ def create_app() -> FastAPI:
         system,
         vault,
         tasks,
-        voice,
     ):
         application.include_router(route_module.router)
+    application.include_router(__import__("app.routers.voice", fromlist=["router"]).router)
     return application
 
 
