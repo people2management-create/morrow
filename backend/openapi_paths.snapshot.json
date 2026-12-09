@@ -54,11 +54,22 @@
   "/api/browser/status": [
     "get"
   ],
+  "/api/calendar/combined": [
+    "get"
+  ],
   "/api/calendar/events": [
     "get"
   ],
   "/api/calendar/google-events": [
     "get"
+  ],
+  "/api/calendar/local/events": [
+    "get",
+    "post"
+  ],
+  "/api/calendar/local/events/{event_id}": [
+    "delete",
+    "patch"
   ],
   "/api/calendar/proposals": [
     "post"
