@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.database import get_db
 from app.services import push as push_service
-from app.shared import current_user
+from app.shared import audit, current_user
 
 router = APIRouter(prefix="/api/push", tags=["push"])
 
@@ -123,3 +123,18 @@ def unsubscribe(
     with get_db() as conn:
         push_service.delete_subscription(conn, user_id=str(user["id"]), endpoint=payload.endpoint)
     return {"ok": True}
+
+
+@router.post("/test")
+def send_test_push(user: dict = Depends(current_user)) -> dict[str, object]:
+    """Send a title-only test push to the signed-in user's own subscriptions."""
+    user_id = str(user["id"])
+    with get_db() as conn:
+        sent, failed = push_service.send_test_notification(conn, user_id)
+        audit(conn, user_id, "push.test", {"sent": sent, "failed": failed})
+    if failed and not sent:
+        raise HTTPException(
+            status_code=502,
+            detail="시험 알림을 보내지 못했습니다. 이 기기에서 알림을 다시 켜 주세요.",
+        )
+    return {"ok": True, "sent": sent, "failed": failed}

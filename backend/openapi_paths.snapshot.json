@@ -205,6 +205,9 @@
     "delete",
     "post"
   ],
+  "/api/push/test": [
+    "post"
+  ],
   "/api/schedules": [
     "get",
     "post"

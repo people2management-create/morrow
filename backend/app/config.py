@@ -763,6 +763,45 @@ def vapid_subject() -> str | None:
     return value or None
 
 
+# --- Track D1-push-live: delivery tuning and event pushes ---
+_PUSH_URGENCIES = ("very-low", "low", "normal", "high")
+_PUSH_TTL_DEFAULT = 86400
+_PUSH_TTL_MAX = 2419200  # four weeks, the Web Push protocol maximum
+
+
+def push_ttl_seconds() -> int:
+    """Web Push Time-To-Live; a non-numeric or out-of-range value keeps the 24h default."""
+    raw = os.getenv("PUSH_TTL_SECONDS", str(_PUSH_TTL_DEFAULT)).strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        return _PUSH_TTL_DEFAULT
+    if value < 0 or value > _PUSH_TTL_MAX:
+        return _PUSH_TTL_DEFAULT
+    return value
+
+
+def push_urgency() -> str:
+    """Default Web Push urgency; an unknown value falls back to ``normal``."""
+    value = os.getenv("PUSH_URGENCY", "normal").strip().lower()
+    return value if value in _PUSH_URGENCIES else "normal"
+
+
+def push_events_enabled() -> bool:
+    """Approval and background-task pushes are opt-in (off by default)."""
+    return os.getenv("PUSH_EVENTS_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def push_event_dedupe_seconds() -> int:
+    """Collapse the same user and event kind within this window; zero disables deduplication."""
+    return _bounded_int("PUSH_EVENT_DEDUPE_SECONDS", 60, 0, 3600)
+
+
+def push_event_max_per_hour() -> int:
+    """Per-user ceiling for event pushes in a rolling hour (at least one)."""
+    return _bounded_int("PUSH_EVENT_MAX_PER_HOUR", 30, 1, 1000)
+
+
 # --- web reader (read_web_page tool) ---
 def web_read_enabled() -> bool:
     """The read_web_page agent tool is opt-in (off by default)."""

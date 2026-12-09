@@ -233,14 +233,14 @@ def _set_status(
         return True
 
 
-def _push_title(status: str, title: str) -> str:
-    label = {
-        "completed": "백그라운드 작업 완료",
-        "failed": "백그라운드 작업 실패",
-        "waiting": "백그라운드 작업 확인 필요",
-        "canceled": "백그라운드 작업 취소됨",
-    }.get(status, "백그라운드 작업")
-    return f"{label}: {title}"[:120]
+def _push_title(status: str) -> str:
+    """Generic status label for a finished task; the task title is never included."""
+    return {
+        "completed": "백그라운드 작업이 끝났습니다",
+        "failed": "백그라운드 작업이 실패했습니다",
+        "waiting": "백그라운드 작업이 확인을 기다리고 있습니다",
+        "canceled": "백그라운드 작업이 취소되었습니다",
+    }.get(status, "백그라운드 작업 상태가 바뀌었습니다")
 
 
 # --- public read API ---------------------------------------------------------
@@ -493,9 +493,9 @@ def _finish(*, user_id: str, task_id: str, outcome: dict[str, Any]) -> dict[str,
                 answer=answer,
             )
         try:
-            from app.services.push import send_notification
+            from app.services.push_events import notify_background_task_finished
 
-            send_notification(conn, user_id, _push_title(status, str(row["title"])))
+            notify_background_task_finished(conn, user_id, _push_title(status))
         except Exception:  # push must never change a task outcome
             logger.warning("background task push notification skipped")
     return get_task(user_id, task_id)
