@@ -536,6 +536,11 @@ sqlite3 data/backups/agent.manual-<시각>.sqlite3 "PRAGMA integrity_check;"
 | `LLM_FALLBACK_API_BASE` / `LLM_FALLBACK_MODEL` | (없음) | 둘 다 설정해야 채팅 모델 폴백이 활성화됨(기본 off). 주소는 `<폴백 모델 서버 주소>` 자리표시자로 문서화. |
 | `LLM_FALLBACK_API_KEY` | (없음) | 폴백 서버가 키를 요구할 때만 선택 설정하며 저장소에는 비밀값을 넣지 않음. |
 | `LLM_FALLBACK_FAILURES` / `LLM_FALLBACK_COOLDOWN_SECONDS` | `3` / `60` | 주 모델 연속 네트워크·5xx 실패 임계값(1–20)과 쿨다운 초(5–3600). |
+| `JUDGE_API_BASE` / `JUDGE_MODEL` / `JUDGE_API_KEY` | (없음) / `clef-flash` / (없음) | D6 판단 역할. 미설정이면 기존 `RAG_JUDGE_URL`·`RAG_JUDGE_MODEL`·`RAG_JUDGE_API_KEY`를 그대로 따릅니다. 주소는 `<EVO-X2 tailnet 주소>`·`<맥미니 모델 서버 주소>` 같은 자리표시자로만 문서화합니다. |
+| `JUDGE_TIMEOUT_SECONDS` / `JUDGE_ENDPOINT_STYLE` | `RAG_JUDGE_TIMEOUT` / `systemone` | 판단 요청 한 건의 시간 상한(0.1–120초)과 엔드포인트 방식. `systemone`은 기존 `/systemone` 요청, `openai`는 일반 OpenAI 호환 `/chat/completions`(로컬 Gemma 등)로 같은 판정을 JSON으로 요청합니다. 잘못된 방식 값은 `systemone`. |
+| `VERIFIER_API_BASE` / `VERIFIER_MODEL` / `VERIFIER_API_KEY` / `VERIFIER_ENDPOINT_STYLE` | (없음, judge 상속) | D6 답변 검증 역할. 하나도 설정하지 않으면 judge 프로필을 그대로 따르므로 현재 동작과 같습니다. |
+| `VERIFIER_TIMEOUT_SECONDS` | `3` | 검증 한 건의 시간 상한(0.5–60초). 범위 밖·숫자가 아니면 3을 씁니다. 예전 `verifier.py`의 하드코딩 3초를 대체합니다. |
+| `SYSTEM_PROMPT_INCLUDE_DATE` / `APP_TIMEZONE` | `0` / `Asia/Seoul` | `1`이면 채팅 시스템 프롬프트 맨 앞에 `현재 시각: 2026-12-09(수) 14:05 KST(Asia/Seoul)` 한 줄을 넣습니다(`current_time` 도구도 같은 시간대 사용). 잘못된 시간대는 `Asia/Seoul`. 자세한 내용은 [docs/MODEL_ROLES.md](docs/MODEL_ROLES.md). |
 
 프런트 환경 변수 `NEXT_PUBLIC_API_URL`·`API_PROXY_TARGET`은 위 「데이터 · CORS · 프런트」 표를 봅니다. `NEXT_PUBLIC_PWA_ENABLED`(기본 off, `1`일 때만 서비스 워커·푸시 구독 UI)는 빌드 시점에 고정됩니다.
 

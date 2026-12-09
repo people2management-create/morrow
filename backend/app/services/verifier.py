@@ -187,9 +187,9 @@ def run_with_timeout(
 class _InjectedVerifier:
     """Shared implementation for adapters whose provider is injected by a caller."""
 
-    def __init__(self, caller: VerifierCallable | None = None, timeout_seconds: float = 3.0) -> None:
+    def __init__(self, caller: VerifierCallable | None = None, timeout_seconds: float | None = None) -> None:
         self._caller = caller
-        self._timeout_seconds = timeout_seconds
+        self._timeout_seconds = config.verifier_timeout_seconds() if timeout_seconds is None else timeout_seconds
 
     def verify(self, request: VerifyRequest) -> VerifyResult:
         if self._caller is None:
@@ -325,7 +325,7 @@ def _judge_request(request: VerifyRequest, transport: object | None = None) -> o
     }
     try:
         distributions = judge_client.judge_answers(
-            state, questions, transport=transport  # type: ignore[arg-type]
+            state, questions, transport=transport, role="verifier"  # type: ignore[arg-type]
         )
     except judge_client.CircuitOpenError:
         return {"status": "skipped", "reason_code": "circuit_open"}
@@ -370,8 +370,13 @@ def _judge_request(request: VerifyRequest, transport: object | None = None) -> o
 
 
 def make_judge_verifier(transport: object | None = None) -> JudgeVerifier:
-    """Create the J3-backed answer verifier; transport is only for mock tests."""
-    timeout = min(3.0, config.rag_judge_timeout())
+    """Create the J3-backed answer verifier; transport is only for mock tests.
+
+    The budget comes from ``VERIFIER_TIMEOUT_SECONDS`` (default 3) instead of the
+    hardcoded 3s cap, while the endpoint, model, key, and style follow the
+    verifier profile (which inherits judge settings when unset).
+    """
+    timeout = config.verifier_timeout_seconds()
     return JudgeVerifier(
         caller=lambda request: _judge_request(request, transport),
         timeout_seconds=timeout,
@@ -451,7 +456,7 @@ def _record_shadow_call(
         record_llm_call(
             user_id=job.user_id,
             conversation_id=job.conversation_id,
-            model=config.rag_judge_model(),
+            model=config.verifier_model(),
             purpose="verify",
             prompt_tokens=(len(job.request.question) + len(job.request.answer) + evidence_chars + 3) // 4,
             completion_tokens=1,

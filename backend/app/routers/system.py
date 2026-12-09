@@ -36,7 +36,7 @@ def health() -> dict[str, Any]:
         "vector_store_available": bool(vector_store_available()),
     }
     judge_mode = config.rag_judge_mode()
-    judge_configured = bool(config.rag_judge_url())
+    judge_configured = bool(config.judge_api_base())
     if config.llm_fallback_configured():
         summary["llm_fallback"] = {
             "configured": True,
