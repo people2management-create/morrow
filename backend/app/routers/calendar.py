@@ -1,9 +1,19 @@
 from __future__ import annotations
 
-from fastapi import APIRouter
-from app.shared import *
-from app.services.memory_index import index_memory
+import httpx
+import json
+import secrets
+from datetime import datetime
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException
+
+from app.database import get_db
+from app.deps import current_user, require_calendar
 from app.services.approvals import approve_approval, insert_approval, list_approvals as get_approvals, reject_approval
+from app.services.google_oauth import google_calendar_request
+from app.services.memory_index import index_memory
+from app.shared import CalendarProposalInput, audit, iso_now, normalize_datetime, utc_now
 
 router = APIRouter()
 

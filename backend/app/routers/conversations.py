@@ -1,10 +1,17 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException, Query
+import json
+import secrets
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+
 from app import config
+from app.database import get_db
+from app.deps import current_user, owned_conversation
 from app.services.conversation_summary import compact_conversation
 from app.services.conversation_search import search_conversations
-from app.shared import *
+from app.shared import audit, iso_now
 
 router = APIRouter()
 
