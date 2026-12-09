@@ -1,6 +1,6 @@
 export const API_BASE = (process.env.NEXT_PUBLIC_API_URL || "").replace(/\/$/, "");
 
-export type User = { id: string; email: string; memory_enabled: boolean };
+export type User = { id: string; email: string; memory_enabled: boolean; role?: string };
 export type Conversation = { id: string; title: string; created_at: string; updated_at: string };
 export type ConversationSearchResult = { conversation_id: string; title: string; message_id: string; role: "user" | "assistant"; snippet: string; created_at: string; score: number };
 export type Source = { kind: "web" | "document"; index?: number; title: string; url?: string; snippet?: string; document_id?: string; page?: number | null; chunk_number?: number; suspected_injection?: boolean };
@@ -197,4 +197,46 @@ export type PushConfig = {
 export type PushSubscriptionPayload = {
   endpoint: string;
   keys: { p256dh: string; auth: string };
+};
+
+export type BackgroundTask = {
+  id: string;
+  conversation_id: string | null;
+  title: string;
+  prompt: string;
+  status: "queued" | "running" | "waiting" | "completed" | "failed" | "canceled";
+  waiting_reason: string | null;
+  result_text: string | null;
+  error: string | null;
+  attempt: number;
+  steered_count: number;
+  cancel_requested: boolean;
+  created_at: string;
+  updated_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  events?: { seq: number; kind: string; message: string; data: Record<string, unknown>; created_at: string }[];
+};
+
+export type MemoryTopic = {
+  id: string;
+  name: string;
+  summary: string;
+  status: "active" | "archived";
+  source: string;
+  fact_count: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type AdminMetrics = {
+  range?: string | null;
+  calls?: number | null;
+  latency?: { p50_ms?: number | null; p95_ms?: number | null } | null;
+  ttft?: { p50_ms?: number | null; p95_ms?: number | null } | null;
+  token_usage?: { calls_with_usage?: number | null; prompt_tokens_total?: number | null; completion_tokens_total?: number | null } | null;
+  error_rate?: number | null;
+  model_purpose?: Record<string, number> | null;
+  search_providers?: Record<string, { calls?: number | null; latency?: { p50_ms?: number | null; p95_ms?: number | null } | null; error_rate?: number | null }> | null;
+  tools?: Record<string, { calls?: number | null; successes?: number | null; success_rate?: number | null; statuses?: Record<string, number> | null }> | null;
 };
