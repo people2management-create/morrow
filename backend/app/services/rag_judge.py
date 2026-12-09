@@ -79,7 +79,7 @@ def _judge_candidates(
 ) -> list[_ChunkOutcome]:
     if not candidates:
         return []
-    timeout_seconds = config.rag_judge_timeout()
+    timeout_seconds = config.judge_timeout()
     deadline_seconds = timeout_seconds * 2.0
     workers = min(config.rag_judge_concurrency(), len(candidates))
     executor = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="rag-judge-chunk")
@@ -129,7 +129,7 @@ def _status_summary(outcomes: list[_ChunkOutcome]) -> str:
 
 
 def _record_chunk_metrics(user_id: str, outcomes: list[_ChunkOutcome]) -> None:
-    model = config.rag_judge_model()
+    model = config.judge_model()
     for outcome in outcomes:
         # An open-circuit skip made no provider request and is not an LLM call.
         if outcome.status == "circuit_open":
@@ -239,7 +239,7 @@ def submit_shadow_judgement(
 ) -> None:
     """Queue a shadow judgment without waiting; never alter or block search results."""
     try:
-        if config.rag_judge_mode() != "shadow" or not config.rag_judge_url() or not candidates:
+        if config.rag_judge_mode() != "shadow" or not config.judge_api_base() or not candidates:
             return
         top_n = config.rag_judge_top_n()
         job_candidates = tuple(

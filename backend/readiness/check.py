@@ -218,6 +218,26 @@ def _wave7_flag_checks(raw_mode: str) -> list[Check]:
     return checks
 
 
+def _model_roles_check() -> Check:
+    """Read-only D6 summary: which roles are configured and how they are called.
+
+    Only presence and endpoint style are shown. Base addresses, keys, and model
+    names stay out of the report.
+    """
+    judge_state = "설정" if config.judge_api_base() else "미설정"
+    if os.getenv("VERIFIER_API_BASE", "").strip():
+        verifier_state = "설정"
+    else:
+        verifier_state = "judge 상속" if config.verifier_api_base() else "미설정"
+    chat_state = "설정" if config.model_configured() else "미설정"
+    detail = (
+        f"chat={chat_state}(openai), judge={judge_state}({config.judge_endpoint_style()}), "
+        f"verifier={verifier_state}({config.verifier_endpoint_style()}, {config.verifier_timeout_seconds():g}초), "
+        f"날짜 주입={'켬' if config.system_prompt_include_date() else '끔'} — 엔드포인트 주소·키는 표시하지 않음"
+    )
+    return Check("model roles", "PASS", detail)
+
+
 def _premigration_backup_keep_check() -> Check:
     raw = os.getenv("PREMIGRATION_BACKUP_KEEP")
     if raw is None or not raw.strip():
@@ -362,6 +382,8 @@ def run_checks(*, probe: bool = False) -> list[Check]:
         checks.append(Check("model configuration", "FAIL", "AGENT_MODE=auto이나 모델 주소/키 설정이 없습니다"))
     else:
         checks.append(Check("model configuration", "WARN", "설정되지 않음 — 모델 기반 응답 불가"))
+
+    checks.append(_model_roles_check())
 
     checks.append(_sqlite_vec_check())
     if config.embeddings_api_base():

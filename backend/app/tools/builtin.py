@@ -507,9 +507,11 @@ def _run_calendar_list(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
 
 
 def _run_current_time(_: ToolContext, __: dict[str, Any]) -> ToolResult:
-    now = datetime.now(ZoneInfo("Asia/Seoul"))
+    zone_name = config.app_timezone()
+    zone_label = "서울" if zone_name == "Asia/Seoul" else zone_name
+    now = datetime.now(ZoneInfo(zone_name))
     value = now.isoformat(timespec="seconds")
-    return _ok({"timezone": "Asia/Seoul", "datetime": value, "formatted": now.strftime("%Y년 %m월 %d일 %A %H:%M:%S")}, f"현재 서울 시각은 {now.strftime('%Y-%m-%d %H:%M:%S')}입니다.")
+    return _ok({"timezone": zone_name, "datetime": value, "formatted": now.strftime("%Y년 %m월 %d일 %A %H:%M:%S")}, f"현재 {zone_label} 시각은 {now.strftime('%Y-%m-%d %H:%M:%S')}입니다.")
 
 
 def _approval_only(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:

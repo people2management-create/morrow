@@ -4,7 +4,9 @@ import logging
 import math
 import os
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 APP_DIR = Path(__file__).resolve().parents[1]
 DB_PATH = Path(os.getenv("DATABASE_PATH", str(APP_DIR / "data" / "agent.sqlite3")))
@@ -741,6 +743,117 @@ def rag_judge_top_n() -> int:
 def rag_judge_concurrency() -> int:
     """Bound per-chunk calls; default to the effective judge candidate cap."""
     return _bounded_int("RAG_JUDGE_CONCURRENCY", rag_judge_top_n(), 1, 20)
+
+
+# --- model roles (D6) ---
+# Each role keeps its own endpoint, model, key, timeout, and endpoint style. Every
+# helper falls back to the pre-D6 setting, so a deployment with none of these keys
+# behaves exactly as before. Chat keeps using OPENAI_API_BASE/OPENAI_BASE_URL,
+# OPENAI_MODEL, and OPENAI_TIMEOUT unchanged (no new chat keys, no renames).
+_MODEL_ROLE_ENDPOINT_STYLES = ("systemone", "openai")
+
+
+def judge_api_base() -> str | None:
+    """Judge endpoint base; JUDGE_API_BASE falls back to RAG_JUDGE_URL."""
+    value = os.getenv("JUDGE_API_BASE", "").strip().rstrip("/") or rag_judge_url()
+    return value or None
+
+
+def judge_model() -> str:
+    """Judge model; JUDGE_MODEL falls back to RAG_JUDGE_MODEL (default clef-flash)."""
+    value = os.getenv("JUDGE_MODEL", "").strip()
+    return value or rag_judge_model()
+
+
+def judge_api_key() -> str | None:
+    """Judge key; JUDGE_API_KEY falls back to RAG_JUDGE_API_KEY."""
+    value = os.getenv("JUDGE_API_KEY", "").strip()
+    return value or rag_judge_api_key()
+
+
+def judge_timeout() -> float:
+    """Per-request judge budget; unset keeps the existing RAG_JUDGE_TIMEOUT value."""
+    return _bounded_float("JUDGE_TIMEOUT_SECONDS", rag_judge_timeout(), 0.1, 120.0)
+
+
+def judge_endpoint_style() -> str:
+    """systemone (default, current behavior) or an OpenAI-compatible chat endpoint."""
+    value = os.getenv("JUDGE_ENDPOINT_STYLE", "").strip().lower()
+    return value if value in _MODEL_ROLE_ENDPOINT_STYLES else "systemone"
+
+
+def verifier_api_base() -> str | None:
+    """Verifier endpoint; unset inherits the judge profile (current behavior)."""
+    value = os.getenv("VERIFIER_API_BASE", "").strip().rstrip("/")
+    return value or judge_api_base()
+
+
+def verifier_model() -> str:
+    """Verifier model; unset inherits the judge model."""
+    value = os.getenv("VERIFIER_MODEL", "").strip()
+    return value or judge_model()
+
+
+def verifier_api_key() -> str | None:
+    """Verifier key; unset inherits the judge key."""
+    value = os.getenv("VERIFIER_API_KEY", "").strip()
+    return value or judge_api_key()
+
+
+def verifier_endpoint_style() -> str:
+    """Verifier endpoint style; unset inherits the judge style."""
+    value = os.getenv("VERIFIER_ENDPOINT_STYLE", "").strip().lower()
+    if value in _MODEL_ROLE_ENDPOINT_STYLES:
+        return value
+    return judge_endpoint_style()
+
+
+def verifier_timeout_seconds() -> float:
+    """Verifier budget: default 3s; a non-numeric or out-of-range value keeps 3s."""
+    raw = os.getenv("VERIFIER_TIMEOUT_SECONDS")
+    if raw is None or not raw.strip():
+        return 3.0
+    try:
+        value = float(raw)
+    except ValueError:
+        return 3.0
+    if not math.isfinite(value) or not 0.5 <= value <= 60.0:
+        return 3.0
+    return value
+
+
+# --- system prompt date line (D6) ---
+_TIMEZONE_FALLBACK = "Asia/Seoul"
+_KOREAN_WEEKDAYS = ("월", "화", "수", "목", "금", "토", "일")
+
+
+def app_timezone() -> str:
+    """APP_TIMEZONE with an Asia/Seoul fallback for empty or unknown zones."""
+    raw = os.getenv("APP_TIMEZONE", "").strip() or _TIMEZONE_FALLBACK
+    try:
+        ZoneInfo(raw)
+    except (ZoneInfoNotFoundError, ValueError):
+        return _TIMEZONE_FALLBACK
+    return raw
+
+
+def system_prompt_include_date() -> bool:
+    """Opt-in one-line date/time injection at the top of the chat system prompt."""
+    return os.getenv("SYSTEM_PROMPT_INCLUDE_DATE", "0").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _utcnow() -> datetime:
+    """Indirection so tests can pin the clock without freezing the process."""
+    return datetime.now(timezone.utc)
+
+
+def current_time_line(now: datetime | None = None) -> str:
+    """Render ``현재 시각: 2026-12-09(수) 14:05 KST(Asia/Seoul)`` for the configured zone."""
+    zone_name = app_timezone()
+    moment = (now or _utcnow()).astimezone(ZoneInfo(zone_name))
+    weekday = _KOREAN_WEEKDAYS[moment.weekday()]
+    label = moment.tzname() or zone_name
+    return f"현재 시각: {moment:%Y-%m-%d}({weekday}) {moment:%H:%M} {label}({zone_name})"
 
 
 # --- push ---
