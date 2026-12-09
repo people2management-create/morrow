@@ -153,7 +153,9 @@
 | W7-llm-fallback | G1 | 완료(기본 off) | [PR #91](https://github.com/people2management-create/morrow/pull/91) [`7516d40`](https://github.com/people2management-create/morrow/commit/7516d40) |
 | W7-vault-a/-b/-c | G1·G2 | 완료(별도 개발 AI가 구현) | [PR #85](https://github.com/people2management-create/morrow/pull/85) [`fe3f98c`](https://github.com/people2management-create/morrow/commit/fe3f98c), 후속 [PR #92](https://github.com/people2management-create/morrow/pull/92) [`f739317`](https://github.com/people2management-create/morrow/commit/f739317) |
 | W7-ui-0 | G1 | 완료 | [PR #88](https://github.com/people2management-create/morrow/pull/88) |
-| W7-ui-tasks / -topics / -metrics | G2 | 대기(ui-0 병합 뒤) | 아직 PR 없음 |
+| W7-ui-tasks | G2 | 완료 — PR #98 병합(83c8031) | [PR #98](https://github.com/people2management-create/morrow/pull/98); `BACKGROUND_TASKS_ENABLED` 기본값은 off이며, 배포 후 켜기와 운영 스모크는 사용자 몫. |
+| W7-ui-topics | G2 | 대기(ui-0 병합 뒤) | 아직 PR 없음 |
+| W7-ui-metrics | G2 | 검토 중 | [PR #100](https://github.com/people2management-create/morrow/pull/100); admin.py/test_metrics.py 범위 확장(사용자 승인) |
 | W7-readiness | G2 | 진행 중(초안 PR #95; G1 및 coordinator 승인 대기) | [PR #95](https://github.com/people2management-create/morrow/pull/95) |
 | W7-shared-split | G3 | 대기(맨 마지막, 단독) | 아직 PR 없음 |
 
