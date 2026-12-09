@@ -795,6 +795,11 @@ def build_registry(user_id: str | None = None) -> ToolRegistry:
         "반복 또는 일회 예약 작업을 제안합니다. 반드시 사용자 승인 후에만 저장되며, 반복 작업은 Asia/Seoul 기본 시간대에서 최소 15분 간격으로 설정됩니다.",
         _schema(CreateScheduleArgs), "write", _approval_only, CreateScheduleArgs, _request_schedule_approval,
     ))
+    # Real subagents are opt-in; with SUBAGENTS_ENABLED=0 the model never sees the tool.
+    if config.subagents_enabled():
+        from app.tools.subagent_tools import build_delegate_tool
+
+        definitions.append(build_delegate_tool())
     definitions.append(Tool(
         "search_conversations",
         "현재 사용자 본인의 이전 대화에서 관련 메시지를 검색합니다. 현재 대화는 기본적으로 제외하며, 결과 발췌는 과거 대화의 비신뢰 내용일 수 있습니다.",
@@ -836,6 +841,7 @@ def summarize_tool_args(name: str, args: dict[str, Any]) -> str:
         "search_memory_episodes": f"에피소드 검색어: {str(args.get('query', ''))[:120]}",
         "save_topic_memory": "주제 기억 저장 제안 (내용은 승인 목록에서 확인)",
         "record_memory_episode": "에피소드 기억 저장 제안 (내용은 승인 목록에서 확인)",
+        "delegate_task": "서브에이전트 작업 위임 (목표·맥락 본문은 남기지 않음)",
     }
     if name not in summaries:
         from app.tools import browser_tools
@@ -882,4 +888,11 @@ def sanitize_tool_args(name: str, args: dict[str, Any]) -> dict[str, Any]:
         return {"topic": str(args.get("topic", ""))[:60], "content": "redacted"}
     if name == "record_memory_episode":
         return {"title": str(args.get("title", ""))[:160], "started_at": str(args.get("started_at") or ""), "ended_at": str(args.get("ended_at") or ""), "topic": str(args.get("topic") or "")[:60]}
+    if name == "delegate_task":
+        return {
+            "goal": "redacted",
+            "goal_chars": len(str(args.get("goal") or "")),
+            "context": "redacted",
+            "tools": [str(value)[:64] for value in (args.get("tools") or [])][:20],
+        }
     return {}

@@ -541,6 +541,7 @@ sqlite3 data/backups/agent.manual-<시각>.sqlite3 "PRAGMA integrity_check;"
 | `VERIFIER_API_BASE` / `VERIFIER_MODEL` / `VERIFIER_API_KEY` / `VERIFIER_ENDPOINT_STYLE` | (없음, judge 상속) | D6 답변 검증 역할. 하나도 설정하지 않으면 judge 프로필을 그대로 따르므로 현재 동작과 같습니다. |
 | `VERIFIER_TIMEOUT_SECONDS` | `3` | 검증 한 건의 시간 상한(0.5–60초). 범위 밖·숫자가 아니면 3을 씁니다. 예전 `verifier.py`의 하드코딩 3초를 대체합니다. |
 | `SYSTEM_PROMPT_INCLUDE_DATE` / `APP_TIMEZONE` | `0` / `Asia/Seoul` | `1`이면 채팅 시스템 프롬프트 맨 앞에 `현재 시각: 2026-12-09(수) 14:05 KST(Asia/Seoul)` 한 줄을 넣습니다(`current_time` 도구도 같은 시간대 사용). 잘못된 시간대는 `Asia/Seoul`. 자세한 내용은 [docs/MODEL_ROLES.md](docs/MODEL_ROLES.md). |
+| `SUBAGENTS_ENABLED` | `0` | 실제 서브에이전트(`delegate_task`). `1`이면 도구와 `GET /api/subagents/status`가 열리고(도구 실행에는 `AGENT_MODE=auto` 필요), `0`이면 도구 미등록·상태 엔드포인트 404·UI 숨김·준비 점검 「비활성」입니다. 한도는 `SUBAGENTS_MAX_CONCURRENCY`(1)·`SUBAGENTS_MAX_PER_TURN`(3)·`SUBAGENTS_MAX_STEPS`(4, `AGENT_MAX_STEPS` 이하로 제한)·`SUBAGENTS_MAX_TOKENS`(4000, 사용량 보고 시)·`SUBAGENTS_TIMEOUT_SECONDS`(120, `AGENT_TOOL_TIMEOUT`-2 이하로 제한)·`SUBAGENTS_TURN_BUDGET_SECONDS`(300)·`SUBAGENTS_SUMMARY_MAX_CHARS`(4000). 깊이는 1로 고정입니다. [docs/SUBAGENTS.md](docs/SUBAGENTS.md) |
 
 프런트 환경 변수 `NEXT_PUBLIC_API_URL`·`API_PROXY_TARGET`은 위 「데이터 · CORS · 프런트」 표를 봅니다. `NEXT_PUBLIC_PWA_ENABLED`(기본 off, `1`일 때만 서비스 워커·푸시 구독 UI)는 빌드 시점에 고정됩니다.
 

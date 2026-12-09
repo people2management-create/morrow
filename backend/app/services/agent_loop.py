@@ -279,8 +279,8 @@ def _request_completion(
                 response.raise_for_status()
                 parsed = _parse_stream_response(response, started_at=started_at)
             llm_fallback.record_result(route)
-            usage = parsed.pop("usage", None)
-            ttft_ms = parsed.pop("ttft_ms", None)
+            usage = parsed.get("usage")
+            ttft_ms = parsed.get("ttft_ms")
             completion = parsed.get("content") or parsed.get("tool_calls")
             status = "ok"
             return parsed
@@ -297,6 +297,7 @@ def _request_completion(
             "content": message.get("content") or "",
             "content_chunks": [],
             "tool_calls": message.get("tool_calls") or [],
+            "usage": usage if isinstance(usage, dict) else None,
         }
     except Exception as exc:
         error_type = type(exc).__name__
@@ -492,6 +493,7 @@ def run_agent_loop(
     transport: httpx.BaseTransport | None = None,
     steer_provider: Callable[[], list[str]] | None = None,
     stop_requested: Callable[[], bool] | None = None,
+    on_llm_usage: Callable[[dict[str, Any]], None] | None = None,
 ) -> Iterator[dict[str, Any]]:
     """Yield tool/SSE-compatible events and finish with an internal ``complete`` event.
 
@@ -499,9 +501,14 @@ def run_agent_loop(
     delegated background segment: the provider returns user instructions that
     arrived mid-run (appended as a user turn before the next model round) and the
     stop predicate ends the loop between rounds. Ordinary chat turns pass neither.
+    ``on_llm_usage`` receives each model response's usage object when the provider
+    reports one, so a child run can count its own tokens without a second loop.
     """
     selected_registry = registry or build_registry(ctx.user_id)
     working = copy.deepcopy(messages)
+    # Shared with every tool context of this turn; delegation reads cancellation and
+    # its turn budget from here instead of starting its own loop bookkeeping.
+    turn_state: dict[str, Any] = {}
     tool_events: list[dict[str, Any]] = []
     tool_records: list[dict[str, Any]] = []
     collected_sources: list[dict[str, Any]] = []
@@ -602,6 +609,14 @@ def run_agent_loop(
                     yield from _completion_events(answer, stream=stream)
                     yield {"event": "complete", "data": {"answer": answer, "sources": collected_sources, "tool_events": tool_events, "tool_records": tool_records}}
                     return
+
+                if on_llm_usage is not None:
+                    usage = response.get("usage")
+                    if isinstance(usage, dict):
+                        try:
+                            on_llm_usage(usage)
+                        except Exception as exc:  # an observer must not break a turn
+                            logger.warning("agent usage observer failed: %s", type(exc).__name__)
 
                 calls = response.get("tool_calls")
                 if not isinstance(calls, list):
@@ -748,6 +763,9 @@ def run_agent_loop(
                     audit_tool_cap()
                     tool_ctx = copy.copy(ctx)
                     tool_ctx.tool_call_id = plan["id"]
+                    tool_ctx.stop_requested = stop_requested
+                    tool_ctx.turn_state = turn_state
+                    tool_ctx.registry = selected_registry
                     plan["tool_ctx"] = tool_ctx
                     plan["started"] = time.monotonic()
                     display_name = plan["name"] or "unknown_tool"

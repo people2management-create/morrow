@@ -18,6 +18,7 @@ _TOOL_SOURCE_KINDS = {
     "browser_open": "browser",
     "browser_snapshot": "browser",
     "browser_resume": "browser",
+    "delegate_task": "subagent",
 }
 
 # Patterns are deliberately named and content-free so audit records never need the source text.
@@ -89,7 +90,7 @@ def _safe_source(source: str) -> str:
     if not isinstance(source, str) or len(source) > 512:
         return "external"
     candidate = source.strip()
-    if candidate in {"conversation", "calendar"}:
+    if candidate in {"conversation", "calendar", "subagent"}:
         return candidate
     if candidate.startswith("web:"):
         host = candidate[4:].strip().lower().rstrip(".")

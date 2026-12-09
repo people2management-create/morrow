@@ -19,6 +19,13 @@ class ToolContext:
     tool_call_id: str | None = None
     # The user's own words for this turn; the parameter guard compares them with a call.
     instruction: str | None = None
+    # Turn-scoped hooks shared by every tool call of one agent turn. A delegated
+    # subagent reads them to inherit cancellation and the turn time budget without
+    # a second agent loop. Ordinary tools ignore them.
+    stop_requested: Callable[[], bool] | None = None
+    turn_state: dict[str, Any] = field(default_factory=dict)
+    # The allowlist this call runs under, so a delegating tool can derive a subset.
+    registry: Any = None
 
 
 @dataclass
