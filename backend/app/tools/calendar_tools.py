@@ -14,6 +14,7 @@ from app.services.calendar_slots import (
     find_conflicts,
     find_free_slots,
 )
+from app.tools.apptime import app_zone, as_app_timezone_iso
 from app.tools.base import Tool, ToolContext, ToolRegistry, ToolResult
 
 
@@ -59,8 +60,9 @@ def _run_find_free_slots(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         return _error(str(exc.detail))
     except httpx.HTTPError:
         return _error("캘린더 일정을 불러오지 못했습니다. 연결 상태를 확인해 주세요.")
+    # D12b: slots are shown in APP_TIMEZONE, whatever timezone the request used.
     slot_rows = [
-        {"starts_at": start.isoformat(timespec="minutes"), "ends_at": end.isoformat(timespec="minutes")}
+        {"starts_at": as_app_timezone_iso(start), "ends_at": as_app_timezone_iso(end)}
         for start, end in slots
     ]
     return _ok(
@@ -83,7 +85,8 @@ def _run_check_conflicts(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
         return _error(str(exc.detail))
     except httpx.HTTPError:
         return _error("캘린더 일정을 불러오지 못했습니다. 연결 상태를 확인해 주세요.")
-    conflict_rows = [event_as_dict(event, start_at.tzinfo) for event in conflicts]
+    # D12b: conflicts are shown in APP_TIMEZONE, whatever timezone the request used.
+    conflict_rows = [event_as_dict(event, app_zone()) for event in conflicts]
     return _ok(
         {"provider": provider, "has_conflict": bool(conflict_rows), "conflicts": conflict_rows},
         f"겹치는 일정 {len(conflict_rows)}개를 찾았습니다." if conflict_rows else "겹치는 일정이 없습니다.",

@@ -19,6 +19,7 @@ from app.services.scheduler import ScheduleSpec
 from app.services.conversation_search import search_conversations
 from app.services.rag import search_documents
 from app.shared import audit, iso_now, normalize_datetime, search_web
+from app.tools.apptime import as_app_timezone_iso
 from app.tools.base import Tool, ToolContext, ToolRegistry, ToolResult
 from app.tools.sandbox import register_if_enabled as register_sandbox_if_enabled
 
@@ -217,7 +218,16 @@ def _request_calendar_proposal(ctx: ToolContext, args: dict[str, Any]) -> ToolRe
     approval_id = str(proposal["id"])
     return ToolResult(
         ok=True,
-        content={"status": "approval_pending", "approval_id": approval_id, "kind": "calendar.create"},
+        content={
+            "status": "approval_pending",
+            "approval_id": approval_id,
+            "kind": "calendar.create",
+            "provider": provider,
+            # D12b: echo the proposed window in APP_TIMEZONE for the agent's answer; the
+            # approval payload and the stored event keep the UTC instants.
+            "starts_at": as_app_timezone_iso(payload.starts_at),
+            "ends_at": as_app_timezone_iso(payload.ends_at),
+        },
         summary="일정 제안을 만들었습니다. 승인 전에는 캘린더가 변경되지 않습니다.",
         approval_id=approval_id,
         approval_kind="calendar.create",
@@ -456,8 +466,9 @@ def _google_calendar_rows(payload: Any) -> list[dict[str, Any]]:
                 "id": str(item.get("id") or ""),
                 "source": "google",
                 "title": item.get("summary") or "제목 없는 일정",
-                "starts_at": start_value,
-                "ends_at": end_value,
+                # D12b: the agent reads times in APP_TIMEZONE; the REST overlay keeps UTC.
+                "starts_at": as_app_timezone_iso(start_value),
+                "ends_at": as_app_timezone_iso(end_value),
                 "notes": item.get("description") or "",
             })
     return events
@@ -501,7 +512,17 @@ def _local_calendar_rows(user_id: str, start: datetime, end: datetime, *, source
     events, truncated = local_calendar.list_events_for_tool(
         user_id, start.isoformat(timespec="minutes"), end.isoformat(timespec="minutes")
     )
-    return [{**event, "source": source} for event in events], truncated
+    # D12b: ``calendar_events`` stores UTC; only this agent-facing copy is rendered in
+    # APP_TIMEZONE. The REST routes and the stored rows stay UTC.
+    return [
+        {
+            **event,
+            "starts_at": as_app_timezone_iso(event.get("starts_at")),
+            "ends_at": as_app_timezone_iso(event.get("ends_at")),
+            "source": source,
+        }
+        for event in events
+    ], truncated
 
 
 def _calendar_summary(count: int, truncated: bool, *, google_error: bool = False) -> str:

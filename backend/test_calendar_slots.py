@@ -128,7 +128,7 @@ def test_demo_calendar_free_slots_conflicts_and_user_isolation(tmp_path, monkeyp
     assert free.untrusted is True
     assert free.content["provider"] == "demo-calendar"
     assert free.content["slots"] == [
-        {"starts_at": "2027-01-05T10:00+09:00", "ends_at": "2027-01-05T11:00+09:00"}
+        {"starts_at": "2027-01-05T10:00:00+09:00", "ends_at": "2027-01-05T11:00:00+09:00"}
     ]
 
     boundary = _run(
@@ -241,12 +241,12 @@ def test_unconnected_calendar_reads_the_own_calendar_without_calling_google(tmp_
     assert result.content["provider"] == "local"
     assert "연결된 캘린더가 없습니다" not in result.summary
     assert result.content["slots"][0] == {
-        "starts_at": "2027-03-01T09:00+09:00",
-        "ends_at": "2027-03-01T09:30+09:00",
+        "starts_at": "2027-03-01T09:00:00+09:00",
+        "ends_at": "2027-03-01T09:30:00+09:00",
     }
     slot_starts = {slot["starts_at"] for slot in result.content["slots"]}
-    assert "2027-03-01T09:30+09:00" not in slot_starts  # the own event blocks this half hour
-    assert "2027-03-01T10:00+09:00" in slot_starts
+    assert "2027-03-01T09:30:00+09:00" not in slot_starts  # the own event blocks this half hour
+    assert "2027-03-01T10:00:00+09:00" in slot_starts
 
 
 def test_unconnected_calendar_conflict_check_still_uses_only_the_own_calendar(tmp_path, monkeypatch):
