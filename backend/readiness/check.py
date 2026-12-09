@@ -451,6 +451,7 @@ def run_checks(*, probe: bool = False) -> list[Check]:
 
     checks.extend(_wave7_checks(raw_mode))
     checks.append(Check("messenger channels", *config.channels_readiness()))
+    checks.append(Check("voice", "PASS", "비활성" if not config.voice_enabled() else "활성 — STT/TTS 서버 준비는 사용자가 확인"))
     if probe:
         checks.extend(_probe_checks())
     else:

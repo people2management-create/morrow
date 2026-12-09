@@ -172,6 +172,7 @@ def create_app() -> FastAPI:
         tasks,
     ):
         application.include_router(route_module.router)
+    application.include_router(__import__("app.routers.voice", fromlist=["router"]).router)
     return application
 
 
