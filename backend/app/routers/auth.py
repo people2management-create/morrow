@@ -1,17 +1,23 @@
 from __future__ import annotations
 
+import hashlib
 import ipaddress
+import json
 import math
+import secrets
+import sqlite3
 import threading
 import time
 from collections import deque
 from datetime import datetime, timedelta
-from typing import Callable
+from typing import Any, Callable
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.security import HTTPAuthorizationCredentials
 from pydantic import BaseModel, Field
 
 from app.config import (
+    auth_cookie_secure,
     auth_lockout_seconds,
     auth_rate_limit_failures,
     auth_rate_limit_window_seconds,
@@ -19,10 +25,23 @@ from app.config import (
     auth_trusted_proxy_hops,
     signup_mode,
 )
-from app.shared import *
+from app.database import get_db
+from app.deps import current_user, security
+from app.shared import (
+    AuthInput,
+    CSRF_COOKIE_NAME,
+    PreferencesInput,
+    SESSION_COOKIE_NAME,
+    audit,
+    iso_now,
+    new_session,
+    password_hash,
+    password_matches,
+    session_expiry,
+    utc_now,
+)
 
 router = APIRouter()
-
 
 @router.get("/api/auth/config")
 def get_auth_config(response: Response) -> dict[str, str]:

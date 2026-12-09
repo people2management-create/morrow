@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import secrets
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from app.shared import *
+from app.database import get_db
+from app.deps import current_user
 from app.services.memory_index import delete_memory_vectors, index_memory
+from app.shared import MemoryInput, MemoryUpdate, audit, iso_now
 
 router = APIRouter()
+
 _MEMORY_FIELDS = "id,content,source,created_at,updated_at,kind,status,source_message_id,last_used_at,use_count"
 
 

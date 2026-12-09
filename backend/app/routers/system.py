@@ -1,16 +1,28 @@
 from __future__ import annotations
 
+import base64
+import httpx
+import json
+import os
+import secrets
 import sys
+from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse, StreamingResponse
-from app.shared import *
+
 from app import config
+from app.config import image_timeout, model_configured
+from app.database import get_db
+from app.deps import current_user
 from app.services.embeddings import circuit_state
 from app.services.judge_client import circuit_state as rag_judge_circuit_state
+from app.services.llm import call_model, stream_model
 from app.services.llm_fallback import circuit_state as llm_fallback_circuit_state
-from app.services.rag import delete_user_vectors, vector_store_available
 from app.services.memory_index import delete_user_memory_vectors
+from app.services.rag import delete_user_vectors, vector_store_available
+from app.shared import CodeInput, ImageInput, SSE_HEADERS, audit, iso_now, logger, sse
 import search_providers
 
 router = APIRouter()

@@ -6,16 +6,17 @@ import secrets
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 
 from app import config
 from app.database import get_db
+from app.deps import current_user, owned_conversation
+from app.services.llm import call_model
 from app.services.rag import delete_document_vectors, index_document, search_documents
-from app.shared import *
+from app.shared import MAX_UPLOAD_BYTES, audit, extract_document, iso_now
 
 router = APIRouter()
-
 
 class DocumentSearchInput(BaseModel):
     query: str = Field(min_length=1, max_length=12000)
