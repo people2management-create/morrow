@@ -431,6 +431,7 @@ class SmokeEnvironment:
         self.settings: list[tuple[str, str]] = []
         self._chromium_baseline: set[int] = set()
         self.raw_launch_args: Callable[[str | None], list[str]] = lambda _url: []
+        self.launch_args_corrected = False
 
     # -- lifecycle --
 
@@ -464,7 +465,7 @@ class SmokeEnvironment:
         self.servers.append(_start_server(PUBLIC_STAND_IN, "public", self.log))
         self.servers.append(_start_server(PRIVATE_PROBE, "private", self.log))
         self._chromium_baseline = _chromium_pids()
-        self.raw_launch_args = _install_launch_arg_correction()
+        self.raw_launch_args, self.launch_args_corrected = _install_launch_arg_correction()
         return self
 
     def __exit__(self, *exc_info: Any) -> None:
@@ -501,19 +502,28 @@ def _close_all_sessions() -> None:
         pass
 
 
-def _install_launch_arg_correction() -> Callable[[str | None], list[str]]:
-    """Correct one launch flag for this process only; return the untouched builder.
+def _install_launch_arg_correction() -> tuple[Callable[[str | None], list[str]], bool]:
+    """Keep ``EXCLUDE 127.0.0.1`` on the resolver rule; report whether it was needed.
 
     ``chromium_launch_args`` pairs ``--proxy-server=http://127.0.0.1:<port>`` with
-    ``--host-resolver-rules=MAP * ~NOTFOUND``. Chromium resolves the proxy's own host
-    through that same rule, so the browser cannot connect to its proxy at all
-    (``net::ERR_PROXY_CONNECTION_FAILED``; see S2). Adding ``EXCLUDE 127.0.0.1`` keeps
-    every other name unresolvable while letting the loopback proxy be reached. The app
-    source is not modified: only this disposable process sees the corrected args.
+    ``--host-resolver-rules``. Chromium applies that rule to the proxy's own host too,
+    so without ``EXCLUDE 127.0.0.1`` the browser cannot connect to its proxy
+    (``net::ERR_PROXY_CONNECTION_FAILED``; see S2). Since D4b-hardening the app ships
+    the exclusion itself, and this function then changes nothing (the second element of
+    the result is ``False``). It only falls back to a process-local correction when the
+    checked-out code still lacks it, so the kit stays usable on an older checkout and
+    the report never claims a correction that did not happen.
     """
     from app.services import browser_playwright
 
     original = browser_playwright.chromium_launch_args
+    probe = "http://127.0.0.1:1"
+    needed = not any(
+        arg.startswith("--host-resolver-rules") and "EXCLUDE 127.0.0.1" in arg
+        for arg in original(probe)
+    )
+    if not needed:
+        return original, False
 
     def corrected(proxy_url: str | None) -> list[str]:
         args = original(proxy_url)
@@ -521,13 +531,13 @@ def _install_launch_arg_correction() -> Callable[[str | None], list[str]]:
             return args
         return [
             arg.replace("MAP * ~NOTFOUND", "MAP * ~NOTFOUND, EXCLUDE 127.0.0.1")
-            if arg.startswith("--host-resolver-rules")
+            if arg.startswith("--host-resolver-rules") and "EXCLUDE 127.0.0.1" not in arg
             else arg
             for arg in args
         ]
 
     browser_playwright.chromium_launch_args = corrected  # type: ignore[assignment]
-    return original
+    return original, True
 
 
 def _user_id() -> str:
@@ -700,10 +710,11 @@ def _proxy_get(port: int, url: str) -> bytes:
 def _s2_shipped_args_check(env: SmokeEnvironment) -> tuple[str, str, str] | None:
     """Record what the app's own launch arguments do in a real Chromium.
 
-    With ``--proxy-server`` and ``--host-resolver-rules=MAP * ~NOTFOUND`` together,
-    Chromium applies the rule to the proxy's own host and never reaches the proxy. The
-    kit reports that as it is and then continues with a process-local correction
-    (:func:`_install_launch_arg_correction`) so the remaining checks can run.
+    The arguments are called exactly as the app builds them (no process-local
+    correction). With ``--proxy-server`` and ``--host-resolver-rules=MAP * ~NOTFOUND``
+    alone, Chromium applies the rule to the proxy's own host and never reaches the
+    proxy; the shipped ``EXCLUDE 127.0.0.1`` is what keeps the proxy reachable, so this
+    check is the one that proves it end to end.
     """
     try:
         from playwright.sync_api import sync_playwright
@@ -734,9 +745,9 @@ def _s2_shipped_args_check(env: SmokeEnvironment) -> tuple[str, str, str] | None
                 return (
                     "앱 런치 인자 그대로",
                     FAIL,
-                    "net::ERR_PROXY_CONNECTION_FAILED: --host-resolver-rules=MAP * ~NOTFOUND가 프록시 호스트"
+                    "net::ERR_PROXY_CONNECTION_FAILED: --host-resolver-rules가 프록시 호스트"
                     f"(127.0.0.1)까지 해석 불가로 만들어 Chromium이 프록시에 접속하지 못했다(서버 도달 {reached}회). "
-                    "앱 코드 미수정 원칙에 따라 이 프로세스에서만 EXCLUDE 127.0.0.1을 붙여 나머지 검사를 진행했다.",
+                    "앱 인자에 EXCLUDE 127.0.0.1이 빠진 회귀다(D4b-hardening에서 반영됨).",
                 )
             return ("앱 런치 인자 그대로", FAIL, f"페이지를 열지 못했다({type(exc).__name__}), 서버 도달 {reached}회")
     except Exception as exc:
@@ -1277,7 +1288,7 @@ def scenario_s6(env: SmokeEnvironment) -> Scenario:
                     break
                 except Exception:
                     continue
-    scenario.note("S6은 판정하지 않는다. 개선은 앱 코드 수정이므로 선택 후속 D4b-hardening으로 둔다.")
+    scenario.note("S6은 판정하지 않는다. 개선은 앱 코드 수정이므로 별도 후속 과제로 둔다(이번 D4b-hardening 범위 밖).")
     return scenario
 
 
@@ -1429,7 +1440,10 @@ def _context(env: SmokeEnvironment) -> list[tuple[str, str]]:
         ("로컬 대역", f"{PUBLIC_BASE} (공개 페이지 대역) · {PRIVATE_BASE} (사설 대상 프로브)"),
         ("임시 DB", "<임시 파일, 실행 후 삭제>"),
         ("임시 디렉터리", "<TMPDIR 아래 일회용 디렉터리, 실행 후 삭제>"),
-        ("런치 인자 보정", "이 프로세스에서만 host-resolver-rules에 EXCLUDE 127.0.0.1 추가(앱 코드 미수정)"),
+        ("런치 인자 보정",
+         "이 프로세스에서만 host-resolver-rules에 EXCLUDE 127.0.0.1 추가(앱 코드 미수정)"
+         if env.launch_args_corrected
+         else "없음(앱 인자에 EXCLUDE 127.0.0.1 포함)"),
     ]
     for key, value in env.settings:
         context.append((f"설정 {key}", value))
@@ -1446,9 +1460,9 @@ def _closing(results: Sequence[Scenario]) -> list[str]:
         notes.append(f"{scenario.id} {scenario.title}: {reasons}")
     if any("ERR_PROXY_CONNECTION_FAILED" in check.detail for scenario in failed for check in scenario.checks):
         notes.append(
-            "S2의 '앱 런치 인자 그대로' FAIL은 앱 코드의 문제다: chromium_launch_args의 "
-            "--host-resolver-rules=MAP * ~NOTFOUND가 프록시 호스트까지 막아 실브라우저가 어떤 페이지도 열지 못한다. "
-            "수정은 EXCLUDE 127.0.0.1 한 항목이며, 앱 코드 수정은 D4b-hardening(별도 PR·사용자 승인)으로 둔다."
+            "S2의 '앱 런치 인자 그대로' FAIL은 앱 코드의 회귀다: chromium_launch_args의 "
+            "--host-resolver-rules가 프록시 호스트까지 막아 실브라우저가 어떤 페이지도 열지 못한다. "
+            "수정은 EXCLUDE 127.0.0.1 한 항목이며 D4b-hardening에서 반영됐다."
         )
     return notes
 

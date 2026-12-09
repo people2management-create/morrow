@@ -245,8 +245,32 @@ def test_chromium_is_launched_so_every_connection_goes_through_the_proxy():
     assert "--proxy-server=http://127.0.0.1:4321" in args
     assert "--disable-quic" in args  # HTTP/3 over UDP would bypass the proxy
     assert "--proxy-bypass-list=<-loopback>" in args  # loopback must not be bypassed
-    assert "--host-resolver-rules=MAP * ~NOTFOUND" in args
+    assert "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1" in args
     assert chromium_launch_args(None) == ["--disable-quic"]
+
+
+def test_loopback_proxy_host_is_excluded_but_every_other_name_still_fails_to_resolve():
+    """Chromium must reach its proxy without gaining a general resolver.
+
+    ``MAP * ~NOTFOUND`` applies to the proxy's own host too, which made every
+    navigation fail with ``net::ERR_PROXY_CONNECTION_FAILED``. The exclusion is the
+    single loopback host the proxy listens on; the catch-all map stays, so any request
+    that skips the proxy still resolves nothing.
+    """
+    from app.services.browser_playwright import chromium_launch_args
+
+    args = chromium_launch_args("http://127.0.0.1:4321")
+    rules = [arg for arg in args if arg.startswith("--host-resolver-rules=")]
+    assert len(rules) == 1
+    rule = rules[0].split("=", 1)[1]
+    parts = [part.strip() for part in rule.split(",")]
+    # The loopback proxy host is let through ...
+    assert "EXCLUDE 127.0.0.1" in parts
+    # ... and nothing else: the catch-all map is still there and no other host is exempt.
+    assert "MAP * ~NOTFOUND" in parts
+    assert [part for part in parts if part.startswith("EXCLUDE")] == ["EXCLUDE 127.0.0.1"]
+    # The exclusion never widens into a general allow rule (no MAP to a real address).
+    assert not [part for part in parts if part.startswith("MAP") and part != "MAP * ~NOTFOUND"]
 
 
 class _FakePage:
@@ -332,7 +356,7 @@ def test_the_driver_launches_chromium_behind_the_proxy_and_stops_it_on_close(mon
         assert started == ["http://127.0.0.1:5555"]
         args = launches[0]["args"]
         assert "--proxy-server=http://127.0.0.1:5555" in args
-        assert "--host-resolver-rules=MAP * ~NOTFOUND" in args
+        assert "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1" in args
     finally:
         driver.close()
     assert stopped == ["http://127.0.0.1:5555"]

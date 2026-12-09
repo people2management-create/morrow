@@ -15,8 +15,12 @@ Hardening choices in this adapter:
   the SSRF policy to that answer, and connects to exactly those addresses. A name that
   rebinds between the check and the connect cannot move the browser to a private
   address, and the same holds for redirects, subframes, and subresources;
-* ``--host-resolver-rules=MAP * ~NOTFOUND`` keeps a request that somehow bypasses the
-  proxy from resolving at all, and QUIC is disabled because HTTP/3 over UDP would;
+* ``--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`` keeps a request that
+  somehow bypasses the proxy from resolving at all, while the loopback exclusion lets
+  Chromium reach the proxy itself (the proxy always listens on ``127.0.0.1``; without
+  the exclusion Chromium applies the rule to the proxy's own host and every navigation
+  ends in ``net::ERR_PROXY_CONNECTION_FAILED``), and QUIC is disabled because HTTP/3
+  over UDP would;
 * every request URL is re-checked against the URL safety policy as well, so a server
   side redirect into an intranet or metadata address is aborted even if it arrived;
 * JavaScript dialogs are dismissed instead of accepted;
@@ -33,6 +37,9 @@ from typing import Any, Iterator
 from app import config
 from app.services.browser_proxy import PinnedProxy
 from app.services.browser_session import BrowserDriver, BrowserError, validate_url
+
+# The pinned proxy always listens here (see :mod:`app.services.browser_proxy`).
+_PROXY_HOST = "127.0.0.1"
 
 # Marks every field that received a vault secret. Password fields get a second marker
 # so capture can distinguish a revealed password from an ordinary text input.
@@ -81,7 +88,10 @@ def chromium_launch_args(proxy_url: str | None) -> list[str]:
         # could still reach 127.0.0.1 without the proxy's check seeing it.
         args.append("--proxy-bypass-list=<-loopback>")
         # Belt and braces: if anything skips the proxy, it resolves nothing at all.
-        args.append("--host-resolver-rules=MAP * ~NOTFOUND")
+        # The proxy itself lives on loopback, so that one host must stay resolvable —
+        # otherwise Chromium cannot connect to its own proxy. Only ``127.0.0.1`` is
+        # excluded; every external name still fails to resolve.
+        args.append(f"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE {_PROXY_HOST}")
     return args
 
 
