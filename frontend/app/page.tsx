@@ -19,6 +19,7 @@ import {
   api, fetchImage, streamApi, Approval, AuditItem, CalendarEvent, ClearEvent, Conversation, ConversationSearchResult, DocumentItem, formatBytes,
   formatDate, GeneratedImage, ImageModelInfo, ImageModelList, imageModelLabel, IMAGE_MODEL_STORAGE_KEY, Integration, Memory, Message, User,
 } from "@/lib/api";
+import { isApiConnected, systemStatusText, SystemHealth } from "@/lib/system-health";
 import { clearLegacySessionToken } from "@/lib/legacy-session";
 import MarkdownMessage from "@/lib/MarkdownMessage.mjs";
 import VoiceInput from "./VoiceInput";
@@ -196,7 +197,7 @@ export default function Home() {
   const [eventEnd, setEventEnd] = useState("");
   const [eventNotes, setEventNotes] = useState("");
   const [audit, setAudit] = useState<AuditItem[]>([]);
-  const [health, setHealth] = useState<{ status: string; model_configured: boolean; google_calendar_configured?: boolean; image_generation_configured?: boolean; provider_name?: string; is_mock?: boolean } | null>(null);
+  const [health, setHealth] = useState<SystemHealth | null>(null);
   const [codePrompt, setCodePrompt] = useState("");
   const [codeLanguage, setCodeLanguage] = useState("python");
   const [codeAnswer, setCodeAnswer] = useState("");
@@ -641,7 +642,7 @@ export default function Home() {
     {mobileMenu && <button className="sidebar-scrim" onClick={() => setMobileMenu(false)} aria-label="메뉴 닫기" />}
 
     <section className="main-area">
-      <header className="topbar"><button className="mobile-menu-button icon-button" onClick={() => setMobileMenu(true)} aria-label="전체 메뉴"><span className="hamburger">☰</span></button><div className="breadcrumb"><span>개인 공간</span><span className="crumb-sep">/</span><strong>{nav.find(item => item.id === view)?.label}</strong></div><div className="topbar-right"><span className={`system-status ${health?.status === "ok" ? "" : "status-warning"}`}><i />{health?.status === "ok" ? (health.is_mock ? "모의 API 연결됨" : health.model_configured ? "AI 연결됨" : "데모 모드") : "API 연결 확인"}</span><button className="topbar-new-chat icon-button" onClick={startNewChat} aria-label="새 대화"><Icon name="plus" /></button><button className="top-avatar" onClick={() => setView("settings")} title="설정">{user.email.slice(0, 1).toUpperCase()}</button></div></header>
+      <header className="topbar"><button className="mobile-menu-button icon-button" onClick={() => setMobileMenu(true)} aria-label="전체 메뉴"><span className="hamburger">☰</span></button><div className="breadcrumb"><span>개인 공간</span><span className="crumb-sep">/</span><strong>{nav.find(item => item.id === view)?.label}</strong></div><div className="topbar-right"><span className={`system-status ${isApiConnected(health) ? "" : "status-warning"}`}><i />{systemStatusText(health)}</span><button className="topbar-new-chat icon-button" onClick={startNewChat} aria-label="새 대화"><Icon name="plus" /></button><button className="top-avatar" onClick={() => setView("settings")} title="설정">{user.email.slice(0, 1).toUpperCase()}</button></div></header>
       {error && <div className="toast-error" role="alert"><span>{error}</span><button className="icon-button" onClick={() => setError("")} aria-label="오류 닫기"><Icon name="close" /></button></div>}
       <div className="content-area">
         {view === "chat" && <section className={`chat-workspace ${messages.length ? "has-messages" : ""}`}>
@@ -665,7 +666,7 @@ export default function Home() {
           <form className="code-request-form" onSubmit={generateCode}>
             <label className="field-label">언어<select value={codeLanguage} onChange={e => setCodeLanguage(e.target.value)}><option value="python">Python</option><option value="javascript">JavaScript</option><option value="typescript">TypeScript</option><option value="html">HTML</option><option value="css">CSS</option><option value="sql">SQL</option><option value="bash">Bash</option><option value="go">Go</option><option value="rust">Rust</option></select></label>
             <label className="field-label">무엇을 만들거나 고칠까요?<textarea value={codePrompt} onChange={e => setCodePrompt(e.target.value)} placeholder="예: CSV 파일을 읽어 이메일 도메인별 사용자 수를 집계하는 Python 스크립트를 만들어줘." rows={4} maxLength={8000} /></label>
-            <div className="form-footer"><span>{health?.model_configured ? `모델: ${health.provider_name || "연결됨"}` : "코드 생성에는 서버 모델 설정이 필요합니다."}</span><button className="primary-btn" disabled={!codePrompt.trim() || !health?.model_configured || codeBusy}>{codeBusy ? "초안 만드는 중…" : "코드 초안 만들기"}<Icon name="arrow" /></button></div>
+            <div className="form-footer"><span>{health?.model_reachable ? "모델 제공자 연결됨" : "코드 생성에는 서버 모델 설정이 필요합니다."}</span><button className="primary-btn" disabled={!codePrompt.trim() || !health?.model_reachable || codeBusy}>{codeBusy ? "초안 만드는 중…" : "코드 초안 만들기"}<Icon name="arrow" /></button></div>
           </form>
           {codeAnswer && <div className="code-result"><div className="section-title-row"><div><h2>응답</h2><span>편집 가능한 초안</span></div><button className="secondary-btn" onClick={() => void copyCode()}>코드 복사</button></div><pre className="code-explanation">{codeAnswer}</pre><label className="field-label">편집기<textarea className="code-editor" value={codeDraft} onChange={e => setCodeDraft(e.target.value)} spellCheck={false} /></label></div>}
           {approvals.some(item => item.kind === "code.run" && ["pending", "processing", "failed", "expired", "approved"].includes(item.status)) && <section aria-labelledby="sandbox-approvals-title"><div className="section-title-row pending-title"><div><h2 id="sandbox-approvals-title">코드 실행 승인</h2><span>실행할 코드와 격리 제한을 확인하고, 승인한 실행 결과를 여기서 확인합니다.</span></div></div>{approvals.filter(item => item.kind === "code.run" && ["pending", "processing", "failed", "expired", "approved"].includes(item.status)).map(item => <SandboxApprovalPreview key={item.id} item={item} onDecision={(id, decision) => void handleApproval(id, decision)} />)}</section>}
@@ -700,7 +701,7 @@ export default function Home() {
           <PushSettings />
           <McpSettings />
           <div className="settings-section"><div className="section-title-row"><div><h2>최근 활동</h2><span>최근 30건의 계정 작업 · 민감 내용은 기록하지 않습니다.</span></div></div><div className="audit-list">{audit.slice(0, 10).map(item => <div key={item.id} className="audit-item"><span className="audit-indicator" /><div><strong>{auditLabel(item.action)}</strong><span>{formatDate(item.created_at, { year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span></div></div>)}{audit.length === 0 && <div className="muted small-pad">아직 기록이 없습니다.</div>}</div></div>
-          <div className="runtime-note"><span className="runtime-dot" />API {health?.status === "ok" ? "정상" : "확인 필요"}<span className="runtime-separator">·</span>{health?.is_mock ? `모의 제공자: ${health.provider_name || "로컬 모의 API"}` : health?.model_configured ? "모델 제공자 연결됨" : "데모 응답 모드"}<span className="runtime-separator">·</span>SQLite 로컬 저장</div>
+          <div className="runtime-note"><span className="runtime-dot" />API {isApiConnected(health) ? "정상" : "확인 필요"}<span className="runtime-separator">·</span>{health?.model_reachable ? "모델 제공자 연결됨" : "데모 응답 모드"}<span className="runtime-separator">·</span>SQLite 로컬 저장</div>
         </section>}
         {view === "schedules" && <SchedulesPanel />}
         {view === "tasks" && featureTabAvailability.tasks && <TasksPanel />}

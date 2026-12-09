@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit",
     "test:auth-cookie": "node tests/auth-cookie.test.mjs",
     "test:markdown-rendering": "node --test tests/markdown-rendering.test.mjs",
+    "test:system-health": "node --experimental-strip-types --test tests/system-health.test.mjs",
     "test:feature-tabs": "node --experimental-strip-types --test tests/feature-tabs.test.mjs",
     "test:calendar-panel": "node --test tests/calendar-panel.test.mjs"
   },
