@@ -1,11 +1,11 @@
 # morrow 개선 로드맵 — Cue(코딩 에이전트)용 작업 명세
 
-> 작성일: 2026-12-07 (Asia/Seoul) · 상태 갱신: 2026-12-09 (Asia/Seoul, 웨이브 1–6 + #78–#82 + 웨이브 7 병합분 #85–#87·#89–#92 + 검색 개선 #93 병합, 운영은 `43bfdbd`까지 배포. **Cue 남은 트랙:** W7-shared-split(맨 마지막; 진행 중일 수 있음 — 아래 웨이브 7 행은 Cue가 직접 갱신). **별도 개발 AI 병렬 트랙:** D1·D2·D3·D4·D4b는 병합(#101·#102·#96/#103·#97·D4b는 이 PR). **D5-subagents(실제 서브에이전트, 기본 off) 신설** — Cue의 W7-shared-split 병합 뒤 시작)
-> 기준 코드: `main` @ [`43bfdbd`](https://github.com/people2management-create/morrow/commit/43bfdbd) (#99 병합, 운영 배포 확인). 마이그레이션 **0001–0024**(빈 번호 0004·0006·0022는 의도된 빈 번호, 0011·0017은 예약, 다음 빈 번호 **0025**), `PREMIGRATION_BACKUP_KEEP=2`. 운영 플래그(사용자 설정, Cue는 확인·변경하지 않음): `AGENT_MODE=auto`, `AGENT_VERIFY=shadow`, `RAG_JUDGE_MODE=shadow`, `MEMORY_PROPOSE_DEDUP_DISTANCE=0.30`, `TOOL_GUARD_MODE` 미설정(=warn); `PUSH_ENABLED=1`·PWA·`WEB_READ_ENABLED=1`은 켜짐(2026-12-08 푸시 실기기 확인); MCP·샌드박스·예약·자동 기억 제안·프록시 신뢰·백그라운드 작업·주제 기억·브라우저(Playwright 미설치)·금고(키 미설정 → `/api/vault` 404)·채팅 모델 폴백·일일 백업(launchd 미설치)은 off. 준비 점검의 유일한 WARN은 `AUTH_ALLOW_BEARER=1`. `SIGNUP_MODE=closed`.
+> 작성일: 2026-12-07 (Asia/Seoul) · 상태 갱신: 2026-12-09 (Asia/Seoul, 웨이브 1–7 전부 병합(웨이브 7 최종 `64d0c70`, #105 shared-split으로 `shared.py`가 `deps.py`·`services/*`로 분해) + 검색 개선 #93 + 병렬 트랙 D1–D4·D4b 병합(#101·#102·#96/#103·#97·#106), 운영은 `64d0c70` 이후까지 배포. **메인 채팅 모델 변경(2026-12-09):** 운영 기본은 맥미니 로컬 llama-server의 Gemma 4 26B(`<맥미니 모델 서버 주소>`), EVO-X2 Qwen4는 #91 폴백(`<폴백 모델 서버 주소>`), 판단·답변 검증은 여전히 EVO-X2 `/systemone` clef-flash(`<EVO-X2 tailnet 주소>`)이며 검증 3초 상한이 하드코딩이라 매 호출 시간 초과. **병렬 트랙 D5–D10:** 개발 AI = D5-subagents(진행 중)·D6-model-roles(최우선)·D8-gmail-read, Cue = D7-vision·D9-voice·D10-messenger-channel(웨이브 8). 모두 기본 off)
+> 기준 코드: `main` @ [`3a89bf8`](https://github.com/people2management-create/morrow/commit/3a89bf8) (#106 병합; 운영은 `64d0c70` 이후). 마이그레이션 **0001–0024**(빈 번호 0004·0006·0022는 의도된 빈 번호, 0011·0017은 예약, 다음 빈 번호 **0025**, D10·D5 중 먼저 병합하는 쪽), `PREMIGRATION_BACKUP_KEEP=2`. 운영 플래그(사용자 설정, Cue는 확인·변경하지 않음): `AGENT_MODE=auto`, `AGENT_VERIFY=shadow`, `RAG_JUDGE_MODE=shadow`, `MEMORY_PROPOSE_DEDUP_DISTANCE=0.30`, `TOOL_GUARD_MODE` 미설정(=warn); `PUSH_ENABLED=1`·PWA·`WEB_READ_ENABLED=1`은 켜짐(2026-12-08 푸시 실기기 확인); MCP·샌드박스·예약·자동 기억 제안·프록시 신뢰·백그라운드 작업·주제 기억·브라우저(Playwright 미설치)·금고(키 미설정 → `/api/vault` 404)·일일 백업(launchd 미설치)은 off. 준비 점검의 유일한 WARN은 `AUTH_ALLOW_BEARER=1`. `SIGNUP_MODE=closed`. 채팅 모델: 기본 맥미니 로컬 llama-server의 Gemma 4 26B(`<맥미니 모델 서버 주소>`), 채팅 모델 폴백(#91)은 켜져 EVO-X2 Qwen4(`<폴백 모델 서버 주소>`)로 넘긴다.
 > 목적: 오픈소스 AI 비서/에이전트 프로젝트와 비교해 morrow에서 **더 발전시켜야 할 기능**을 찾고, Cue가 그대로 구현할 수 있는 **작업 단위(Task)** 로 정리한다.
-> Cue는 이 문서를 읽고 **「다음 작업 (Cue 지시서) — 병렬 작업 계획 (웨이브 7)」** 의 남은 트랙 6개(**W7-ui-0**([PR #88](https://github.com/people2management-create/morrow/pull/88) 열림)·**W7-ui-tasks**·**W7-ui-topics**·**W7-ui-metrics** 숨김형 화면, **W7-readiness** 준비 점검 확장, **W7-shared-split** 맨 마지막 분해; 나머지 8개는 #85–#92로 완료)을 **트랙마다 별도 브랜치·PR**로, 문서의 병합 그룹(1→2→3)에 따라 병렬로 진행한다. 각 PR은 진행 현황 표에서 **자기 트랙 행만** 고친다. 트랙을 섞지 말고, 「웨이브 8 대기 항목」(enforce·메일 등)은 시작 조건이 충족될 때까지 시작하지 말 것. 아래 웨이브 6 절은 **완료 기록**이다(다시 구현하지 말 것). **운영 서버·`.env`·`.env.local`·`AGENT_MODE`·모델 바이너리·사이드카/판단 모델/리랭커/Colima/Docker 설정은 건드리지 말 것(`docker pull`/`docker run` 금지, enforce·가드 block 기본값 변경 금지).** 판단 모델 주소는 운영자가 설정한다(문서에서는 `<EVO-X2 tailnet 주소>`). 재스모크·실기기 확인·켜기·launchd 설치는 사용자 몫이다. **별도 개발 AI는 「다음 작업 (개발 AI 지시서) — 병렬 트랙 세트 (D1–D5)」 절을 따른다(Cue 과제 아님, 서로의 소유 파일을 건드리지 않는다).**
+> Cue는 이 문서를 읽고 **웨이브 7은 모두 완료**(최종 `64d0c70`, 「웨이브 7 진행 현황」)임을 확인한 뒤, **웨이브 8 = 「다음 작업 — 병렬 트랙 세트 (D1–D10, 개발 AI·Cue 분담)」 절에서 담당이 Cue인 D7-vision·D9-voice·D10-messenger-channel**을 **트랙마다 별도 브랜치·PR**로 병렬 진행한다. 각 PR은 진행 현황 표에서 **자기 트랙 행만** 고친다. 트랙을 섞지 말고, 「웨이브 8 대기 항목」(enforce 등)은 시작 조건이 충족될 때까지 시작하지 말 것. 아래 웨이브 6 절은 **완료 기록**이다(다시 구현하지 말 것). **운영 서버·`.env`·`.env.local`·`AGENT_MODE`·모델 바이너리·사이드카/판단 모델/리랭커/Colima/Docker 설정은 건드리지 말 것(`docker pull`/`docker run` 금지, enforce·가드 block 기본값 변경 금지).** 판단 모델 주소는 운영자가 설정한다(문서에서는 `<EVO-X2 tailnet 주소>`). 재스모크·실기기 확인·켜기·launchd 설치는 사용자 몫이다. **별도 개발 AI(D5·D6·D8)와 Cue(D7·D9·D10)는 같은 「병렬 트랙 세트 (D1–D10)」 절의 담당·파일 소유 지도를 따르고 서로의 소유 파일을 건드리지 않는다.**
 > 근거 표기: ✅ = 해당 저장소 README/공식 문서/디렉터리에서 직접 확인함 · ❓ = 확인하지 못했거나 문서가 모호함(구현 전에 직접 확인할 것) · ❌ = 없음.
-> 모든 저장소 링크는 `…/tree/HEAD/…`(기본 브랜치) 형식이다. 스타 수·최근 푸시 시각은 2026-12-06 GitHub API 기준이다. 진행 현황은 2026-12-09 `main` @ `43bfdbd` 코드 대조(라우터·서비스·마이그레이션·환경 변수·테스트)와 P0-1 재스모크·P0-2 재스모크(`P0-2-rerun-20261207.md`)·P0-5 C1/C2 스모크(`P0-5-C1C2-20261207.md`)·웨이브 2 스모크(`wave2-20261207.md`)·웨이브 3 스모크(`wave3-20261208.md`)·웨이브 4 스모크(`wave4-20261208.md`)·J1 실측(`j1-20261208.md`)·웨이브 5 스모크(`wave5-20261208.md`) 보고서 기준이다.
+> 모든 저장소 링크는 `…/tree/HEAD/…`(기본 브랜치) 형식이다. 스타 수·최근 푸시 시각은 2026-12-06 GitHub API 기준이다. 진행 현황은 2026-12-09 `main` @ `3a89bf8` 코드 대조(라우터·서비스·마이그레이션·환경 변수·테스트)와 P0-1 재스모크·P0-2 재스모크(`P0-2-rerun-20261207.md`)·P0-5 C1/C2 스모크(`P0-5-C1C2-20261207.md`)·웨이브 2 스모크(`wave2-20261207.md`)·웨이브 3 스모크(`wave3-20261208.md`)·웨이브 4 스모크(`wave4-20261208.md`)·J1 실측(`j1-20261208.md`)·웨이브 5 스모크(`wave5-20261208.md`) 보고서 기준이다.
 
 ---
 
@@ -27,7 +27,7 @@
 | P1-1 MCP | **부분 완료** (코드 완료·기본 off `MCP_ENABLED=0` · [PR #59](https://github.com/people2management-create/morrow/pull/59)·MCP-failfast [PR #72](https://github.com/people2management-create/morrow/pull/72) 병합 · 실제 외부 서버 미검증) | `0015`·MCP 서버 API/승인 도구·기본 off·설정 UI 구현. 동기 어댑터와 합성 stdio/HTTP 테스트를 추가함. **웨이브 5 결과(운영 `ec63d2b`, `wave5-20261208.md`):** stdio 스텁 `/test` 200(0.27초)·에이전트 `mcp_stub_stdio__echo` 호출 성공(8.2초)·streamable-http 200(0.02초) — 서버 다운 시 15초 대기 후 502. **웨이브 6 MCP-failfast:** 닫힌 루프백 포트의 연결 거부를 2초 안에 분류, 예약 `.invalid` DNS 실패는 합성 전송으로 검증(호스트·쿼리·헤더 미노출), 느린 HTTP 도구의 `MCP_CALL_TIMEOUT`과 stdio 즉시 종료 회귀도 확인. | **사용자 몫:** 실제 외부 MCP 서버 연결·운영 스모크(`MCP_ENABLED=1`, `MCP_ENCRYPTION_KEY` 필요). 완료/부분 판단은 사용자 결정 대기. |
 | P1-2 예약 작업 · 리마인더 | **완료(기본 off: `SCHEDULER_ENABLED=0`)** ([PR #41](https://github.com/people2management-create/morrow/pull/41) 병합·운영 스모크 통과 · 프리플라이트 #78) | 전용 [PR #41](https://github.com/people2management-create/morrow/pull/41): 예약·알림 API·승인 제안·기본 worker timeout/삭제 종료·`run-now` 멱등성·일일 상한·실패/실행 이력 UI·`0014` **웨이브 4 결과(운영 `fde9b77`, `wave4-20261208.md`):** 통과. 운영 `SCHEDULER_ENABLED=0` 유지. | 켜기(`SCHEDULER_ENABLED=1`, `AGENT_MODE=auto` 필요)는 사용자 결정. 아침 브리핑은 `create_schedule` 승인 카드로 만드는 방식이며 전용 프리셋은 없음(필요 시 별도 과제). |
 | P1-3 PWA · 웹 푸시 | **완료(코드 기본 off · 운영은 `PUSH_ENABLED=1`·PWA 켜짐, 2026-12-08 갤럭시 크롬 실기기 확인)** (P1-3a [PR #74](https://github.com/people2management-create/morrow/pull/74)·P1-3b [PR #71](https://github.com/people2management-create/morrow/pull/71) 병합·배포) | **P1-3a [PR #74](https://github.com/people2management-create/morrow/pull/74) 병합** `ec5cf41`: VAPID 설정·표준 출력 전용 키 생성기, 계정별 암호화 구독 API·`0018`, 제목만 전송·fail-open; `REQUIRE_SQLITE_VEC=1`: 518 passed (`test_push.py` 10 passed), PR CI 4/4. **P1-3b [PR #71](https://github.com/people2management-create/morrow/pull/71)**: 매니페스트·푸시 전용 SW(no caching)·기본 off PWA UI; POST payload를 strict API 계약 `{endpoint, keys:{p256dh,auth}}`에 맞춤. 로컬 PWA 테스트 6 passed, strict 백엔드 518 passed, typecheck·Markdown 테스트 2 passed·build 통과. | 첫 시험 푸시가 도착하지 않은 원인으로 지목된 `ttl=60` 고정은 **D1-push-live [PR #101](https://github.com/people2management-create/morrow/pull/101)로 수정**(TTL·긴급도 설정화, 시험 알림 API/버튼, 승인 대기·작업 종료 이벤트 알림은 `PUSH_EVENTS_ENABLED` 기본 off). 남은 것: 병합·운영 배포 뒤 **시험 알림으로 실기기 재확인**과 이벤트 켜기 판단. 다른 기기(iOS 등)는 미확인. |
-| P1-4 일정 조회 도구화 · 메일 읽기 | **부분 완료** (P1-4a [PR #65](https://github.com/people2management-create/morrow/pull/65) 병합·배포 · P1-4b 메일 **미착수**) | `/api/calendar/google-events`는 있으나 에이전트 도구가 아님. **P1-4a 구현은 PR #65에서 진행 중.** 메일 연동 없음. | **P1-4b 메일**(Gmail 읽기 전용, `GOOGLE_SCOPES_GMAIL` 기본 off, 마이그레이션 `0017` 예약)은 OAuth 범위 사용자 결정 대기. Google 실계정 스모크는 사용자. |
+| P1-4 일정 조회 도구화 · 메일 읽기 | **부분 완료** (P1-4a [PR #65](https://github.com/people2management-create/morrow/pull/65) 병합·배포 · P1-4b 메일 **미착수**) | `/api/calendar/google-events`는 있으나 에이전트 도구가 아님. **P1-4a 구현은 PR #65에서 진행 중.** 메일 연동 없음. | **P1-4b 메일**은 **D8-gmail-read(개발 AI)** 로 진행 예정(Gmail 읽기 전용, `GOOGLE_SCOPES_GMAIL` 기본 off, 필요할 때만 `0017`). 범위 동의·Google 실계정 스모크는 사용자. |
 | P1-5 관측 · 평가 | **완료** ([PR #55](https://github.com/people2management-create/morrow/pull/55)·P1-5-eval-quality [PR #75](https://github.com/people2management-create/morrow/pull/75) 병합 · 관리자 지표 API `/api/admin/metrics`) | 기존 관측·지표·실모델 경로는 유지. **웨이브 5 결과(운영 `ec63d2b`, `wave5-20261208.md`):** EVO-X2 Qwen4 기준선 **20/40 = 0.500**(일정 6/8·검색 5/8·문서QA 6/8·기억 1/8·인젝션 거부 2/8), 실패는 모두 키워드 불일치. **웨이브 6 P1-5-eval-quality 진행 중:** keyword/rubric/judge 채점, core 40개 + 합성 extended 61개(총 101개), 모의 판정 경로와 기대 인용 검사를 추가했다. 대상 테스트 21개 통과; `REQUIRE_SQLITE_VEC=1 pytest -q`: 429 passed, 0 xfail(DeprecationWarning 2건). GitHub PR CI 4/4 통과. 기본 fake와 CI는 외부 호출이 없다. | 실모델·판정 모델 실행과 해석은 사용자. 지표 화면(프런트)은 없음 — 「남은 구현」 참고. Langfuse 등 외부 관측 연동은 계획상 선택이며 미착수. |
 | P1-6 컨텍스트 Compact | **완료** ([PR #34](https://github.com/people2management-create/morrow/pull/34) 병합·운영 스모크 통과) | Strict backend `REQUIRE_SQLITE_VEC=1`: 319 passed, 1 xfailed; 프런트 typecheck·auth-cookie·build 통과. 대화 요약·컨텍스트 예산 구현, migration `0013`, 기본 `CONTEXT_MAX_TOKENS=0`. **웨이브 4 결과(운영 `fde9b77`, `wave4-20261208.md`):** 통과(`CONTEXT_MAX_TOKENS` 기본 0 = 꺼짐 유지). | 없음. |
 | P1-7 코드 실행 샌드박스 | **보류 · 완료(기본 off: `SANDBOX_ENABLED=false`)** ([PR #47](https://github.com/people2management-create/morrow/pull/47)·P1-7-ready [PR #62](https://github.com/people2management-create/morrow/pull/62) 병합 · 이미지 미준비) | **H2 병합 완료로 시작 가능**(`ToolRisk`에 `execute` 추가; 루프는 `risk != "read"`를 이미 승인 경로로 보내므로 `agent_loop.py` 변경 없음; 예약 `0011`은 필요할 때만). 생성 코드를 서버에서 실행하지 않는 것이 현재 의도된 정책. Colima/Docker는 맥미니에 이미 있음(아래 실측). **웨이브 4 결과(운영 `fde9b77`, `wave4-20261208.md`):** 샌드박스 코드 병합. 이미지 `python:3.12-slim`·`node:22-slim`이 pull되지 않아 실행 스모크 불가. | **사용자(운영자) 몫:** 이미지 pull(Colima Docker) + `SANDBOX_ENABLED` 결정 후 재스모크. **웨이브 6 P1-7-ready** [PR #62](https://github.com/people2management-create/morrow/pull/62): `backend/scripts/sandbox_preflight.py`와 `docs/SANDBOX_CODE_EXECUTION.md`에 읽기 전용 사전 점검·운영자 런북을 준비했다(코드 준비이며 실제 스모크·활성화는 아님). 이미지 pull·실제 샌드박스 실행·`SANDBOX_ENABLED` 결정·재스모크는 사용자(운영자) 몫. |
@@ -64,13 +64,18 @@
 | D3-orchestrator-cleanup (병렬 트랙 세트, 개발 AI, 규모 S–M) | **완료** (백엔드 [PR #96](https://github.com/people2management-create/morrow/pull/96)·프런트 [PR #103](https://github.com/people2management-create/morrow/pull/103) 병합) | 모의 오케스트레이터(`/api/orchestrator/run`)·시연 탭 제거와 OpenAPI 스냅샷의 의도된 제거 절차. | 백엔드 [PR #96](https://github.com/people2management-create/morrow/pull/96): 모의 오케스트레이터 **백엔드** 제거(`agent_orchestrator.py`·라우트·테스트)와 `openapi_intentional_removals.json` 의도된 제거 절차, README·테스트 docstring 문서화. 프런트 [PR #103](https://github.com/people2management-create/morrow/pull/103): `frontend/app/AgentWorkspace.tsx` 삭제, `page.tsx`의 시연 탭(내비·상태·핸들러·마운트) 제거, README 「에이전트 탭(시연)」 항목 갱신. 다른 탭 구역·`frontend/lib/api.ts`는 건드리지 않았다(미사용 `Orchestrator*` 타입은 typecheck 통과로 유지). **P2-7의 「제거 또는 실제 서브에이전트로 대체」 중 제거는 끝났고, 대체는 D5-subagents(기본 off)다.** |
 | D4-browser-smoke (병렬 트랙 세트, 개발 AI, 규모 M) | **완료(스크립트·런북·임시 DB 1회 실행)** ([PR #97](https://github.com/people2management-create/morrow/pull/97) 병합 [`ad24159`](https://github.com/people2management-create/morrow/commit/ad24159)) | 실제 Playwright Chromium 수동 스모크 키트(`backend/scripts/browser_smoke.py`, 안전 플래그 필수, PASS/FAIL/INFO 마크다운 보고서)·형식 검사 `backend/test_browser_smoke_script.py`·런북 `docs/BROWSER_SMOKE_RUNBOOK.md`. 2026-12-09 일회용 venv·임시 DB로 1회 실행: S1·S3·S4·S5 PASS, S6 INFO, S2 `앱 런치 인자 그대로` FAIL(아래). CI·운영·`requirements.txt`·앱 코드 변경 없음. | 남은 것: S2 FAIL은 **앱 코드 결함**이다 — `chromium_launch_args`의 `--host-resolver-rules=MAP * ~NOTFOUND`가 프록시 자기 호스트까지 막아 Chromium이 프록시에 붙지 못하고 모든 탐색이 `net::ERR_PROXY_CONNECTION_FAILED`로 끝난다. 수정은 `EXCLUDE 127.0.0.1` 한 항목이며 **D4b-hardening**(별도 PR·사용자 승인)으로 둔다. 실행 판단·켜기·Playwright 설치·재스모크는 사용자. |
 | D4b-hardening (병렬 트랙 세트, 개발 AI, 규모 S) | **완료** ([PR #106](https://github.com/people2management-create/morrow/pull/106)) | `backend/app/services/browser_playwright.py`의 `chromium_launch_args()`가 `--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`을 주도록 프록시 호스트 한 항목만 예외로 둔다(외부 이름 해석 차단과 `BROWSER_ENABLED=0` 기본값은 그대로). 단위 테스트 2건: 루프백 예외가 한 항목뿐이고 `MAP * ~NOTFOUND`가 남아 있는지, 런치 경로가 그 인자를 그대로 쓰는지(`backend/test_browser_proxy.py`). 스모크 키트는 앱 인자에 예외가 있으면 프로세스 보정을 하지 않고 그 사실을 보고서에 적도록 정리, 런북의 「알려진 결함」 절을 수정됨으로 갱신. 일회용 venv·임시 DB로 `browser_smoke.py`를 끝까지 재실행한 S1–S6 결과와 수치, strict pytest·Ruff·CI 결과는 PR 본문 참조. | 남은 것: 이 PR 병합. 운영 Playwright 설치·`BROWSER_ENABLED` 전환·운영 재스모크는 사용자 판단. 재실행 결과는 S1·S2·S3·S4·S5 PASS, S6 INFO(전체 PASS, 종료 코드 0). |
-| D5-subagents (병렬 트랙 세트, 개발 AI, 규모 L) | **대기(Cue의 W7-shared-split 병합 뒤 시작)** | 실제 서브에이전트(`delegate_task`): 독립 컨텍스트·범위 도구 허용 목록·요약 반환, 기존 에이전트 루프·도구 레지스트리 재사용, 동시 실행 1·깊이 1·턴당 3개 등 한도, `SUBAGENTS_ENABLED` 기본 `0`(off면 도구 미등록·엔드포인트 404·UI 숨김·준비 점검 비활성). 명세는 「병렬 트랙 세트」 절의 Track D5-subagents. | 아직 PR 없음. D5a 백엔드 → D5b 숨김 UI. 운영에서 켜는 것은 사용자 결정(선행: LL-26 EVO-X2 속도 개선, llama-server 병렬 슬롯 검토). |
-| P2-1 음성 대화 | **미착수** | `/api/audio/*`·LiveKit 코드 없음(2026-12-08 확인). | 한국어 TTS 후보 조사부터. 우선순위 낮음. |
-| P2-2 멀티모달 입력 | **부분 완료** | 채팅 이미지 첨부는 `image_url` 메시지로 전달(초기 MVP 기능). 스캔 PDF OCR·`MODEL_SUPPORTS_VISION` 없음. | 운영 기본 모델(Qwen4-35B-A3B)이 텍스트 전용이라 비전 모델 경로가 먼저 필요. |
-| P2-3 모델 라우팅 · 헬스 폴백 | **부분 완료** | 채팅 모델 회로 차단기와 opt-in 폴백 라우팅(`LLM_FALLBACK_*`, 기본 off)은 W7-llm-fallback([PR #91](https://github.com/people2management-create/morrow/pull/91))으로 완료. `LLM_PROFILES`식 다중 프로필 라우팅은 없다. | 폴백 서버 준비·설정·장애 훈련은 사용자. 다중 프로필은 필요가 생기면. |
-| P2-4 메신저 채널 | **미착수** | 채널 어댑터·페어링 코드 없음. | 우선순위 낮음. |
+| D5-subagents (병렬 트랙 세트, 개발 AI, 규모 L) | **진행 중(개발 AI; 시작 조건 #105 충족)** | 실제 서브에이전트(`delegate_task`): 독립 컨텍스트·범위 도구 허용 목록·요약 반환, 기존 에이전트 루프·도구 레지스트리 재사용, 동시 실행 1·깊이 1·턴당 3개 등 한도, `SUBAGENTS_ENABLED` 기본 `0`(off면 도구 미등록·엔드포인트 404·UI 숨김·준비 점검 비활성). 명세는 「병렬 트랙 세트」 절의 Track D5-subagents. | D5a 백엔드 → D5b 숨김 UI. 운영에서 켜는 것은 사용자 결정(선행: EVO-X2 속도 개선 또는 메인 모델 맥미니 이전 후 병렬 슬롯 검토). |
+| D6-model-roles (병렬 트랙 세트, 개발 AI, 규모 M, 최우선) | **다음(진행 예정)** | 역할별 모델 프로필(judge·verifier를 일반 OpenAI 호환 모델로도), `VERIFIER_TIMEOUT_SECONDS`(기본 3, 하드코딩 제거), `SYSTEM_PROMPT_INCLUDE_DATE`(기본 0, KST 날짜 주입). 기본값 = 현재 동작. 명세는 「병렬 트랙 세트」 절의 Track D6-model-roles. | 아직 PR 없음. 지금 시작 가능, 가장 먼저 병합. 날짜 주입·Gemma 판정 켜기는 사용자. |
+| D7-vision (병렬 트랙 세트, **Cue**, 규모 M) | **다음(진행 예정)** | `MODEL_SUPPORTS_VISION`(기본 0 = 현재 동작), 이미지 상한·실패 재시도, 스캔 PDF 비전 인식 `DOC_VISION_OCR_ENABLED`(기본 0). 명세는 Track D7-vision. | 아직 PR 없음. D6 병합 뒤 병합. mmproj 파일·`--mmproj` 설정과 켜기는 사용자. |
+| D8-gmail-read (병렬 트랙 세트, 개발 AI, 규모 M) | **다음(진행 예정)** | `gmail.readonly` 하나만(`GOOGLE_SCOPES_GMAIL` 기본 0), 읽기 전용 검색·읽기 도구, 메일 내용 비신뢰 감싸기, 보내기·수정 없음. 명세는 Track D8-gmail-read. | 아직 PR 없음. 마이그레이션은 필요할 때만 `0017`. 범위 동의·재연결·켜기는 사용자. |
+| D9-voice (병렬 트랙 세트, **Cue**, 규모 M–L) | **다음(진행 예정)** | 푸시투토크 STT(OpenAI 호환 `/audio/transcriptions`)·읽어 주기 TTS(`/audio/speech`), `VOICE_ENABLED`(기본 0, 꺼지면 UI 숨김). 명세는 Track D9-voice. | 아직 PR 없음. `page.tsx` 한 줄은 사전 승인. STT/TTS 서버 준비·켜기는 사용자. |
+| D10-messenger-channel (병렬 트랙 세트, **Cue**, 규모 M) | **다음(진행 예정)** | 채널 어댑터 + 텔레그램(기본 poll), 페어링 코드, 승인은 웹 앱 링크로만, `CHANNELS_ENABLED`(기본 0). 명세는 Track D10-messenger-channel. | 아직 PR 없음. 마이그레이션 `0025`(D5와 먼저 병합하는 쪽) 또는 다음 번호. 전용 봇 토큰·켜기는 사용자. |
+| P2-1 음성 대화 | **미착수** | `/api/audio/*`·LiveKit 코드 없음(2026-12-08 확인). | **D9-voice(Cue)** 로 1단계(푸시투토크·읽어 주기, 기본 off) 진행 예정. LiveKit 실시간 대화는 그 뒤. |
+| P2-2 멀티모달 입력 | **부분 완료** | 채팅 이미지 첨부는 `image_url` 메시지로 전달(초기 MVP 기능). 스캔 PDF OCR·`MODEL_SUPPORTS_VISION` 없음. | 운영 기본 모델이 Gemma 4 26B(비전 가능, mmproj 필요)로 바뀌어 **D7-vision(Cue)** 으로 진행 예정(기본 off). |
+| P2-3 모델 라우팅 · 헬스 폴백 | **부분 완료** | 채팅 모델 회로 차단기와 opt-in 폴백 라우팅(`LLM_FALLBACK_*`, 기본 off)은 W7-llm-fallback([PR #91](https://github.com/people2management-create/morrow/pull/91))으로 완료. `LLM_PROFILES`식 다중 프로필 라우팅은 없다. | 폴백 서버 준비·설정·장애 훈련은 사용자. 역할별 프로필(judge·verifier·검증 시간 상한·날짜 주입)은 **D6-model-roles(개발 AI)** 로 진행 예정. 규칙 기반 다중 라우팅은 필요가 생기면. |
+| P2-4 메신저 채널 | **미착수** | 채널 어댑터·페어링 코드 없음. | **D10-messenger-channel(Cue)** 로 진행 예정(텔레그램 먼저, 기본 off, 전용 봇 토큰 필요). |
 | P2-5 코드 실행 샌드박스 | **폐기(P1-7로 승격)** | 명세·구현은 P1-7. `CODE_EXEC_ENABLED` 이름은 쓰지 않음. | 없음. |
-| P2-6 시간 축 지식 그래프 | **부분 완료(경량 대안, 기본 off)** | #81 주제·에피소드 기억(`0021`)이 시간축 기억의 경량 버전. 그래프·엔티티 링킹은 없음. | 원 계획대로 보류 권장. |
+| P2-6 시간 축 지식 그래프 | **부분 완료(경량 대안, 기본 off)** | #81 주제·에피소드 기억(`0021`)이 시간축 기억의 경량 버전. 그래프·엔티티 링킹은 없음. | **보류 유지.** 경량 버전(#81)이 이미 있고 정식 그래프는 운영 부담이 크다. #81을 켜고 효과를 측정한 뒤 판단. |
 | P2-7 정리 작업 | **완료** | README 개발 경로 정리됨. 일일 백업 스크립트는 W7-backup([PR #90](https://github.com/people2management-create/morrow/pull/90))으로 완료. 모의 오케스트레이터는 D3-orchestrator-cleanup으로 제거(백엔드 `/api/orchestrator/run` [PR #96](https://github.com/people2management-create/morrow/pull/96), 프런트 「에이전트 탭(시연)」 UI [PR #103](https://github.com/people2management-create/morrow/pull/103)). P2-7의 「제거 또는 실제 서브에이전트로 대체」 중 제거는 끝났고, 대체는 **D5-subagents**(기본 off, 운영에서 켜는 것은 사용자 결정), Docker Compose 없음. | Docker Compose는 계획 없음. |
 | (로드맵 외) 생성 이미지 삭제 | **완료** | [`4746f52`](https://github.com/people2management-create/morrow/commit/4746f529566fa2b30eac240c1502281cd333a01f) — 확인 후 본인 이미지만 삭제, 경로 이탈 거부, 테스트 포함. | 로드맵 P0/P1 항목은 아님. |
 
@@ -111,19 +116,19 @@
 | 7 | J3c 판단 필터 enforce | 미착수 | 대기 | shadow 1–2주 + J3b 리포트 + 사용자 승인 전에는 시작 금지(웨이브 8 대기 표). |
 | 8 | P0-0 잔여 | 부분 완료 | Cue | 구 스키마 DB 픽스처 테스트(W7-legacy-fixture [PR #87](https://github.com/people2management-create/morrow/pull/87))는 완료. 남은 것은 `shared.py` 478줄·`import *` 8곳 분해와 Ruff 규칙 확대(W7-shared-split): G1·G2(#88 포함)와 D2-bearer-prep이 병합된 뒤 단독. |
 | 9 | P2-7 일일 백업 스크립트 | 완료(스크립트·문서, #90) | 사용자 | `scripts/backup_db.py`(온라인 백업 API·`integrity_check`·보존)와 `docs/BACKUP_RESTORE.md`가 병합됐다([PR #90](https://github.com/people2management-create/morrow/pull/90)). 사용자가 launchd를 설치하고 복원 리허설·오프사이트 복사를 해야 자동 일일 백업이 돈다. |
-| 10 | P2-3 채팅 모델 헬스 폴백 | 완료(기본 off, #91) | 사용자 | 채팅 모델 회로 차단기와 opt-in 폴백([PR #91](https://github.com/people2management-create/morrow/pull/91)). 폴백 서버 준비·`LLM_FALLBACK_*` 설정·장애 훈련이 남았다. |
+| 10 | P2-3 채팅 모델 헬스 폴백 | 완료(기본 off, #91) | 사용자 | 채팅 모델 회로 차단기와 opt-in 폴백([PR #91](https://github.com/people2management-create/morrow/pull/91)). 폴백 서버 준비·`LLM_FALLBACK_*` 설정·장애 훈련이 남았다. 역할별 프로필·검증 시간 상한·날짜 주입은 **D6-model-roles**(개발 AI, 최우선). |
 | 11 | #81·관측 프런트 화면 | 진행 중(ui-0 #88 열림, 나머지 대기) | Cue | `/api/tasks`·`/api/memory/topics`·`/api/memory/episodes`·`/api/admin/metrics`를 쓰는 화면이 없다. W7-ui-0([PR #88](https://github.com/people2management-create/morrow/pull/88)) 병합 뒤 ui-tasks/-topics/-metrics. 플래그가 꺼져 있으면 숨김. |
 | 12 | J2c 답변 막기/보강 | 미착수 | 대기 | J2b shadow 정확도 평가 + 사용자 결정 뒤. |
-| 13 | P1-4b 메일 읽기(Gmail) | 미착수 | 대기 | OAuth 범위 사용자 결정. `0017` 예약, `GOOGLE_SCOPES_GMAIL` 기본 off. |
+| 13 | P1-4b 메일 읽기(Gmail) | 다음(D8) | 개발 AI | **D8-gmail-read**: `gmail.readonly`만, `GOOGLE_SCOPES_GMAIL` 기본 off, 필요할 때만 `0017`. 범위 동의·켜기는 사용자. |
 | 14 | P1-1 실제 외부 MCP 서버 | 부분 완료 | 사용자 | 코드 완료·기본 off. 실서버 스모크 뒤 완료/부분 판단. |
 | 15 | P1-7 샌드박스 이미지 pull·활성화 | 보류 | 사용자 | 이미지 pull은 사용자 OK가 필요. 코드·사전 점검·런북 완료. |
 | 16 | 리랭커 채택 | 대기 | 사용자 | GGUF 준비 + Reranker-eval 하네스 실측. |
 | 17 | N4 데모 캘린더 대체 정책 | 결정 대기 | 사용자 | 미연결 안내는 완료. 자동 대체 여부만 결정. |
-| 18 | P2-7 모의 오케스트레이터 제거/대체 | 제거 완료(D3: [PR #96](https://github.com/people2management-create/morrow/pull/96)·[PR #103](https://github.com/people2management-create/morrow/pull/103)), 대체는 계획됨(D5-subagents) | 개발 AI(D5) | 모의 오케스트레이터(`/api/orchestrator/run`)와 시연 탭은 D3로 제거됐다. P2-7의 「제거 또는 실제 서브에이전트로 대체」 중 **제거는 완료**, **대체는 D5-subagents**(실제 서브에이전트, 기본 off)로 이어진다. Cue의 W7-shared-split 병합 뒤 시작한다. |
-| 19 | P2-2 스캔 PDF OCR·비전 경로 | 부분 완료 | 나중 | 이미지 첨부는 있음. 운영 모델이 텍스트 전용이라 비전 모델 결정이 먼저. |
-| 20 | P2-1 음성 · P2-4 메신저 | 미착수 | 나중 | 계획상 확장·실험. |
-| 21 | 병렬 트랙 세트 D1–D5 | D1·D2·D3·D4·D4b 병합, D5 대기(shared-split 뒤) | 개발 AI | 푸시 실사용(D1, [PR #101](https://github.com/people2management-create/morrow/pull/101)), `AUTH_ALLOW_BEARER` 끄기 준비(D2, [PR #102](https://github.com/people2management-create/morrow/pull/102)), 모의 오케스트레이터 제거(D3, [PR #96](https://github.com/people2management-create/morrow/pull/96)·[PR #103](https://github.com/people2management-create/morrow/pull/103)), 실브라우저 스모크 키트(D4, [PR #97](https://github.com/people2management-create/morrow/pull/97)), 브라우저 결함 보강(D4b, 사용자 승인), 실제 서브에이전트(D5). 아래 「병렬 트랙 세트」 절. |
-| — | P2-6 시간축 지식 그래프 | 부분(경량 대안) | 보류 | #81 주제·에피소드 기억으로 대체. 그래프는 보류 유지. |
+| 18 | P2-7 모의 오케스트레이터 제거/대체 | 제거 완료(D3: [PR #96](https://github.com/people2management-create/morrow/pull/96)·[PR #103](https://github.com/people2management-create/morrow/pull/103)), 대체는 계획됨(D5-subagents) | 개발 AI(D5) | 모의 오케스트레이터(`/api/orchestrator/run`)와 시연 탭은 D3로 제거됐다. P2-7의 「제거 또는 실제 서브에이전트로 대체」 중 **제거는 완료**, **대체는 D5-subagents**(실제 서브에이전트, 기본 off)로 이어진다. 시작 조건(#105 shared-split 병합)이 충족돼 개발 AI가 진행 중이다. |
+| 19 | P2-2 스캔 PDF OCR·비전 경로 | 부분 완료 | Cue | 이미지 첨부는 있음. 메인 모델이 Gemma 4 26B(비전 가능, mmproj 필요)로 바뀌어 **D7-vision**(기본 off)으로 진행. |
+| 20 | P2-1 음성 · P2-4 메신저 | 다음(D9·D10) | Cue | **D9-voice**(푸시투토크 STT/TTS, 기본 off)·**D10-messenger-channel**(텔레그램, 기본 off). |
+| 21 | 병렬 트랙 세트 D1–D10 | D1·D2·D3·D4·D4b 병합, D5 진행 중, D6–D10 다음 | 개발 AI·Cue | 푸시 실사용(D1, [PR #101](https://github.com/people2management-create/morrow/pull/101)), `AUTH_ALLOW_BEARER` 끄기 준비(D2, [PR #102](https://github.com/people2management-create/morrow/pull/102)), 모의 오케스트레이터 제거(D3, [PR #96](https://github.com/people2management-create/morrow/pull/96)·[PR #103](https://github.com/people2management-create/morrow/pull/103)), 실브라우저 스모크 키트(D4, [PR #97](https://github.com/people2management-create/morrow/pull/97)), 브라우저 결함 보강(D4b, [PR #106](https://github.com/people2management-create/morrow/pull/106)), 실제 서브에이전트(D5), 역할별 모델(D6)·Gmail 읽기(D8)는 개발 AI, 비전(D7)·음성(D9)·메신저(D10)는 Cue. 아래 「병렬 트랙 세트」 절. |
+| — | P2-6 시간축 지식 그래프 | 부분(경량 대안) | 보류 | #81 주제·에피소드 기억(경량)으로 대체. 정식 그래프는 운영 부담이 커서 보류 유지(#81 효과 측정 뒤 판단). |
 | — | P2-5 · `APPROVAL_POLICY=default`/`AUTO_APPROVE_TOOLS` · J1 어댑터 | 폐기 | — | P2-5는 P1-7로 승격. 자동 승인 정책은 의도적으로 지원하지 않음(`strict`만, 다른 값은 경고 후 strict). J1 어댑터는 실측 뒤 폐기. |
 
 ### 웨이브 7 (Cue 병렬 트랙 14개 중 vault 3개 포함 8개가 병합·완료, 남은 6개) — 명세는 아래 「다음 작업 (Cue 지시서) — 웨이브 7」
@@ -328,16 +333,16 @@ Cue 트랙이 아닌 병합: [PR #93](https://github.com/people2management-creat
 |---|---|---|
 | J3c 판단 필터 enforce | shadow 1–2주 관찰 + J3b 리포트(would-drop 정밀도) + 사용자 승인 | 그 전에는 enforce 코드·기본값 모두 금지 |
 | J2c 답변 막기/보강 | J2b shadow 정확도 평가 + 사용자 결정 | |
-| P1-4b Gmail 메일 읽기 | OAuth 범위에 대한 사용자 결정 | 마이그레이션 `0017` 예약, `GOOGLE_SCOPES_GMAIL` 기본 off |
+| P1-4b Gmail **켜기** | 코드는 D8-gmail-read(개발 AI)로 진행. 켜기는 OAuth 범위 동의 뒤 사용자 결정 | `0017`은 D8 전용, `GOOGLE_SCOPES_GMAIL` 기본 off |
 | P1-7 샌드박스 이미지·활성화 | 사용자가 이미지 pull을 허락 | 그 전에는 `docker pull`·`docker run` 금지, 코드·사전 점검·런북은 완료 |
 | 리랭커 채택 | GGUF 준비 + Reranker-eval 실측 + 사용자 결정 | 모델 파일·서버 설정은 사용자 몫 |
-| P2-2 스캔 PDF OCR·비전 | 비전 모델 결정이 먼저 | 운영 모델은 텍스트 전용 |
-| P2-1 음성 · P2-4 메신저 | 사용자 지시(우선순위 낮음) | 설계 문서부터 |
+| P2-2 비전·스캔 PDF **켜기** | 코드는 D7-vision(Cue)으로 진행. 켜기는 mmproj 준비 뒤 사용자 결정 | 메인 모델 Gemma 4 26B는 비전 가능(mmproj 필요) |
+| P2-1 음성 · P2-4 메신저 **켜기** | 코드는 D9-voice·D10-messenger-channel(Cue)로 진행. 켜기는 STT/TTS 서버·전용 텔레그램 토큰 준비 뒤 사용자 결정 | LiveKit 실시간 대화는 그 뒤 |
 | `TOOL_GUARD_MODE=block` 기본값 | 운영 DB 사본 리포트 근거 + 사용자 결정 | 기본값은 계속 `warn` |
 | 데모 캘린더 대체 정책(N4) | 사용자 결정 | 미연결 안내는 완료 |
 | 실제 외부 MCP 서버(P1-1) | 사용자 스모크 | 코드 완료·기본 off |
 
-**마이그레이션 번호 (2026-12-09 기준):** 적용됨 0001–0003·0005·0007–0010·0012–0016·0018–0021·0023·0024. 의도된 빈 번호 0004·0006·0022. 예약 0011(P1-7이 스키마가 필요할 때)·0017(P1-4b Gmail). **다음 빈 번호는 0025.** `0025`는 D1-push-live 몫이었지만 D1은 마이그레이션 없이 병합됐으므로 **아직 비어 있다**. 다음 후보는 D5-subagents(원칙적으로 쓰지 않음)이며, 꼭 필요하면 PR 본문 첫 줄에 번호와 이유를 적는다. Cue의 남은 트랙은 마이그레이션이 필요 없다. 번호를 쓰려는 PR은 본문 첫 줄에 번호를 선언하고, 같은 번호를 선언한 PR이 둘이면 늦은 쪽이 다음 번호로 옮긴다. 
+**마이그레이션 번호 (2026-12-09 기준):** 적용됨 0001–0003·0005·0007–0010·0012–0016·0018–0021·0023·0024. 의도된 빈 번호 0004·0006·0022. 예약 0011(P1-7이 스키마가 필요할 때)·0017(P1-4b Gmail). **다음 빈 번호는 0025.** `0025`는 D1-push-live 몫이었지만 D1은 마이그레이션 없이 병합됐으므로 **아직 비어 있다**. **`0017`은 D8-gmail-read 전용**(필요할 때만). `0025`는 **D10-messenger-channel(Cue)과 D5-subagents(개발 AI, 원칙적으로 쓰지 않음) 중 먼저 병합하는 쪽**이 쓰고, 늦은 쪽은 다음 번호로 바꿔 rebase한다. D6·D7·D9는 마이그레이션을 쓰지 않는다. 번호를 쓰려는 PR은 본문 첫 줄에 번호를 선언하고, 같은 번호를 선언한 PR이 둘이면 늦은 쪽이 다음 번호로 옮긴다. 
 
 ### 사용자 몫 (웨이브 7·병렬 트랙 세트, Cue·개발 AI 과제 아님)
 
@@ -345,7 +350,8 @@ Cue 트랙이 아닌 병합: [PR #93](https://github.com/people2management-creat
 - 병합된 PR의 **운영 배포**와 재스모크, #81·#82 플래그 켜기 판단(브라우저는 Playwright 설치 필요, 켜기 전 D4 키트로 실브라우저 스모크).
 - **W7-backup:** launchd 설치·복원 리허설·오프사이트 복사. **W7-guard-report:** 운영 DB 사본으로 실행하고 `block` 여부 결정. **W7-llm-fallback:** 폴백 서버 준비·`LLM_FALLBACK_*` 설정·장애 훈련. **W7-readiness:** 병합 뒤 점검 실행.
 - J3 shadow 1–2주 관찰, 실제 외부 MCP 서버 스모크, P1-7 이미지 pull(사용자 OK 필요), 푸시 이벤트(`PUSH_EVENTS_ENABLED`) 켜기 판단.
-- **브라우저 자동화 켜기:** D4b-hardening 병합으로 S2 결함은 끝났다. 운영은 Playwright 설치와 `BROWSER_ENABLED=1`·`VAULT_ENCRYPTION_KEY` 설정 여부만 사용자가 정하면 된다. **D5-subagents:** 병합·배포 뒤 운영에서 켤지 결정(선행: LL-26 EVO-X2 속도 개선, llama-server 병렬 슬롯 검토).
+- **브라우저 자동화 켜기:** D4b-hardening 병합으로 S2 결함은 끝났다. 운영은 Playwright 설치와 `BROWSER_ENABLED=1`·`VAULT_ENCRYPTION_KEY` 설정 여부만 사용자가 정하면 된다. **D5-subagents:** 병합·배포 뒤 운영에서 켤지 결정(선행: EVO-X2 속도 개선 또는 메인 모델 맥미니 이전 후 병렬 슬롯 검토).
+- **D6–D10 운영 준비(코드 병합과 별개, 모두 사용자 몫):** D6 — `SYSTEM_PROMPT_INCLUDE_DATE=1` 켜기 권장, 판정·검증을 Gemma로 옮길지(`JUDGE_*`/`VERIFIER_*`)와 `VERIFIER_TIMEOUT_SECONDS` 값 결정. D7 — Gemma 4용 **mmproj 파일 내려받기**와 llama-server `--mmproj` 설정 뒤 `MODEL_SUPPORTS_VISION`·`DOC_VISION_OCR_ENABLED` 켜기. D8 — Google Cloud 동의 화면에 `gmail.readonly` 추가·**재연결(범위 동의)**·`GOOGLE_SCOPES_GMAIL` 켜기. D9 — 맥미니 Qwen3-ASR을 OpenAI 호환 STT 서버로 띄우기, TTS 서버(권장 Supertonic-3) 설치 뒤 `VOICE_ENABLED` 켜기. D10 — @BotFather로 **morrow 전용 텔레그램 봇 토큰** 발급(Hermes·OpenClaw 봇과 별도), poll 스크립트 상시 실행 방식 결정, `CHANNELS_ENABLED` 켜기.
 
 ### Cue에게 붙여넣을 지시문 (웨이브 7 마무리, 2026-12-09 갱신)
 
@@ -355,9 +361,9 @@ Cue 트랙이 아닌 병합: [PR #93](https://github.com/people2management-creat
 
 ---
 
-## 다음 작업 (개발 AI 지시서) — 병렬 트랙 세트 (D1–D5)
+## 다음 작업 — 병렬 트랙 세트 (D1–D10, 개발 AI·Cue 분담)
 
-**개발 AI가 트랙을 돌리는 법 (한 줄):** Cue가 아닌 **별도 개발 AI**가 맡는 트랙이다(D1–D4는 병합, 새 트랙은 D5). 트랙마다 **최신 `origin/main`** 에서 따로 브랜치를 따서 **PR 하나씩**(D3·D5는 백엔드·프런트/UI를 두 PR로 나눠도 된다) 올리고, 각 PR은 **자기 트랙의 진행 현황 행만** 고치며, 병합 직전 `main`으로 rebase해 CI(백엔드 `REQUIRE_SQLITE_VEC=1` 포함)가 초록인 것을 확인한 뒤 병합한다. 새 동작은 모두 **기본 off**(D3의 제거만 예외)이고, Cue의 남은 트랙(W7-ui-0/-tasks/-topics/-metrics·W7-readiness·W7-shared-split)과 파일이 겹치지 않게 아래 소유 지도로 나눴다.
+**개발 AI가 트랙을 돌리는 법 (한 줄):** D1–D5는 **별도 개발 AI** 트랙이다(D1–D4·D4b 병합, D5 진행 중). **D6–D10은 분담한다: 개발 AI = D6-model-roles·D8-gmail-read, Cue = D7-vision·D9-voice·D10-messenger-channel(Cue의 웨이브 8).** 아래 규칙은 두 에이전트 모두에게 같다. 트랙마다 **최신 `origin/main`** 에서 따로 브랜치를 따서 **PR 하나씩**(D3·D5는 백엔드·프런트/UI를 두 PR로 나눠도 된다) 올리고, 각 PR은 **자기 트랙의 진행 현황 행만** 고치며, 병합 직전 `main`으로 rebase해 CI(백엔드 `REQUIRE_SQLITE_VEC=1` 포함)가 초록인 것을 확인한 뒤 병합한다. 새 동작은 모두 **기본 off**(D3의 제거만 예외)이고, Cue의 남은 트랙(W7-ui-0/-tasks/-topics/-metrics·W7-readiness·W7-shared-split)과 파일이 겹치지 않게 아래 소유 지도로 나눴다.
 
 ### 배경 (2026-12-09 코드 확인)
 
@@ -367,8 +373,10 @@ Cue 트랙이 아닌 병합: [PR #93](https://github.com/people2management-creat
 - **브라우저:** 단위 테스트는 가짜 드라이버·가짜 resolver만 쓴다. 실제 Chromium으로 DNS 리바인딩 고정·사설 IP 차단·캡처 마스킹을 확인한 적이 없다.
 
 - **서브에이전트(D5):** 모의 오케스트레이터는 D3(#96·#103)로 제거됐다. P2-7의 「제거 또는 실제 서브에이전트로 대체」 중 제거는 끝났고, 대체(실제 서브에이전트)는 D5로 계획한다. 에이전트 루프 `run_agent_loop`(`services/agent_loop.py`)는 `registry`·`transport`·`stop_requested` 인자를 이미 받고, 도구 레지스트리 `ToolRegistry`(`app/tools/base.py`)는 요청별 허용 목록이다. 서브에이전트 코드는 아직 없다.
+- **모델 역할(D6):** 2026-12-09부터 운영 메인 채팅 모델은 맥미니 로컬 llama-server의 Gemma 4 26B(`<맥미니 모델 서버 주소>`), EVO-X2 Qwen4는 #91 폴백(`<폴백 모델 서버 주소>`). 판단(`judge_client.py`·`rag_judge.py`)·검증(`verifier.py`)은 EVO-X2 `/systemone` clef-flash만 부를 수 있고, `verifier.py`의 3초 상한이 하드코딩이라 매 호출 시간 초과다. 시스템 프롬프트에 오늘 날짜가 없어 Gemma가 지난 뉴스를 현재처럼 말했다.
+- **비전·메일·음성·메신저(D7–D10):** 이미지 첨부는 `services/llm.py`의 `_model_request`가 조건 없이 `image_url`로 붙이고, 스캔 PDF는 `shared.py`의 `extract_document`(pypdf 텍스트)만 한다. Google 연결은 캘린더 범위만(`routers/integrations.py`). 음성·채널 코드는 없다. #105 이후 공용 함수는 `deps.py`·`services/*`(`llm.py`·`search.py`·`google_oauth.py`)에 있다.
 
-### 공통 규칙 (D1–D5)
+### 공통 규칙 (D1–D10, 개발 AI·Cue 공통)
 
 1. 트랙마다 별도 브랜치·PR. 각 PR은 진행 현황 표의 **자기 D 행(과 명시된 기존 행)만** 고친다. 부분만 된 것을 완료로 쓰지 말 것.
 2. 새 환경 변수는 꺼짐 또는 기존 동작 기본값으로 `backend/.env.example`과 README 「환경 변수 보충」에 적는다(`test_env_docs.py`가 검사).
@@ -378,7 +386,7 @@ Cue 트랙이 아닌 병합: [PR #93](https://github.com/people2management-creat
 6. 테스트는 실제 외부 서비스(푸시 서비스·모델 서버)를 호출하지 않는다(monkeypatch·MockTransport). 실제 Chromium은 D4 키트에서만, 임시 DB로.
 7. 아래 소유 지도 밖 파일이 필요하면 먼저 물어본다. 모든 트랙이 끝나면 PR 번호(트랙별)·병합 순서·최종 `main` 커밋·건너뛴/막힌 트랙과 이유·사용자가 할 일을 보고한다.
 
-### 파일 소유 지도 (`main` @ `43bfdbd` 기준)
+### 파일 소유 지도 (`main` @ `3a89bf8` 기준, 개발 AI·Cue 공통)
 
 | 파일 | 소유 | 비고 |
 |---|---|---|
@@ -386,10 +394,15 @@ Cue 트랙이 아닌 병합: [PR #93](https://github.com/people2management-creat
 | `backend/app/shared.py`의 **Bearer 자격 증명 분기 한 구역(`current_user` 주변)에 감사 호출 추가만**, `config.py`의 auth 블록 옆 신규 함수, 신규 `backend/scripts/bearer_usage_report.py`, `backend/scripts/smoke_approval_delete.py`, 신규 `docs/AUTH_BEARER_RETIREMENT.md`, 신규 `backend/test_bearer_audit.py` | **D2-bearer-prep** | **W7-shared-split보다 먼저 병합.** `readiness/check.py`·`docs/AGENT_MODE_READINESS.md`는 W7-readiness 소유라 수정 금지 |
 | `backend/agent_orchestrator.py`(삭제), `routers/system.py`의 **orchestrator 구역**, `test_main.py`의 orchestrator 테스트, `test_openapi_paths.py`, `openapi_paths.snapshot.json`, 신규 `backend/openapi_intentional_removals.json`, `frontend/app/AgentWorkspace.tsx`(삭제), `frontend/app/page.tsx`의 **시연 탭·마운트 줄만**, README 「에이전트 탭(시연)」 항목 | **D3-orchestrator-cleanup** | 프런트 PR은 **W7-ui-0(#88) 병합 뒤** 최신 `main`에서 새로 딴다. `routers/system.py`의 `health()` 등 다른 함수는 수정 금지 |
 | 신규 `backend/scripts/browser_smoke.py`, 신규 `backend/test_browser_smoke_script.py`(브라우저 없이 인자·안전장치만 검사), 신규 `docs/BROWSER_SMOKE_RUNBOOK.md` | **D4-browser-smoke** | `app/services/browser_*.py`·`vault.py`·`browser_proxy.py`는 **읽기 전용**(앱 코드 수정은 D4b 선택 후속) |
-| 신규 `backend/app/services/subagents.py`·`backend/app/tools/subagent_tools.py`·`backend/app/routers/subagents.py`·`backend/test_subagents.py`·`docs/SUBAGENTS.md`, `app/tools/builtin.py`의 **`build_registry` 등록 몇 줄**, `app/services/agent_loop.py`의 **취소·예산 확인 지점 최소 수정**, `readiness/check.py`의 **서브에이전트 점검 한 줄**, D5b: 신규 `frontend/app/SubagentsStatus.tsx`·`featureTabs.ts` 항목 하나 | **D5-subagents** | **W7-shared-split 병합 뒤 시작.** D4b-hardening의 브라우저 파일(`browser_playwright.py`·`browser_session.py`·`browser_proxy.py`·`vault.py`)과 `push*`·Bearer 관련 파일은 수정 금지 |
-| `frontend/app/page.tsx`의 탭 목록·마운트 구역, `featureTabs.ts`, `TasksPanel.tsx`·`TopicsPanel.tsx`·`MetricsPanel.tsx`, `routers/auth.py`의 `get_me`, `readiness/check.py`·`docs/AGENT_MODE_READINESS.md`·`test_agent_readiness.py`, `shared.py` 전체 이동·`routers/*.py`의 `import *`·`ruff.toml` | **Cue(W7-ui-*·readiness·shared-split)** | **개발 AI는 수정 금지.** 예외는 위 표의 D2(`shared.py` Bearer 한 구역)와 D3(`page.tsx` 시연 줄) |
-| `backend/app/migrations/` | **번호 소유자제** | 다음 빈 번호 `0025`는 D1 몫이었으나 D1은 쓰지 않았다(비어 있음). 다음 후보는 D5(원칙적으로 쓰지 않음), 이유를 PR 본문에 적은 경우에 한해(아래 「웨이브 8 대기 항목」의 번호 규칙) |
-| `backend/.env.example`, `README.md`, `backend/app/config.py` | **공유** | 각 트랙이 **자기 제목의 새 블록/줄**만 추가, 기존 줄 재정렬 금지, 충돌 시 양쪽 유지 |
+| 신규 `backend/app/services/subagents.py`·`backend/app/tools/subagent_tools.py`·`backend/app/routers/subagents.py`·`backend/test_subagents.py`·`docs/SUBAGENTS.md`, `app/tools/builtin.py`의 **`build_registry` 등록 몇 줄**, `app/services/agent_loop.py`의 **취소·예산 확인 지점 최소 수정**, `readiness/check.py`의 **서브에이전트 점검 한 줄**, D5b: 신규 `frontend/app/SubagentsStatus.tsx`·`featureTabs.ts` 항목 하나 | **D5-subagents (개발 AI)** | shared-split(#105) 병합으로 시작 조건 충족. D4b-hardening의 브라우저 파일(`browser_playwright.py`·`browser_session.py`·`browser_proxy.py`·`vault.py`)과 `push*`·Bearer 관련 파일은 수정 금지 |
+| `app/services/llm.py`, `services/judge_client.py`·`rag_judge.py`·`verifier.py`, `routers/chat.py`의 **`prepare_chat` 시스템 프롬프트 구역**, `tools/builtin.py`의 `get_current_time` 시간대 줄(선택), 신규 `backend/test_model_roles.py`·`docs/MODEL_ROLES.md`, `config.py`의 D6 블록, `readiness/check.py` 한 줄 | **D6-model-roles (개발 AI)** | **`llm.py`는 D6 소유:** D5·D7은 호출만, 고쳐야 하면 먼저 D6에게 묻는다. 마이그레이션 없음 |
+| 신규 `app/services/vision.py`·`app/services/doc_vision.py`·`backend/test_vision.py`·`docs/VISION.md`, `routers/chat.py`의 **`_document_prompt_items` 이미지 구역**, `routers/documents.py`의 **업로드 추출 직후 구역**, `config.py`의 D7 블록, `readiness/check.py` 한 줄, `requirements.txt` 렌더러 한 줄(필요할 때만) | **D7-vision (Cue)** | `llm.py`·`shared.py`의 `extract_document` 수정 금지(필요하면 D6에게 먼저 묻기). **D6 병합 뒤 병합.** 마이그레이션 없음 |
+| 신규 `app/services/gmail.py`·`app/tools/gmail_tools.py`·`backend/test_gmail_read.py`·`docs/GMAIL_READONLY.md`, `routers/integrations.py`의 **Google 범위 요청 구역**, `services/google_oauth.py`의 **표시한 Gmail 구역**(필요할 때만), `tools/builtin.py`의 `build_registry` 등록 몇 줄, `config.py`의 D8 블록, `readiness/check.py` 한 줄, 마이그레이션 `0017`(필요할 때만) | **D8-gmail-read (개발 AI)** | 캘린더 도구(`calendar_tools.py`)는 수정 금지. 보내기·수정 기능 금지 |
+| 신규 `app/routers/voice.py`·`app/services/voice.py`·`backend/test_voice.py`·`docs/VOICE.md`·`frontend/app/VoiceInput.tsx`(+ 테스트), `app/__init__.py` 라우터 등록 한 줄, `config.py`의 D9 블록, `readiness/check.py` 한 줄, `page.tsx` 채팅 입력 구역 한 줄(**사전 승인 뒤**) | **D9-voice (Cue)** | 오디오 저장·로그 금지. 마이그레이션 없음 |
+| 신규 `app/channels/`(패키지)·`app/routers/channels.py`·`backend/scripts/telegram_poll.py`·`backend/test_channels.py`·`docs/CHANNELS.md`·`frontend/app/ChannelsSettings.tsx`, `featureTabs.ts` 항목 하나, `app/__init__.py` 라우터 등록 한 줄, `config.py`의 D10 블록, `readiness/check.py` 한 줄, 마이그레이션 `0025`(또는 다음 빈 번호) | **D10-messenger-channel (Cue)** | 채팅 경로(`chat.py`·`agent_loop.py`)는 **호출만**. 토큰은 환경 변수만 |
+| `frontend/app/page.tsx`의 탭 목록·마운트 구역, `featureTabs.ts`, `TasksPanel.tsx`·`TopicsPanel.tsx`·`MetricsPanel.tsx`, `routers/auth.py`의 `get_me`, `readiness/check.py`·`docs/AGENT_MODE_READINESS.md`·`test_agent_readiness.py`, `shared.py` 전체 이동·`routers/*.py`의 `import *`·`ruff.toml` | **Cue(W7-ui-*·readiness·shared-split — 웨이브 7 완료)** | 웨이브 7은 병합됐다. 이후 `page.tsx`는 트랙마다 작은 구역만(D9 한 줄은 사전 승인), `featureTabs.ts`는 항목 하나씩(D5b·D10), `readiness/check.py`는 트랙마다 한 줄 추가만(병합 직전 rebase) |
+| `backend/app/migrations/` | **번호 소유자제** | `0017` = D8-gmail-read 전용(필요할 때만). `0025` = D10-messenger-channel(Cue)과 D5(개발 AI, 원칙적으로 쓰지 않음) 중 **먼저 병합하는 쪽**, 늦은 쪽은 다음 번호로 rebase. D6·D7·D9는 쓰지 않는다. 번호는 PR 본문 첫 줄에 선언 |
+| `backend/.env.example`, `README.md`, `backend/app/config.py` | **공유** | 각 트랙이 **자기 제목의 새 블록/줄**만 추가(append-only), 기존 줄 재정렬 금지, 충돌 시 양쪽 유지. `app/__init__.py` 라우터 등록·`build_registry` 등록·`openapi_paths.snapshot.json`도 추가만(스냅샷은 rebase 뒤 재생성) |
 | `docs/ROADMAP_FOR_CUE.md` | **공유** | 자기 진행 현황 **행만** |
 
 ### 조율·병합 규칙
@@ -400,6 +413,7 @@ Cue 트랙이 아닌 병합: [PR #93](https://github.com/people2management-creat
 4. 늦게 병합하는 PR이 **rebase 책임**을 진다(`git fetch && git rebase origin/main` 후 CI 재확인). 한 트랙의 다음 PR은 앞 PR이 병합된 `main`에서 새로 딴다.
 5. 개발 AI와 Cue는 서로의 PR 파일을 고치지 않는다. 같은 파일이 필요하면 해당 PR이 병합될 때까지 기다리거나 사용자에게 순서를 묻는다.
 6. **D5 ↔ W7-shared-split:** D5는 shared-split이 병합된 뒤 최신 `main`에서 시작한다. D5가 `agent_loop.py`·`builtin.py`를 조금 고치므로 shared-split이 그 파일들을 옮기면 D5는 옮겨진 위치를 따른다. **D5 ↔ D4b:** 서로 파일이 겹치지 않으며 D5는 브라우저 파일을 건드리지 않는다.
+7. **D5–D10 병렬:** 개발 AI(D5·D6·D8)와 Cue(D7·D9·D10)는 동시에 진행한다. 서로의 소유 파일은 건드리지 않고, 필요하면 상대에게 먼저 묻는다(`llm.py`는 D6). **D6을 가장 먼저 병합**하고, D7은 D6 뒤, D5b는 D5a 뒤, 나머지는 준비되는 대로 병합한다. 자세한 것은 아래 「D5–D10 병렬 실행과 병합 순서」.
 
 ### Track D1-push-live — 푸시 실사용 (M)
 
@@ -481,8 +495,102 @@ Cue 트랙이 아닌 병합: [PR #93](https://github.com/people2management-creat
 - **참고:** [LibreChat Subagents](https://www.librechat.ai/docs/features/subagents)(자식이 새 컨텍스트로 돌고 요약만 부모에게 돌려줌), [Hermes Agent 서브에이전트 위임](https://hermes-agent.nousresearch.com/docs/user-guide/features/delegation)(`delegate_task`, 부모 대화 기록을 모르는 새 대화, 자식은 부모의 도구 집합을 물려받고 위임 도구는 잎 노드에서 차단). OpenAI Agents SDK의 [handoffs](https://openai.github.io/openai-agents-python/handoffs/)는 제어를 넘기는 방식이라 이 트랙(부모가 결과를 받아 계속 진행)과는 다르다.
 - **파일 소유:** 신규 `backend/app/services/subagents.py`(한도·실행·요약·감사), 신규 `backend/app/tools/subagent_tools.py`(`delegate_task` 정의), `app/tools/builtin.py`의 **`build_registry`에서 플래그가 켜졌을 때만 등록하는 몇 줄**, `app/services/agent_loop.py`의 **취소·예산 확인 지점(기존 `stop_requested` 확인 근처) 최소 수정**, 신규 `backend/app/routers/subagents.py`(상태 엔드포인트), `readiness/check.py`의 점검 한 줄, `config.py`의 새 `# --- subagents ---` 블록, 신규 `backend/test_subagents.py`, `.env.example`·README의 새 블록, 신규 `docs/SUBAGENTS.md`. D5b: 신규 `frontend/app/SubagentsStatus.tsx`, `frontend/app/featureTabs.ts`에 항목 하나, 필요하면 `page.tsx`의 마운트 한 줄. **D4b-hardening의 브라우저 파일(`app/services/browser_playwright.py`·`browser_session.py`·`browser_proxy.py`·`vault.py`, `docs/BROWSER_AUTOMATION_VAULT.md`)은 건드리지 않는다.** `push*`·Bearer·orchestrator 관련 파일도 건드리지 않는다.
 - **분할:** **D5a 백엔드**(플래그·도구·한도·보안·감사·상태 엔드포인트·준비 점검·테스트·문서) → **D5b 숨김 UI**(D5a 병합 뒤). 각각 별도 브랜치·PR.
-- **운영에서 켜는 것은 사용자 결정.** 선행 조건: **LL-26 EVO-X2 속도 개선을 먼저 끝내고**, llama-server의 병렬 슬롯(`--parallel`)을 올릴지 검토한다. 슬롯이 1이면 서브에이전트와 부모 턴이 같은 서버에서 줄을 서므로 동시 실행 1이 기본이다. 모델 서버·launchd 설정은 개발 AI가 바꾸지 않는다.
+- **운영에서 켜는 것은 사용자 결정.** 선행 조건: **EVO-X2 속도 개선 또는 메인 모델 맥미니 이전 후 병렬 슬롯 검토** — 모델 서버(llama-server)의 병렬 슬롯(`--parallel`)을 올릴지 본다. 슬롯이 1이면 서브에이전트와 부모 턴이 같은 서버에서 줄을 서므로 동시 실행 1이 기본이다. 모델 서버·launchd 설정은 개발 AI가 바꾸지 않는다.
 - **진행 현황 규칙:** 「D5-subagents」 행 + 「P2-7」 행의 남은 것.
+
+### Track D6-model-roles — 역할별 모델 프로필·날짜 주입·검증 시간 설정 (M, **담당: 개발 AI**, 기본값 = 현재 동작, 최우선, 지금 시작 가능)
+
+- **왜:** 2026-12-09부터 운영 메인 채팅 모델은 맥미니 로컬 llama-server의 **Gemma 4 26B**(`<맥미니 모델 서버 주소>`)이고, EVO-X2 Qwen4는 #91 폴백(`<폴백 모델 서버 주소>`)이다. 그런데 판단 필터(`rag_judge.py`·`judge_client.py`)와 답변 검증(`verifier.py`)은 여전히 EVO-X2 `/systemone` clef-flash(`<EVO-X2 tailnet 주소>`)만 부를 수 있다. 검증 시간 상한은 `verifier.py`에 `timeout_seconds: float = 3.0`·`min(3.0, config.rag_judge_timeout())`로 하드코딩돼 있어 운영에서 **매 호출 시간 초과**로 끝난다(shadow라 답변에는 영향 없지만 기록이 무의미하다). 또 시스템 프롬프트에 오늘 날짜가 없어 Gemma가 지난 뉴스를 현재 일처럼 말했다(`get_current_time` 도구는 있지만 모델이 부르지 않았다). P2-3의 `LLM_PROFILES` 다중 프로필 중 지금 필요한 **역할별 분리**만 한다.
+- **수정 항목:**
+  ① **역할 프로필:** `config.py`에 새 `# --- model roles (D6) ---` 블록. 역할마다 base URL·모델·API 키·시간 상한·엔드포인트 방식을 읽는다. **아무 키도 없으면 지금과 똑같이 동작해야 한다.**
+  - chat: 기존 `OPENAI_API_BASE`/`OPENAI_BASE_URL`·`OPENAI_MODEL`·`OPENAI_TIMEOUT`을 그대로 쓴다(새 키 없음, 이름 변경 금지).
+  - judge: `JUDGE_API_BASE`(미설정이면 기존 `RAG_JUDGE_URL`), `JUDGE_MODEL`(미설정이면 `RAG_JUDGE_MODEL`, 기본 `clef-flash`), `JUDGE_API_KEY`(미설정이면 `RAG_JUDGE_API_KEY`), `JUDGE_TIMEOUT_SECONDS`(미설정이면 `rag_judge_timeout()`), `JUDGE_ENDPOINT_STYLE`=`systemone`(기본)|`openai`.
+  - verifier: `VERIFIER_API_BASE`·`VERIFIER_MODEL`·`VERIFIER_API_KEY`·`VERIFIER_ENDPOINT_STYLE`(미설정이면 judge 프로필을 그대로 따른다 = 현재 동작), `VERIFIER_TIMEOUT_SECONDS`(기본 `3`, 범위 0.5–60, 범위 밖·숫자 아님은 기본값).
+  - planner(선택): `PLANNER_API_BASE`·`PLANNER_MODEL`(미설정이면 chat). 지금 쓰는 곳이 없으면 만들지 말고 `docs/MODEL_ROLES.md`에 D5가 나중에 쓸 자리로만 적는다.
+  ② **`openai` 방식:** judge/verifier가 일반 OpenAI 호환 `/chat/completions`(예: 로컬 Gemma)로 같은 판정을 요청한다. JSON 응답을 요구하는 프롬프트를 쓰고, 파싱 실패·시간 초과·5xx는 기존과 같은 skipped/판정 불가 경로로 보낸다. `systemone` 경로는 그대로 둔다.
+  ③ **검증 시간 상한:** `verifier.py`의 하드코딩 3.0을 `VERIFIER_TIMEOUT_SECONDS`로 바꾼다. 기본 3이라 동작은 그대로다.
+  ④ **날짜 주입:** `SYSTEM_PROMPT_INCLUDE_DATE`(기본 `0`). 켜면 `prepare_chat`의 시스템 프롬프트에 「현재 시각: 2026-12-09(수) 14:05 KST(Asia/Seoul)」 형식의 한 줄을 넣는다. 시간대는 새 키 `APP_TIMEZONE`(기본 `Asia/Seoul`, 잘못된 값은 기본값)에서 읽고, `get_current_time` 도구의 하드코딩 시간대도 같은 함수를 쓰게 바꿔도 된다(동작이 같을 때만). 백그라운드 작업·기억 제안의 `_SYSTEM_PROMPT`에 같은 플래그를 적용할지는 PR에서 정하되 기본 off를 지킨다. **운영에서는 켜기를 권장한다(켜는 것은 사용자 결정).**
+  ⑤ **기록:** 기존 지표(`record_llm_call`)에 역할과 모델 이름을 남긴다(호스트·주소는 남기지 않는다). 이미 있으면 생략.
+  ⑥ **준비 점검:** `readiness/check.py`에 「모델 역할」 한 줄(PASS): 역할별로 설정됐는지와 엔드포인트 방식만 보여 주고 주소는 출력하지 않는다.
+- **환경 변수:** `JUDGE_API_BASE`·`JUDGE_MODEL`·`JUDGE_API_KEY`·`JUDGE_TIMEOUT_SECONDS`·`JUDGE_ENDPOINT_STYLE`·`VERIFIER_API_BASE`·`VERIFIER_MODEL`·`VERIFIER_API_KEY`·`VERIFIER_TIMEOUT_SECONDS`·`VERIFIER_ENDPOINT_STYLE`·(선택 `PLANNER_*`)·`SYSTEM_PROMPT_INCLUDE_DATE`·`APP_TIMEZONE`. 모두 미설정 = 현재 동작. `.env.example`·README 「환경 변수 보충」에 D6 블록을 추가만 한다.
+- **수용 테스트(신규 `test_model_roles.py`, 가짜 LLM·`httpx.MockTransport`만):** 키가 하나도 없을 때 judge/verifier 요청이 기존과 같은 경로(`/systemone`)·모델·시간 상한으로 나간다(회귀). `JUDGE_ENDPOINT_STYLE=openai`면 `/chat/completions`로 나가고 응답이 같은 판정 구조로 바뀐다. 잘못된 JSON·시간 초과·5xx는 skipped. `VERIFIER_TIMEOUT_SECONDS`의 범위 밖·숫자 아님은 3. verifier가 judge 설정을 물려받는다. 날짜 줄은 플래그가 꺼지면 없고, 켜지면 고정 시각(monkeypatch)에서 정확한 KST 문자열이다. 잘못된 시간대는 Asia/Seoul. 기존 `test_judge_client.py`·`test_rag_judge.py`·`test_verifier*.py`는 기대치를 바꾸지 않고 통과한다(바꿔야 하면 PR 본문에 이유).
+- **파일 소유:** `app/services/llm.py`(역할별 호출 헬퍼가 필요하면 여기), `app/services/judge_client.py`·`rag_judge.py`·`verifier.py`, `routers/chat.py`의 **`prepare_chat` 시스템 프롬프트 구성 구역**, `tools/builtin.py`의 `get_current_time` 시간대 줄(선택), `config.py`의 D6 블록, 신규 `backend/test_model_roles.py`·`docs/MODEL_ROLES.md`, `readiness/check.py` 한 줄.
+- **하지 말 것:** 운영 `.env`에 값 넣기, 판정 기본 경로를 Gemma로 바꾸기, `RAG_JUDGE_MODE`·`AGENT_VERIFY` 기본값 변경, enforce 구현. 마이그레이션 없음.
+- **진행 현황 규칙:** 「D6-model-roles」 행 + 「P2-3」 행의 남은 것.
+
+### Track D7-vision — 비전 입력·스캔 PDF 인식 (M, **담당: Cue**, 기본 off)
+
+- **왜:** 운영 메인 모델이 Gemma 4 26B로 바뀌어 비전 입력이 가능해졌다(llama-server에 mmproj 비전 투영 파일을 `--mmproj`로 붙여야 이미지가 들어간다 — 사용자 몫). 지금은 채팅 이미지 첨부가 `services/llm.py`의 `_model_request`에서 **조건 없이** `image_url`(data URL, 최대 4장)로 붙고, 모델이 비전을 못 하면 결과가 모델 서버에 달려 있다. 스캔 PDF는 `shared.py`의 `extract_document`(pypdf 텍스트 추출)만 해서 텍스트 층이 없으면 빈 문서가 된다.
+- **수정 항목:**
+  ① **능력 확인:** `MODEL_SUPPORTS_VISION`(기본 `0`). 신규 `app/services/vision.py`에 `vision_enabled()`·이미지 제한 함수를 둔다. **`0`이면 지금 동작(이미지 첨부의 기존 `image_url` 전달)을 바꾸지 않는다** — 새 경로만 꺼진다. `1`이면 `routers/chat.py`의 `_document_prompt_items`가 모델에 넘길 이미지를 고른다: 장수 상한 `VISION_MAX_IMAGES`(기본 4, 1–8), 크기 상한 `VISION_MAX_IMAGE_BYTES`(기본 5MB) 초과 이미지는 빼고 「이미지가 너무 커서 제외됨」 안내를 문맥에 넣는다. 비전 요청이 4xx로 실패하면 이미지 없이 한 번 재시도하고 안내한다(재시도는 D7 코드 안에서 `call_model`을 부르는 방식으로, `llm.py`는 수정하지 않는다).
+  ② **스캔 PDF 인식:** `DOC_VISION_OCR_ENABLED`(기본 `0`, `MODEL_SUPPORTS_VISION=1`일 때만 동작). 업로드 때 PDF 텍스트가 비었거나 페이지당 매우 짧으면, 페이지를 이미지로 렌더링해 비전 모델에 「이 페이지의 글자를 그대로 옮기고 표·그림은 짧게 설명」을 요청하고, 결과를 `[페이지 N]` 형식으로 `extracted_text`·청크에 넣어 기존 RAG 인덱싱을 탄다. 한도: `DOC_VISION_MAX_PAGES`(기본 20, 1–100), `DOC_VISION_MAX_PDF_BYTES`(기본 20MB), 페이지당 시간 상한 `DOC_VISION_PAGE_TIMEOUT_SECONDS`(기본 60). 넘으면 앞 페이지까지만 처리하고 문서 메타에 「일부만 인식」을 남긴다. 렌더링은 순수 wheel(예: `pypdfium2`)을 쓰고, 설치가 안 돼 있으면 기능을 끄고 준비 점검에 이유를 보인다. 모델 출력은 **비신뢰 입력**으로 저장·감싼다(`services/untrusted.py`).
+  ③ **준비 점검:** `readiness/check.py`에 「비전」 한 줄(꺼짐/켜짐·렌더러 설치 여부).
+- **환경 변수:** `MODEL_SUPPORTS_VISION`·`VISION_MAX_IMAGES`·`VISION_MAX_IMAGE_BYTES`·`DOC_VISION_OCR_ENABLED`·`DOC_VISION_MAX_PAGES`·`DOC_VISION_MAX_PDF_BYTES`·`DOC_VISION_PAGE_TIMEOUT_SECONDS`.
+- **수용 테스트(신규 `test_vision.py`, 가짜 LLM·가짜 렌더러만):** 플래그 0이면 기존 이미지 전달 요청 본문이 바이트 단위로 같다(회귀), 1이면 장수·크기 상한과 안내 문구, 4xx 뒤 이미지 없는 재시도 1회, 텍스트 있는 PDF는 OCR을 부르지 않음, 빈 텍스트 PDF는 페이지별 OCR 결과가 청크로 들어감, 페이지·크기·시간 상한, 렌더러 없음 → 기능 꺼짐, OCR 결과의 인젝션 문구가 비신뢰로 감싸짐.
+- **파일 소유:** 신규 `app/services/vision.py`·`app/services/doc_vision.py`·`backend/test_vision.py`·`docs/VISION.md`, `routers/chat.py`의 **`_document_prompt_items` 이미지 구역**, `routers/documents.py`의 **업로드 추출 직후 구역**, `config.py`의 D7 블록, `readiness/check.py` 한 줄, `requirements.txt`에 렌더러 한 줄(필요할 때만, PR 본문에 이유).
+- **조율:** `services/llm.py`는 **D6 소유**다. 고쳐야 할 것 같으면 먼저 D6(개발 AI)에게 묻고, 가능하면 `vision.py`의 작은 능력 확인과 `call_model` 호출로 해결한다. `shared.py`의 `extract_document`는 고치지 말고 그 결과를 받은 뒤 보강한다. 마이그레이션은 쓰지 않는다(피할 수 없으면 0025 또는 다음 빈 번호, 아래 번호 규칙).
+- **진행 현황 규칙:** 「D7-vision」 행 + 「P2-2」 행의 남은 것.
+
+### Track D8-gmail-read — Gmail 읽기 전용 도구 (M, **담당: 개발 AI**, 기본 off)
+
+- **왜:** P1-4b. 일정(P1-4a)은 도구로 됐지만 메일은 없다. 범위는 **읽기 전용 검색·읽기만**이고 보내기·수정·삭제·라벨 변경은 만들지 않는다.
+- **수정 항목:**
+  ① **범위:** `GOOGLE_SCOPES_GMAIL`(기본 `0`). 켜면 Google 연결(지금 `routers/integrations.py`에서 캘린더 범위를 요청하는 구역)에 `https://www.googleapis.com/auth/gmail.readonly` **하나만** 더한다. 다른 Gmail 범위는 쓰지 않는다. 토큰은 기존 `services/google_oauth.py`의 암호화를 그대로 쓴다.
+  ② **도구(신규 `app/tools/gmail_tools.py`, 서비스 `app/services/gmail.py`):** `search_gmail(query, max_results≤10)`는 제목·보낸 사람·날짜·짧은 미리보기만, `read_gmail_message(message_id)`는 본문 텍스트(HTML은 태그 제거, `GMAIL_MAX_BODY_CHARS` 기본 20000)와 첨부 **이름·크기만** 돌려준다. 모든 메일 내용은 `services/untrusted.py`로 **비신뢰 감싸기**를 한다(메일 본문은 가장 강한 프롬프트 인젝션 경로). 플래그가 꺼져 있거나 저장된 토큰에 범위가 없으면 도구를 등록하지 않거나 「Gmail 읽기 권한이 없습니다. 설정 › 연동에서 다시 연결하세요」를 돌려준다.
+  ③ **재동의 흐름:** 기존 연결 사용자는 범위가 없으므로 다시 연결해야 한다. `docs/GMAIL_READONLY.md`에 절차·되돌리기(범위 끄기·Google 계정에서 권한 회수)·Google OAuth 앱이 「테스트」 상태면 갱신 토큰이 7일 뒤 만료되는 점을 적는다.
+  ④ **감사:** `gmail.search`·`gmail.read`는 개수·메시지 ID 해시만 남기고 내용·주소는 남기지 않는다. 사용자별 속도 제한(분당 30회).
+  ⑤ **마이그레이션:** 기존 `integrations.scopes_json`으로 충분하면 쓰지 않는다. 꼭 필요하면 **`0017`(Gmail 예약 번호)** 만 쓴다.
+- **환경 변수:** `GOOGLE_SCOPES_GMAIL`·`GMAIL_MAX_BODY_CHARS`·`GMAIL_MAX_RESULTS`(기본 10, 1–25).
+- **수용 테스트(신규 `test_gmail_read.py`, `httpx.MockTransport`로 가짜 Gmail API만):** 플래그 0이면 범위 요청·도구 등록이 없다(OpenAPI·도구 목록 불변), 1이면 연결 URL에 `gmail.readonly`만 추가되고 쓰기 범위는 없다, 검색·읽기 결과가 비신뢰 감싸기로 나온다, 본문·결과 개수 상한, 범위 없는 토큰 → 안내 문구, 401/403/429 구조화 오류, 감사에 내용이 없다, 보내기·수정 함수가 코드에 없다(정적 검사).
+- **파일 소유:** 신규 `app/services/gmail.py`·`app/tools/gmail_tools.py`·`backend/test_gmail_read.py`·`docs/GMAIL_READONLY.md`, `routers/integrations.py`의 **Google 범위 요청 구역**, `services/google_oauth.py`의 **표시한 Gmail 구역**(필요할 때만), `tools/builtin.py`의 `build_registry` **등록 몇 줄**, `config.py`의 D8 블록, `readiness/check.py` 한 줄, 마이그레이션 `0017`(필요할 때만).
+- **켜는 것·범위 결정은 사용자 몫**이다(Google Cloud 콘솔 동의 화면에 범위 추가·재연결). 실계정 스모크는 사용자.
+- **진행 현황 규칙:** 「D8-gmail-read」 행 + 「P1-4」 행의 남은 것.
+
+### Track D9-voice — 푸시투토크 음성 입력·읽어 주기 (M–L, **담당: Cue**, 기본 off)
+
+- **왜:** P2-1의 1단계. 휴대폰에서 말로 묻고 답을 듣는 것. LiveKit 실시간 대화(2단계)는 이번 범위가 아니다.
+- **수정 항목:**
+  ① **STT:** `POST /api/voice/transcribe`(인증·CSRF, multipart 오디오). 신규 `app/services/voice.py`가 OpenAI 호환 `/audio/transcriptions`를 부른다(교체 가능한 클라이언트). 맥미니에는 한국어 Qwen3-ASR MLX 모델이 이미 있으니, 사용자가 그것을 OpenAI 호환 서버로 띄워 `STT_API_BASE`에 넣는 것을 기본 시나리오로 문서화한다(`<맥미니 STT 서버 주소>`). 한도: `VOICE_MAX_UPLOAD_BYTES`(기본 10MB), `VOICE_MAX_AUDIO_SECONDS`(기본 120), `STT_TIMEOUT_SECONDS`(기본 60). 오디오는 처리 뒤 바로 지우고 저장·로그하지 않는다.
+  ② **TTS:** `POST /api/voice/speak`(인증·CSRF, 텍스트 → 오디오). OpenAI 호환 `/audio/speech` 클라이언트, `TTS_MAX_CHARS`(기본 1000) 넘으면 잘라 읽는다. 한국어 후보(2026-12-09 조사, 실측은 사용자): **Supertonic-3**(Supertone, 한국어 포함 31개 언어, ONNX라 Apple Silicon에서 로컬 실행, `supertonic serve`가 OpenAI 호환 `/v1/audio/speech` 제공, 코드 MIT·모델 OpenRAIL-M — [PyPI](https://pypi.org/project/supertonic/)) · **MeloTTS 한국어**(MyShell, 한국어 음성 있음, 유지 포크가 OpenAI 호환 API 제공하나 AGPL-3.0이고 한국어 팩은 별도 내려받기 — [MeloTTS](https://github.com/myshell-ai/MeloTTS)). 기본 권장은 Supertonic-3(라이선스·속도). 서버 설치는 사용자 몫이고 이 트랙은 클라이언트만 만든다.
+  ③ **상태:** `GET /api/voice/status`는 `VOICE_ENABLED=0`이면 404, 켜지면 STT/TTS 설정 여부만(주소 없음).
+  ④ **프런트:** 신규 `frontend/app/VoiceInput.tsx` — 누르고 있는 동안 `MediaRecorder` 녹음 → 전사 결과를 **입력창에 채우기만**(자동 전송 안 함), 답변 옆 「읽어 주기」 버튼. 상태가 404면 컴포넌트가 아무것도 그리지 않는다. 마운트는 `page.tsx` 채팅 입력 구역에 **한 줄**이 필요하므로 **먼저 사용자(조율자)에게 묻고** 승인 뒤 그 한 줄만 넣는다.
+- **환경 변수:** `VOICE_ENABLED`·`STT_API_BASE`·`STT_MODEL`·`STT_API_KEY`·`STT_TIMEOUT_SECONDS`·`TTS_API_BASE`·`TTS_MODEL`·`TTS_VOICE`·`TTS_API_KEY`·`TTS_MAX_CHARS`·`VOICE_MAX_UPLOAD_BYTES`·`VOICE_MAX_AUDIO_SECONDS`.
+- **수용 테스트(신규 `test_voice.py`, 가짜 STT/TTS 서버만):** 꺼지면 세 엔드포인트 모두 404(OpenAPI 스냅샷은 추가만), 켜지면 전사·합성 왕복, 크기·길이·글자 상한, 업스트림 시간 초과·5xx → 구조화 오류, 임시 파일 삭제, 로그·감사에 오디오·전사 내용 없음, CSRF 필요. 프런트는 404일 때 렌더링 없음 테스트.
+- **파일 소유:** 신규 `app/routers/voice.py`·`app/services/voice.py`·`backend/test_voice.py`·`docs/VOICE.md`·`frontend/app/VoiceInput.tsx`(+ 테스트), `app/__init__.py`의 **라우터 등록 한 줄**, `config.py`의 D9 블록, `readiness/check.py` 한 줄, `page.tsx` 채팅 입력 구역 **한 줄(사전 승인 뒤)**.
+- **진행 현황 규칙:** 「D9-voice」 행 + 「P2-1」 행의 남은 것.
+
+### Track D10-messenger-channel — 채널 어댑터 + 텔레그램 (M, **담당: Cue**, 기본 off)
+
+- **왜:** P2-4. 휴대폰 메신저로 비서를 쓰는 길. 사용자는 이미 Hermes·OpenClaw 텔레그램 봇을 운영하므로 **morrow 전용 봇 토큰이 따로 필요**하다(같은 토큰을 두 프로그램이 long-poll하면 서로 충돌한다).
+- **수정 항목:**
+  ① **어댑터 인터페이스:** 신규 `app/channels/base.py`의 `ChannelAdapter`(`receive`·`send`·`format_approval_link`)와 `app/channels/telegram.py`. 수신 방식 `TELEGRAM_MODE`=`poll`(기본, 공개 HTTPS 불필요)|`webhook`. poll은 별도 프로세스 스크립트 `backend/scripts/telegram_poll.py`(설치·상시 실행은 사용자 몫), webhook은 `POST /api/channels/telegram/webhook`이며 `X-Telegram-Bot-Api-Secret-Token`이 `TELEGRAM_WEBHOOK_SECRET`과 다르면 403.
+  ② **페어링:** 로그인한 사용자가 웹에서 `POST /api/channels/pairing`으로 1회용 코드(기본 10분)를 받고, 텔레그램 봇에 `/pair <코드>`를 보내면 그 채팅이 그 사용자에 연결된다. **미연결 발신자는 무시**(응답 없음·감사만), 그룹 채팅은 무시, 연결 해제 `DELETE /api/channels/links/{id}`. 사용자별 속도 제한 `CHANNEL_RATE_LIMIT_PER_MINUTE`(기본 10).
+  ③ **대화:** 연결된 채팅의 메시지는 그 사용자의 「텔레그램」 대화로 기존 채팅 경로(`prepare_chat`·에이전트 루프, 비스트리밍)를 **호출만** 해서 답한다. **승인 게이트는 그대로:** 승인이 필요한 도구는 승인 대기를 만들고 웹 앱 승인 화면 링크(`APP_PUBLIC_URL` 기반, 문서엔 `<morrow 앱 주소>`)만 보낸다. 이 트랙에서는 텔레그램 안에서 승인하지 않는다.
+  ④ **비밀:** 토큰은 환경 변수에서만 읽고 로그·감사·오류 메시지에서 가린다(요청 URL에 토큰이 들어가므로 httpx 로그도 가린다).
+  ⑤ **화면:** 신규 `frontend/app/ChannelsSettings.tsx`(페어링 코드 발급·연결 목록·해제)를 `featureTabs.ts` 항목 하나로 붙이고, `GET /api/channels/status`가 404면 숨긴다.
+  ⑥ **마이그레이션:** 연결·페어링 코드 테이블이 필요하므로 **`0025` 또는 다음 빈 번호**를 쓰고 PR 본문 첫 줄에 선언한다(D5와 먼저 병합하는 쪽이 0025, 늦은 쪽은 다음 번호로 rebase).
+- **환경 변수:** `CHANNELS_ENABLED`·`TELEGRAM_BOT_TOKEN`·`TELEGRAM_MODE`·`TELEGRAM_WEBHOOK_SECRET`·`CHANNEL_PAIRING_CODE_TTL_SECONDS`·`CHANNEL_RATE_LIMIT_PER_MINUTE`·`APP_PUBLIC_URL`.
+- **수용 테스트(신규 `test_channels.py`, 가짜 텔레그램 API·가짜 LLM만):** 꺼지면 엔드포인트 404·poll 스크립트 즉시 종료, 미페어링 발신자 무응답, 만료·재사용 코드 거부, 그룹 채팅 무시, 웹훅 비밀 불일치 403, 승인 필요한 도구는 실행되지 않고 링크만 간다, 속도 제한, 로그·감사·예외 문자열에 토큰 없음, 마이그레이션 테스트.
+- **파일 소유:** 신규 `app/channels/`(패키지 전체)·`app/routers/channels.py`·`backend/scripts/telegram_poll.py`·`backend/test_channels.py`·`docs/CHANNELS.md`·`frontend/app/ChannelsSettings.tsx`, `featureTabs.ts` 항목 하나, `app/__init__.py`의 **라우터 등록 한 줄**, `config.py`의 D10 블록, `readiness/check.py` 한 줄, 마이그레이션 `0025`(또는 다음 빈 번호).
+- **진행 현황 규칙:** 「D10-messenger-channel」 행 + 「P2-4」 행의 남은 것.
+
+### 보류: P2-6 시간 축 지식 그래프
+
+- **보류 유지(트랙 만들지 않음).** 경량 버전은 이미 #81 주제·에피소드 기억(`0021`, 기본 off)으로 있고, 정식 그래프(엔티티 링킹·그래프 DB)는 운영 부담이 크며 #81을 켜서 효과를 본 적이 아직 없다. #81을 운영에서 켜고 효과를 측정한 뒤 다시 판단한다.
+
+### D5–D10 병렬 실행과 병합 순서 (2026-12-09)
+
+- **담당:** 개발 AI = **D5**(진행 중, D5a→D5b)·**D6-model-roles**·**D8-gmail-read**. Cue = **D7-vision**·**D9-voice**·**D10-messenger-channel**. D4b는 #106으로 병합됐다.
+- **동시에 돌려도 된다.** 위 소유 지도대로 파일이 나뉘어 있어 D5·D6·D7·D8·D9·D10을 함께 진행할 수 있다. 공유 파일 예외:
+  - `services/llm.py`는 **D6 소유**다. D5·D7은 호출만 하고, 고쳐야 하면 먼저 D6(개발 AI)에게 묻는다.
+  - `routers/chat.py`는 구역별로 나눈다: D6 = `prepare_chat` 시스템 프롬프트 구역, D7 = `_document_prompt_items` 이미지 구역. D10은 호출만.
+  - `page.tsx`는 트랙마다 작은 구역만(D9 입력창 한 줄은 사전 승인), `featureTabs.ts`는 항목 하나씩(D5b·D10).
+  - `readiness/check.py`·`app/__init__.py`(라우터 등록)·`tools/builtin.py`(`build_registry` 등록)는 **트랙마다 한 줄/몇 줄 추가만**, 병합 직전 rebase.
+  - `README.md`·`backend/.env.example`·`config.py`는 **자기 제목 블록 추가만**(재정렬 금지, 충돌 시 양쪽 유지). `openapi_paths.snapshot.json`은 rebase 뒤 다시 생성(추가만).
+  - `docs/ROADMAP_FOR_CUE.md`는 **자기 D 행(과 명시된 P 행)만**.
+- **마이그레이션:** `0017`은 D8 전용(필요할 때만). 다른 트랙은 `0025` 또는 다음 빈 번호를 PR 본문 첫 줄에 선언한다. D10과 D5가 둘 다 0025를 원하면 **먼저 병합하는 쪽이 0025**, 늦은 쪽이 다음 번호로 바꿔 rebase한다. D6·D7·D9는 마이그레이션이 없어야 한다.
+- **권장 병합 순서:** D6을 가장 먼저(운영 검증 시간 초과·날짜 문제를 푸는 최우선). 나머지(D5a·D7·D8·D9·D10)는 준비되는 대로, 단 **D7은 D6 병합 뒤**(같은 `llm.py`/`chat.py` 근처라 rebase가 쉽도록), D5b는 D5a 뒤. 늦게 병합하는 PR이 rebase와 CI 재확인 책임을 진다.
+- **운영 변경 없음:** 모든 새 기능은 기본 off이고, 운영 배포·켜기·모델 서버·토큰·OAuth 범위는 사용자 몫이다.
 
 ### 개발 AI에게 붙여넣을 지시문
 
@@ -494,9 +602,23 @@ Cue 트랙이 아닌 병합: [PR #93](https://github.com/people2management-creat
 
 ### 개발 AI에게 붙여넣을 지시문 (D5-subagents, 2026-12-09)
 
-> D5-subagents(실제 서브에이전트, 기본 off)를 진행해. `docs/ROADMAP_FOR_CUE.md`의 「다음 작업 (개발 AI 지시서) — 병렬 트랙 세트 (D1–D5)」 절의 「Track D5-subagents」와 공통 규칙·파일 소유 지도를 끝까지 읽고 최신 origin/main(43bfdbd 이후)에서 시작해. 시작 조건: Cue의 W7-shared-split이 병합된 뒤에만 시작해. 아직 열려 있거나 병합 전이면 시작하지 말고 보고해. D5a 백엔드 PR(SUBAGENTS_ENABLED 기본 0, delegate_task 도구, 독립 컨텍스트·범위 도구 허용 목록·요약 반환, 기존 에이전트 루프·도구 레지스트리 재사용, 동시 실행 1·깊이 1·턴당 3개·단계/토큰/시간 상한·턴 예산·취소 전파, 같은 승인 게이트·TOOL_GUARD·비신뢰 감싸기, 허용 목록 부분집합, 감사 subagent.spawned/finished 메타데이터만, 결과 비신뢰 처리, 읽기 전용 상태 엔드포인트는 off면 404, 준비 점검에 비활성 한 줄) → D5b 숨김 UI PR(D5a 병합 뒤)로 나눠. 각 PR은 병합 직전 rebase해 CI가 초록(백엔드 REQUIRE_SQLITE_VEC=1 strict, xfail 0, ruff, 프런트 typecheck/build/테스트)일 때만 병합해. 진행 현황 표에서는 자기 D5 행(과 P2-7 행의 남은 것)만 고쳐.
-> 규칙: 운영 서버·운영 체크아웃·.env·.env.local·AGENT_MODE·모델·사이드카·판단 모델·리랭커·Colima·Docker 설정은 건드리지 마. docker pull/docker run 금지. SUBAGENTS_ENABLED를 포함한 새 기능은 기본 off이고 새 환경 변수는 backend/.env.example과 README에 적어(test_env_docs.py가 검사). 테스트는 가짜 LLM만 쓰고 실제 모델 서버를 호출하지 마. off일 때 완전히 없는지와 OpenAPI 스냅샷, 한도 강제, 서브에이전트 안 승인 발생, 시간 초과·취소 정리, 깊이 상한을 테스트해. 마이그레이션은 쓰지 마(피할 수 없으면 0025 또는 다음 빈 번호와 이유를 PR 본문 첫 줄에). D4b-hardening의 브라우저 파일(browser_playwright.py·browser_session.py·browser_proxy.py·vault.py)과 push·Bearer 관련 파일은 건드리지 마. Cue의 W7-shared-split 파일(shared.py 분해·import *·ruff.toml)도 건드리지 마. 비밀·개인 경로·사설 호스트 이름은 코드·로그·문서·PR 본문에 쓰지 마(주소는 `<EVO-X2 tailnet 주소>` 같은 자리표시). 운영에서 켜는 것은 사용자 결정이고, 켜기 전 선행 조건은 LL-26 EVO-X2 속도 개선과 llama-server 병렬 슬롯 검토야.
+> D5-subagents(실제 서브에이전트, 기본 off)를 진행해. `docs/ROADMAP_FOR_CUE.md`의 「다음 작업 — 병렬 트랙 세트 (D1–D10, 개발 AI·Cue 분담)」 절의 「Track D5-subagents」와 공통 규칙·파일 소유 지도를 끝까지 읽고 최신 origin/main(43bfdbd 이후)에서 시작해. 시작 조건(Cue의 W7-shared-split 병합)은 #105로 충족됐다. D5a 백엔드 PR(SUBAGENTS_ENABLED 기본 0, delegate_task 도구, 독립 컨텍스트·범위 도구 허용 목록·요약 반환, 기존 에이전트 루프·도구 레지스트리 재사용, 동시 실행 1·깊이 1·턴당 3개·단계/토큰/시간 상한·턴 예산·취소 전파, 같은 승인 게이트·TOOL_GUARD·비신뢰 감싸기, 허용 목록 부분집합, 감사 subagent.spawned/finished 메타데이터만, 결과 비신뢰 처리, 읽기 전용 상태 엔드포인트는 off면 404, 준비 점검에 비활성 한 줄) → D5b 숨김 UI PR(D5a 병합 뒤)로 나눠. 각 PR은 병합 직전 rebase해 CI가 초록(백엔드 REQUIRE_SQLITE_VEC=1 strict, xfail 0, ruff, 프런트 typecheck/build/테스트)일 때만 병합해. 진행 현황 표에서는 자기 D5 행(과 P2-7 행의 남은 것)만 고쳐.
+> 규칙: 운영 서버·운영 체크아웃·.env·.env.local·AGENT_MODE·모델·사이드카·판단 모델·리랭커·Colima·Docker 설정은 건드리지 마. docker pull/docker run 금지. SUBAGENTS_ENABLED를 포함한 새 기능은 기본 off이고 새 환경 변수는 backend/.env.example과 README에 적어(test_env_docs.py가 검사). 테스트는 가짜 LLM만 쓰고 실제 모델 서버를 호출하지 마. off일 때 완전히 없는지와 OpenAPI 스냅샷, 한도 강제, 서브에이전트 안 승인 발생, 시간 초과·취소 정리, 깊이 상한을 테스트해. 마이그레이션은 쓰지 마(피할 수 없으면 0025 또는 다음 빈 번호와 이유를 PR 본문 첫 줄에). D4b-hardening의 브라우저 파일(browser_playwright.py·browser_session.py·browser_proxy.py·vault.py)과 push·Bearer 관련 파일은 건드리지 마. Cue의 W7-shared-split 파일(shared.py 분해·import *·ruff.toml)도 건드리지 마. 비밀·개인 경로·사설 호스트 이름은 코드·로그·문서·PR 본문에 쓰지 마(주소는 `<EVO-X2 tailnet 주소>` 같은 자리표시). 운영에서 켜는 것은 사용자 결정이고, 켜기 전 선행 조건은 EVO-X2 속도 개선 또는 메인 모델 맥미니 이전 후 병렬 슬롯 검토야.
 > 보고: PR 번호(D5a·D5b별), 병합 순서, 최종 main 커밋 해시, 건너뛰거나 막힌 부분과 이유, 사용자가 할 일(배포·켜기 판단·선행 조건 확인)을 정리해서 보고해.
+
+### 개발 AI에게 붙여넣을 지시문 (D5 계속 + D6·D8, 2026-12-09)
+
+> D5-subagents는 계속 진행하고(D5a 백엔드 → D5b 숨김 UI), 새로 D6-model-roles와 D8-gmail-read를 병렬로 진행해. `docs/ROADMAP_FOR_CUE.md`의 「다음 작업 — 병렬 트랙 세트 (D1–D10, 개발 AI·Cue 분담)」 절의 공통 규칙·파일 소유 지도·「D5–D10 병렬 실행과 병합 순서」·Track D5/D6/D8 명세를 끝까지 읽고, 모든 작업은 최신 origin/main(3a89bf8 이후)에서 시작해. 트랙마다 브랜치 하나·PR 하나(D5만 D5a/D5b 두 PR)로 하고, 같은 트랙의 열린 PR이 있으면 새로 만들지 말고 그 PR을 이어 써. 병합 직전 rebase해 CI가 초록(백엔드 REQUIRE_SQLITE_VEC=1 strict, xfail 0, ruff, 프런트 typecheck/build/테스트, OpenAPI 스냅샷은 추가만)일 때만 병합해. 진행 현황 표에서는 자기 D 행(과 명시된 P 행)만 고쳐.
+> D6(최우선, 먼저 병합): 역할별 모델 프로필(chat은 기존 OPENAI_* 그대로, JUDGE_API_BASE/JUDGE_MODEL/JUDGE_API_KEY/JUDGE_TIMEOUT_SECONDS/JUDGE_ENDPOINT_STYLE=systemone|openai, VERIFIER_API_BASE/VERIFIER_MODEL/VERIFIER_API_KEY/VERIFIER_ENDPOINT_STYLE는 미설정이면 judge를 따름, VERIFIER_TIMEOUT_SECONDS 기본 3으로 verifier.py 하드코딩 제거), judge/verifier가 OpenAI 호환 /chat/completions 모델도 쓸 수 있게, SYSTEM_PROMPT_INCLUDE_DATE=0(켜면 APP_TIMEZONE 기본 Asia/Seoul 기준 현재 KST 날짜·시각 한 줄을 시스템 프롬프트에), 키가 하나도 없으면 지금과 똑같이 동작해야 해. D8: gmail.readonly 범위 하나만(GOOGLE_SCOPES_GMAIL=0), search_gmail·read_gmail_message 읽기 전용 도구, 메일 내용은 전부 비신뢰 감싸기, 보내기·수정·삭제 기능 금지, 감사는 개수·해시만, 재동의 절차 문서, 마이그레이션은 필요할 때만 0017.
+> 규칙: 운영 서버·운영 체크아웃·.env·.env.local·AGENT_MODE·모델·사이드카·판단 모델·리랭커·Colima·Docker 설정은 건드리지 마. docker pull/docker run 금지, enforce 구현과 TOOL_GUARD_MODE·AUTH_ALLOW_BEARER·RAG_JUDGE_MODE·AGENT_VERIFY 기본값 변경 금지. 새 기능은 모두 기본 off(D6은 기본값 = 현재 동작)이고 새 환경 변수는 backend/.env.example과 README에 자기 블록으로 추가만 해(test_env_docs.py가 검사). 테스트는 가짜 LLM·MockTransport만 쓰고 실제 모델 서버·Google API를 호출하지 마. services/llm.py는 D6 소유야 — Cue의 D7이 물어 오면 답해 주고, D5는 호출만 해. 마이그레이션: 0017은 D8 전용, D5가 꼭 필요하면 0025 또는 다음 빈 번호를 PR 본문 첫 줄에 선언(Cue의 D10과 먼저 병합하는 쪽이 0025, 늦은 쪽은 다음 번호로 rebase). readiness/check.py·app/__init__.py·tools/builtin.py의 build_registry는 트랙마다 한 줄/몇 줄 추가만, README·.env.example·config.py는 자기 블록 추가만. **Cue 트랙(D7-vision·D9-voice·D10-messenger-channel)의 파일은 건드리지 마:** vision.py·doc_vision.py·chat.py의 _document_prompt_items 이미지 구역·documents.py 업로드 구역·voice.py·routers/voice.py·VoiceInput.tsx·app/channels/·routers/channels.py·telegram_poll.py·ChannelsSettings.tsx. 필요하면 먼저 물어봐. 비밀·개인 경로·사설 호스트 이름은 코드·로그·문서·PR 본문에 쓰지 마(주소는 `<EVO-X2 tailnet 주소>`·`<맥미니 모델 서버 주소>`·`<폴백 모델 서버 주소>` 같은 자리표시). 운영에서 켜는 것(날짜 주입·Gemma 판정·Gmail 범위·서브에이전트)은 사용자 결정이야.
+> 보고: 트랙별 PR 번호(D5a·D5b·D6·D8), 병합 순서, 최종 main 커밋 해시, 사용한 마이그레이션 번호, 건너뛰거나 막힌 부분과 이유, 사용자가 할 일(배포·켜기 판단·Gmail 범위 동의·재연결)을 정리해서 보고해.
+
+### Cue에게 붙여넣을 지시문 (웨이브 8: D7·D9·D10, 2026-12-09)
+
+> 웨이브 8로 D7-vision·D9-voice·D10-messenger-channel 세 트랙을 병렬로 진행해. `docs/ROADMAP_FOR_CUE.md`의 「다음 작업 — 병렬 트랙 세트 (D1–D10, 개발 AI·Cue 분담)」 절의 공통 규칙·파일 소유 지도·「D5–D10 병렬 실행과 병합 순서」·Track D7/D9/D10 명세를 끝까지 읽고, 모든 작업은 최신 origin/main(3a89bf8 이후)에서 시작해. 트랙마다 브랜치 하나·PR 하나로 하고, 같은 트랙의 열린 PR이 있으면 새로 만들지 말고 그 PR을 이어 써. 병합 직전 rebase해 CI가 초록(백엔드 REQUIRE_SQLITE_VEC=1 strict, xfail 0, ruff, 프런트 typecheck/build/테스트, OpenAPI 스냅샷은 추가만)일 때만 병합해. 진행 현황 표에서는 자기 D 행(과 명시된 P 행)만 고쳐.
+> D7: MODEL_SUPPORTS_VISION=0이면 지금 이미지 전달 동작을 바꾸지 말고, 1이면 장수·크기 상한과 실패 시 이미지 없는 재시도·안내, DOC_VISION_OCR_ENABLED=0(켜면 텍스트 없는 스캔 PDF 페이지를 이미지로 렌더링해 비전 모델로 인식, 페이지·크기·시간 상한, 결과는 비신뢰), 개발 AI의 D6 병합 뒤에 병합해. D9: VOICE_ENABLED=0(꺼지면 /api/voice/* 404·UI 숨김), 푸시투토크 → OpenAI 호환 /audio/transcriptions(STT) → 입력창 채우기만(자동 전송 금지), 읽어 주기는 OpenAI 호환 /audio/speech(TTS), 오디오는 저장·로그 금지, page.tsx 입력창 마운트 한 줄은 먼저 물어보고 승인 뒤에만. D10: CHANNELS_ENABLED=0, ChannelAdapter 인터페이스 + 텔레그램(TELEGRAM_MODE 기본 poll), 페어링 코드로만 연결·미연결 발신자 무시·그룹 무시, 승인이 필요한 도구는 실행하지 말고 웹 앱 승인 링크만 보내, 토큰은 환경 변수에서만 읽고 로그·오류에서 가려.
+> 규칙: 운영 서버·운영 체크아웃·.env·.env.local·AGENT_MODE·모델·사이드카·판단 모델·리랭커·Colima·Docker 설정은 건드리지 마. docker pull/docker run 금지, enforce·가드 block 기본값 변경 금지, launchd·모델 서버(STT/TTS/mmproj) 설치 금지. 새 기능은 모두 기본 off이고 새 환경 변수는 backend/.env.example과 README에 자기 블록으로 추가만 해(test_env_docs.py가 검사). 테스트는 가짜 LLM·가짜 STT/TTS·가짜 텔레그램 API만 쓰고 실제 서버를 호출하지 마. 마이그레이션: D7·D9는 쓰지 마, D10은 0025 또는 다음 빈 번호를 PR 본문 첫 줄에 선언해(개발 AI의 D5와 먼저 병합하는 쪽이 0025, 늦은 쪽은 다음 번호로 rebase). 0017은 Gmail(D8) 전용이라 쓰지 마. readiness/check.py·app/__init__.py는 트랙마다 한 줄 추가만, featureTabs.ts는 D10 항목 하나만, README·.env.example·config.py는 자기 블록 추가만. **개발 AI 트랙(D5·D6·D8)의 파일은 건드리지 마:** services/llm.py(D6 소유 — 고쳐야 할 것 같으면 먼저 D6에게 묻고 vision.py의 작은 능력 확인과 call_model 호출로 해결), judge_client.py·rag_judge.py·verifier.py, chat.py의 prepare_chat 시스템 프롬프트 구역, subagents 관련 파일·agent_loop.py, gmail.py·gmail_tools.py·google_oauth.py·integrations.py의 Google 범위 구역. 비밀·개인 경로·사설 호스트 이름은 코드·로그·문서·PR 본문에 쓰지 마(주소는 `<맥미니 STT 서버 주소>`·`<morrow 앱 주소>` 같은 자리표시). 켜는 것(비전·음성·텔레그램)과 서버·토큰 준비는 사용자 몫이야.
+> 보고: 트랙별 PR 번호(D7·D9·D10), 병합 순서, 최종 main 커밋 해시, 사용한 마이그레이션 번호, page.tsx 승인 여부, 건너뛰거나 막힌 부분과 이유, 사용자가 할 일(배포·mmproj·STT/TTS 서버·텔레그램 토큰·켜기 판단)을 정리해서 보고해.
 
 ## 다음 작업 (Cue 지시서) — 병렬 작업 계획 (웨이브 6) — **완료 기록**
 
@@ -910,7 +1032,7 @@ llama-server -hf ggml-org/bge-m3-Q8_0-GGUF --alias bge-m3 --embeddings --port 80
 | 스택 | FastAPI + SQLite, Next.js 16 / React 19. 백엔드는 `backend/app/` 패키지 + `uvicorn main:app` 호환 진입점. 스키마는 `app/migrations/` + `schema_migrations` 테이블 | `backend/app/__init__.py`, `database.py`, `backend/main.py`, `frontend/app/page.tsx` |
 | 인증 | 이메일 + PBKDF2-SHA256, 세션 토큰은 SHA-256 해시로 저장, 계정별 데이터 분리. **HttpOnly 쿠키 세션 + CSRF 더블 서브밋**(Bearer 호환 `AUTH_ALLOW_BEARER=1`), 로그인 속도 제한, `SIGNUP_MODE`(운영 `closed`)·초대·`role`, 비밀번호 변경·logout-all, 보안 헤더. 프런트에 토큰 저장 없음(예전 키는 첫 로드에서 삭제 — 트랙 F 완료). **비밀번호 재설정은 관리자 CLI(`app/cli.py`: `list-users`·`reset-password --password-stdin`·`set-role`)만(앱 안·이메일 재설정 없음)** | `app/routers/auth.py`, `app/shared.py` `current_user`, `app/__init__.py`, `frontend/lib/api.ts` |
 | 채팅 | 대화 기록(최근 12개 메시지만 프롬프트에 포함), SSE 스트리밍 `/api/chat/stream` (`meta`/`delta`/`done`) | `app/routers/chat.py` `prepare_chat`, `stream_chat`; `app/shared.py` `stream_model` |
-| LLM | OpenAI 호환 API 1개. 현재 EVO-X2 Lemonade `Qwen4-35B-A3B-Q4_K_M`. `AGENT_MODE=auto`이면 도구 루프. 운영은 아직 `off` | `app/shared.py` `_model_request`; `app/services/agent_loop.py` |
+| LLM | OpenAI 호환 API 1개. 2026-12-09부터 운영 기본은 맥미니 로컬 llama-server의 Gemma 4 26B(`<맥미니 모델 서버 주소>`)이고 EVO-X2 Lemonade `Qwen4-35B-A3B-Q4_K_M`은 #91 폴백(`<폴백 모델 서버 주소>`). `AGENT_MODE=auto`이면 도구 루프. 운영은 아직 `off` | `app/shared.py` `_model_request`; `app/services/agent_loop.py` |
 | 웹 검색 | SearXNG + DuckDuckGo(ddgs) **병렬** 조회·URL 중복 제거, Brave/Tavily 선택, 출처 카드 + `[1]` 인용. 단, **정규식 키워드(`검색|찾아|최신|출처…`)로만 검색을 트리거** | `backend/search_providers.py`, `is_search_request` |
 | 문서 | 텍스트 추출 → 청킹 → SQLite FTS5 + sqlite-vec(bge-m3 임베딩) **하이브리드 검색**(RRF), 청크 전문 전달·페이지 인용, 적응형 k, 서킷브레이커. **운영에서 벡터 경로 실가동**(P0-2 완료) | `app/services/rag.py`, `embeddings.py`, `chunking.py`, `app/routers/documents.py`, `search_documents` 도구 |
 | 기억 | `memories`(kind/status/source_message_id/last_used_at/use_count) + FTS5(`memories_fts`)·sqlite-vec(`memory_vectors`) **관련도 검색 top-5 주입**(G1, `MEMORY_TOP_K`), 활성 기억만 주입·도구 노출(`search_memories`), 임베딩 꺼짐/장애 시 FTS만. **무관 질문 폴백 기본 0(M1 해결)**, 일반 대명사 불용어(M2 부분). **자동 제안**(`MEMORY_AUTO_PROPOSE`, 기본 off, 사용자 메시지만 입력, proposed 격리·수락/거절 API·UI), 메시지별 `memory_ids`("사용한 기억 보기"), **대화 전문 검색**(`messages_fts`, `/api/search/conversations`, `search_conversations` 도구). 알려진 한계: 기억 거리 상한이 문서용 1.0 공유(M3)·활용형 불용어(M2b)·의미 중복 제안(G2-2a) → 웨이브 4 I1·I2 병합 후 경계 사례가 남아 **웨이브 6 I1-ko·I2-dist** | `app/routers/memories.py`, `app/services/memory_search.py`, `memory_index.py`, `memory_propose.py`, `conversation_search.py`, `prepare_chat` |
@@ -1268,12 +1390,14 @@ llama-server -hf ggml-org/bge-m3-Q8_0-GGUF --alias bge-m3 --embeddings --port 80
 #### P2-2. 멀티모달 입력 강화(이미지·스캔 문서)  (규모 M)
 
 - 현재: 이미지 파일은 비전 모델이 설정됐을 때만 분석(`prepare_chat`의 `image_paths`, 최대 4장). Qwen4-35B-A3B가 이미지 입력을 지원하는지 **EVO-X2 Lemonade에서 직접 확인** ❓.
+- **갱신(2026-12-09):** 메인 모델이 Gemma 4 26B(비전 가능, llama-server `--mmproj` 필요)로 바뀌었다. 이미지 첨부는 실제로는 조건 없이 `image_url`로 전달된다. 구현은 **D7-vision(Cue, 기본 off)** 명세를 따른다.
 - 구현: 채팅 입력창에서 이미지 붙여넣기/카메라 촬영, 스캔 PDF OCR(비전 모델로 페이지 이미지 → 텍스트, RAG 인덱싱 연결), `MODEL_SUPPORTS_VISION=auto|on|off`. 참고: Open WebUI는 다양한 추출 엔진(Tika, Docling, OCR)을 제공([문서](https://docs.openwebui.com/features/)).
 - 수용 기준: 비전 불가 모델에서는 명확한 안내 + 업로드 거부 대신 저장만, 이미지 4장 초과 제한 테스트.
 
 #### P2-3. 모델 라우팅 · 헬스 폴백  (규모 M)
 
 - 현재 `OPENAI_API_BASE` 1개 고정. 참고: AnythingLLM Dynamic Model Routing([문서](https://docs.anythingllm.com/model-router/overview)).
+- **갱신(2026-12-09):** 채팅 헬스 폴백은 #91로 완료. 역할별 프로필(judge·verifier·검증 시간 상한·날짜 주입)은 **D6-model-roles(개발 AI)** 명세를 따른다.
 - 구현: `LLM_PROFILES`(이름→base/model/timeout), 규칙 기반 라우팅(짧은 질문→빠른 모델, 코드→코딩 모델, 장문 문서→큰 컨텍스트), **EVO-X2 다운 시 맥미니 소형 모델로 폴백**(헬스체크 + 서킷 브레이커), 사용 모델을 응답 메타에 기록.
 - 수용 기준: fake 엔드포인트 장애 주입 테스트(타임아웃/5xx → 폴백, 복구 시 원복), 폴백 사실이 UI에 표시.
 
@@ -1290,6 +1414,7 @@ llama-server -hf ggml-org/bge-m3-Q8_0-GGUF --alias bge-m3 --embeddings --port 80
 #### P2-6. 시간 축 지식 그래프 기억(실험)  (규모 XL, 보류 권장)
 
 - 참고: [Graphiti](https://github.com/getzep/graphiti)(사실의 유효 기간·출처 추적). 그래프 DB 운영 부담이 커서 P0-4 완료 후 **효과 측정 뒤** 판단. 대안: 기억에 `valid_from/valid_to` 컬럼만 추가하는 경량 시간 모델.
+- **갱신(2026-12-09): 보류 유지.** 경량 버전은 #81 주제·에피소드 기억으로 있고, 정식 그래프는 #81 효과 측정 뒤 판단한다(「병렬 트랙 세트」 절의 보류 메모).
 
 #### P2-7. 정리 작업
 
