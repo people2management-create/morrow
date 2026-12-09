@@ -1,11 +1,11 @@
 # morrow 개선 로드맵 — Cue(코딩 에이전트)용 작업 명세
 
-> 작성일: 2026-12-07 (Asia/Seoul) · 상태 갱신: 2026-12-09 (Asia/Seoul, 웨이브 1–6 + #78–#82 + 웨이브 7 병합분 #85–#87·#89–#92 + 검색 개선 #93 병합, 운영은 `271b73a`까지 배포. **Cue 남은 트랙 6개:** W7-ui-0([PR #88](https://github.com/people2management-create/morrow/pull/88) 열림)·W7-ui-tasks·W7-ui-topics·W7-ui-metrics·W7-readiness·W7-shared-split(맨 마지막). **별도 개발 AI 병렬 트랙 4개(D1–D4) 신설**)
-> 기준 코드: `main` @ [`271b73a`](https://github.com/people2management-create/morrow/commit/271b73a) (#93 병합, 운영 배포 확인). 마이그레이션 **0001–0024**(빈 번호 0004·0006·0022는 의도된 빈 번호, 0011·0017은 예약, 다음 빈 번호 **0025**), `PREMIGRATION_BACKUP_KEEP=2`. 운영 플래그(사용자 설정, Cue는 확인·변경하지 않음): `AGENT_MODE=auto`, `AGENT_VERIFY=shadow`, `RAG_JUDGE_MODE=shadow`, `MEMORY_PROPOSE_DEDUP_DISTANCE=0.30`, `TOOL_GUARD_MODE` 미설정(=warn); `PUSH_ENABLED=1`·PWA·`WEB_READ_ENABLED=1`은 켜짐(2026-12-08 푸시 실기기 확인); MCP·샌드박스·예약·자동 기억 제안·프록시 신뢰·백그라운드 작업·주제 기억·브라우저(Playwright 미설치)·금고(키 미설정 → `/api/vault` 404)·채팅 모델 폴백·일일 백업(launchd 미설치)은 off. 준비 점검의 유일한 WARN은 `AUTH_ALLOW_BEARER=1`. `SIGNUP_MODE=closed`.
+> 작성일: 2026-12-07 (Asia/Seoul) · 상태 갱신: 2026-12-09 (Asia/Seoul, 웨이브 1–6 + #78–#82 + 웨이브 7 병합분 #85–#87·#89–#92 + 검색 개선 #93 병합, 운영은 `43bfdbd`까지 배포. **Cue 남은 트랙:** W7-shared-split(맨 마지막; 진행 중일 수 있음 — 아래 웨이브 7 행은 Cue가 직접 갱신). **별도 개발 AI 병렬 트랙:** D1·D2·D3·D4는 병합(#101·#102·#96/#103·#97). **D5-subagents(실제 서브에이전트, 기본 off) 신설** — Cue의 W7-shared-split 병합 뒤 시작)
+> 기준 코드: `main` @ [`43bfdbd`](https://github.com/people2management-create/morrow/commit/43bfdbd) (#99 병합, 운영 배포 확인). 마이그레이션 **0001–0024**(빈 번호 0004·0006·0022는 의도된 빈 번호, 0011·0017은 예약, 다음 빈 번호 **0025**), `PREMIGRATION_BACKUP_KEEP=2`. 운영 플래그(사용자 설정, Cue는 확인·변경하지 않음): `AGENT_MODE=auto`, `AGENT_VERIFY=shadow`, `RAG_JUDGE_MODE=shadow`, `MEMORY_PROPOSE_DEDUP_DISTANCE=0.30`, `TOOL_GUARD_MODE` 미설정(=warn); `PUSH_ENABLED=1`·PWA·`WEB_READ_ENABLED=1`은 켜짐(2026-12-08 푸시 실기기 확인); MCP·샌드박스·예약·자동 기억 제안·프록시 신뢰·백그라운드 작업·주제 기억·브라우저(Playwright 미설치)·금고(키 미설정 → `/api/vault` 404)·채팅 모델 폴백·일일 백업(launchd 미설치)은 off. 준비 점검의 유일한 WARN은 `AUTH_ALLOW_BEARER=1`. `SIGNUP_MODE=closed`.
 > 목적: 오픈소스 AI 비서/에이전트 프로젝트와 비교해 morrow에서 **더 발전시켜야 할 기능**을 찾고, Cue가 그대로 구현할 수 있는 **작업 단위(Task)** 로 정리한다.
-> Cue는 이 문서를 읽고 **「다음 작업 (Cue 지시서) — 병렬 작업 계획 (웨이브 7)」** 의 남은 트랙 6개(**W7-ui-0**([PR #88](https://github.com/people2management-create/morrow/pull/88) 열림)·**W7-ui-tasks**·**W7-ui-topics**·**W7-ui-metrics** 숨김형 화면, **W7-readiness** 준비 점검 확장, **W7-shared-split** 맨 마지막 분해; 나머지 8개는 #85–#92로 완료)을 **트랙마다 별도 브랜치·PR**로, 문서의 병합 그룹(1→2→3)에 따라 병렬로 진행한다. 각 PR은 진행 현황 표에서 **자기 트랙 행만** 고친다. 트랙을 섞지 말고, 「웨이브 8 대기 항목」(enforce·메일 등)은 시작 조건이 충족될 때까지 시작하지 말 것. 아래 웨이브 6 절은 **완료 기록**이다(다시 구현하지 말 것). **운영 서버·`.env`·`.env.local`·`AGENT_MODE`·모델 바이너리·사이드카/판단 모델/리랭커/Colima/Docker 설정은 건드리지 말 것(`docker pull`/`docker run` 금지, enforce·가드 block 기본값 변경 금지).** 판단 모델 주소는 운영자가 설정한다(문서에서는 `<EVO-X2 tailnet 주소>`). 재스모크·실기기 확인·켜기·launchd 설치는 사용자 몫이다. **별도 개발 AI는 「다음 작업 (개발 AI 지시서) — 병렬 트랙 세트 (D1–D4)」 절을 따른다(Cue 과제 아님, 서로의 소유 파일을 건드리지 않는다).**
+> Cue는 이 문서를 읽고 **「다음 작업 (Cue 지시서) — 병렬 작업 계획 (웨이브 7)」** 의 남은 트랙 6개(**W7-ui-0**([PR #88](https://github.com/people2management-create/morrow/pull/88) 열림)·**W7-ui-tasks**·**W7-ui-topics**·**W7-ui-metrics** 숨김형 화면, **W7-readiness** 준비 점검 확장, **W7-shared-split** 맨 마지막 분해; 나머지 8개는 #85–#92로 완료)을 **트랙마다 별도 브랜치·PR**로, 문서의 병합 그룹(1→2→3)에 따라 병렬로 진행한다. 각 PR은 진행 현황 표에서 **자기 트랙 행만** 고친다. 트랙을 섞지 말고, 「웨이브 8 대기 항목」(enforce·메일 등)은 시작 조건이 충족될 때까지 시작하지 말 것. 아래 웨이브 6 절은 **완료 기록**이다(다시 구현하지 말 것). **운영 서버·`.env`·`.env.local`·`AGENT_MODE`·모델 바이너리·사이드카/판단 모델/리랭커/Colima/Docker 설정은 건드리지 말 것(`docker pull`/`docker run` 금지, enforce·가드 block 기본값 변경 금지).** 판단 모델 주소는 운영자가 설정한다(문서에서는 `<EVO-X2 tailnet 주소>`). 재스모크·실기기 확인·켜기·launchd 설치는 사용자 몫이다. **별도 개발 AI는 「다음 작업 (개발 AI 지시서) — 병렬 트랙 세트 (D1–D5)」 절을 따른다(Cue 과제 아님, 서로의 소유 파일을 건드리지 않는다).**
 > 근거 표기: ✅ = 해당 저장소 README/공식 문서/디렉터리에서 직접 확인함 · ❓ = 확인하지 못했거나 문서가 모호함(구현 전에 직접 확인할 것) · ❌ = 없음.
-> 모든 저장소 링크는 `…/tree/HEAD/…`(기본 브랜치) 형식이다. 스타 수·최근 푸시 시각은 2026-12-06 GitHub API 기준이다. 진행 현황은 2026-12-09 `main` @ `271b73a` 코드 대조(라우터·서비스·마이그레이션·환경 변수·테스트)와 P0-1 재스모크·P0-2 재스모크(`P0-2-rerun-20261207.md`)·P0-5 C1/C2 스모크(`P0-5-C1C2-20261207.md`)·웨이브 2 스모크(`wave2-20261207.md`)·웨이브 3 스모크(`wave3-20261208.md`)·웨이브 4 스모크(`wave4-20261208.md`)·J1 실측(`j1-20261208.md`)·웨이브 5 스모크(`wave5-20261208.md`) 보고서 기준이다.
+> 모든 저장소 링크는 `…/tree/HEAD/…`(기본 브랜치) 형식이다. 스타 수·최근 푸시 시각은 2026-12-06 GitHub API 기준이다. 진행 현황은 2026-12-09 `main` @ `43bfdbd` 코드 대조(라우터·서비스·마이그레이션·환경 변수·테스트)와 P0-1 재스모크·P0-2 재스모크(`P0-2-rerun-20261207.md`)·P0-5 C1/C2 스모크(`P0-5-C1C2-20261207.md`)·웨이브 2 스모크(`wave2-20261207.md`)·웨이브 3 스모크(`wave3-20261208.md`)·웨이브 4 스모크(`wave4-20261208.md`)·J1 실측(`j1-20261208.md`)·웨이브 5 스모크(`wave5-20261208.md`) 보고서 기준이다.
 
 ---
 
@@ -59,17 +59,19 @@
 | W7-readiness (웨이브 7, G2, 규모 S) | **진행 중 (초안 PR #95)** | 준비 점검기(`readiness/check.py`)에 웨이브 7 플래그·키 형식·마이그레이션·WAL·백업 점검을 읽기 전용으로 추가. | [초안 PR #95](https://github.com/people2management-create/morrow/pull/95): 합성 회귀와 문서 보강 포함. G1 #88 병합 및 coordinator 승인 전 병합 금지. 점검 실행은 사용자. |
 | W7-shared-split (웨이브 7, G3, 규모 M–L) | **다음(진행 예정)** | `app/shared.py` 분해·`import *` 제거·Ruff 규칙 확대(동작 불변, 맨 마지막 단독). 자세한 명세는 「웨이브 7」 절의 Track W7-shared-split. | 아직 PR 없음. **맨 마지막·단독:** G1·G2(#88 포함)가 모두 병합되고 개발 AI의 D2-bearer-prep(`shared.py` 인증 경로)이 병합되거나 철회된 뒤에 시작. 병합 그룹 G3. |
 | 웹 검색 개선 · `read_web_page` (#93, Cue 트랙 아님) | **완료(`WEB_READ_ENABLED` 코드 기본 off · 운영 켜짐)** ([PR #93](https://github.com/people2management-create/morrow/pull/93) 병합 [`271b73a`](https://github.com/people2management-create/morrow/commit/271b73a), 운영 배포) | Jina 검색 공급자, DuckDuckGo는 폴백으로만(`SEARCH_FALLBACK_PROVIDER`), SearXNG 엔진·카테고리 전달(`SEARXNG_ENGINES`·`SEARXNG_CATEGORIES`), 읽기 전용 도구 `read_web_page`(`WEB_READ_*`, 사설·루프백·링크로컬·메타데이터·tailnet 주소 거부). | 운영 설정(`JINA_API_KEY`·공급자 순서)은 사용자. 코드 과제 없음. |
-| D1-push-live (병렬 트랙 세트, 개발 AI, 규모 M) | **검토 중** | 푸시 TTL·긴급도 설정화(`PUSH_TTL_SECONDS` 86400, 0–2419200, 범위 밖은 기본값·`PUSH_URGENCY` normal, 긴급도는 `Urgency` 헤더), 인증 `POST /api/push/test`(본인 구독·30초 1회·503/404/429 구조화 오류·감사 `push.test` 성공·실패 개수만)와 설정 화면 「시험 알림 보내기」, `PUSH_EVENTS_ENABLED`(기본 0) 승인 대기(`insert_approval` 직후 한 줄, 긴급도 high)·백그라운드 작업 종료 알림을 **일반 문구 제목만**으로(`_push_title` 일반화), 중복 `tag`·`PUSH_EVENT_DEDUPE_SECONDS` 60·`PUSH_EVENT_MAX_PER_HOUR` 30, 404/410 구독 정리를 시험·이벤트·예약 경로가 `push._deliver` 한 함수로 공유. **마이그레이션 없음(0025 미사용).** | [PR #101](https://github.com/people2management-create/morrow/pull/101) 열림 · CI 확인 중. 남은 것: 병합·운영 배포 뒤 사용자가 **시험 알림으로 실기기 재확인**하고 `PUSH_EVENTS_ENABLED` 켤지 결정. VAPID·운영 설정은 사용자 몫. |
-| D2-bearer-prep (병렬 트랙 세트, 개발 AI, 규모 M) | **검토 중** ([PR #102](https://github.com/people2management-create/morrow/pull/102) 열림) | `auth.bearer_used` 감사(기본 off)·사용량 리포트 스크립트·스모크 스크립트의 쿠키+CSRF 이전·`AUTH_ALLOW_BEARER=0` 전환 문서. 기본값은 바꾸지 않는다. | [PR #102](https://github.com/people2management-create/morrow/pull/102): `AUTH_BEARER_AUDIT`(기본 `0`, `current_user`의 Bearer 분기에만 호출 추가), 읽기 전용 `scripts/bearer_usage_report.py`(`--days`/`--json`, PASS·WARN 한 줄), `smoke_approval_delete.py` 쿠키+CSRF 이전(dry-run은 `AUTH_ALLOW_BEARER=0`으로 검증), `docs/AUTH_BEARER_RETIREMENT.md`, `test_bearer_audit.py` 12건. 로컬 strict 백엔드 790 passed·1 skipped(환경 고유 2건은 `main`에서도 동일 실패), ruff 통과. 마이그레이션 없음. **`shared.py`를 건드리므로 W7-shared-split보다 먼저 병합.** |
-| D3-orchestrator-cleanup (병렬 트랙 세트, 개발 AI, 규모 S–M) | **완료** (백엔드 [PR #96](https://github.com/people2management-create/morrow/pull/96)·프런트 PR 병합) | 모의 오케스트레이터(`/api/orchestrator/run`)·시연 탭 제거와 OpenAPI 스냅샷의 의도된 제거 절차. | 백엔드 [PR #96](https://github.com/people2management-create/morrow/pull/96): 모의 오케스트레이터 **백엔드** 제거(`agent_orchestrator.py`·라우트·테스트)와 `openapi_intentional_removals.json` 의도된 제거 절차, README·테스트 docstring 문서화. 프런트 PR(이 PR): `frontend/app/AgentWorkspace.tsx` 삭제, `page.tsx`의 시연 탭(내비·상태·핸들러·마운트) 제거, README 「에이전트 탭(시연)」 항목 갱신. 다른 탭 구역·`frontend/lib/api.ts`는 건드리지 않았다(미사용 `Orchestrator*` 타입은 typecheck 통과로 유지). |
-| D4-browser-smoke (병렬 트랙 세트, 개발 AI, 규모 M) | **완료(스크립트·런북·임시 DB 1회 실행)** ([PR #97](https://github.com/people2management-create/morrow/pull/97) 열림) | 실제 Playwright Chromium 수동 스모크 키트(`backend/scripts/browser_smoke.py`, 안전 플래그 필수, PASS/FAIL/INFO 마크다운 보고서)·형식 검사 `backend/test_browser_smoke_script.py`·런북 `docs/BROWSER_SMOKE_RUNBOOK.md`. 2026-12-09 일회용 venv·임시 DB로 1회 실행: S1·S3·S4·S5 PASS, S6 INFO, S2 `앱 런치 인자 그대로` FAIL(아래). CI·운영·`requirements.txt`·앱 코드 변경 없음. | 남은 것: S2 FAIL은 **앱 코드 결함**이다 — `chromium_launch_args`의 `--host-resolver-rules=MAP * ~NOTFOUND`가 프록시 자기 호스트까지 막아 Chromium이 프록시에 붙지 못하고 모든 탐색이 `net::ERR_PROXY_CONNECTION_FAILED`로 끝난다. 수정은 `EXCLUDE 127.0.0.1` 한 항목이며 **D4b-hardening**(별도 PR·사용자 승인)으로 둔다. 실행 판단·켜기·Playwright 설치·재스모크는 사용자. |
+| D1-push-live (병렬 트랙 세트, 개발 AI, 규모 M) | **완료(기본 off)** ([PR #101](https://github.com/people2management-create/morrow/pull/101) 병합 [`cf43cae`](https://github.com/people2management-create/morrow/commit/cf43cae)) | 푸시 TTL·긴급도 설정화(`PUSH_TTL_SECONDS` 86400, 0–2419200, 범위 밖은 기본값·`PUSH_URGENCY` normal, 긴급도는 `Urgency` 헤더), 인증 `POST /api/push/test`(본인 구독·30초 1회·503/404/429 구조화 오류·감사 `push.test` 성공·실패 개수만)와 설정 화면 「시험 알림 보내기」, `PUSH_EVENTS_ENABLED`(기본 0) 승인 대기(`insert_approval` 직후 한 줄, 긴급도 high)·백그라운드 작업 종료 알림을 **일반 문구 제목만**으로(`_push_title` 일반화), 중복 `tag`·`PUSH_EVENT_DEDUPE_SECONDS` 60·`PUSH_EVENT_MAX_PER_HOUR` 30, 404/410 구독 정리를 시험·이벤트·예약 경로가 `push._deliver` 한 함수로 공유. **마이그레이션 없음(0025 미사용).** | [PR #101](https://github.com/people2management-create/morrow/pull/101) 병합 [`cf43cae`](https://github.com/people2management-create/morrow/commit/cf43cae)(운영은 `43bfdbd`까지 배포). 남은 것: 사용자가 **시험 알림으로 실기기 재확인**하고 `PUSH_EVENTS_ENABLED` 켤지 결정. VAPID·운영 설정은 사용자 몫. |
+| D2-bearer-prep (병렬 트랙 세트, 개발 AI, 규모 M) | **완료(기본 off)** ([PR #102](https://github.com/people2management-create/morrow/pull/102) 병합 [`5e6391e`](https://github.com/people2management-create/morrow/commit/5e6391e)) | `auth.bearer_used` 감사(기본 off)·사용량 리포트 스크립트·스모크 스크립트의 쿠키+CSRF 이전·`AUTH_ALLOW_BEARER=0` 전환 문서. 기본값은 바꾸지 않는다. | [PR #102](https://github.com/people2management-create/morrow/pull/102): `AUTH_BEARER_AUDIT`(기본 `0`, `current_user`의 Bearer 분기에만 호출 추가), 읽기 전용 `scripts/bearer_usage_report.py`(`--days`/`--json`, PASS·WARN 한 줄), `smoke_approval_delete.py` 쿠키+CSRF 이전(dry-run은 `AUTH_ALLOW_BEARER=0`으로 검증), `docs/AUTH_BEARER_RETIREMENT.md`, `test_bearer_audit.py` 12건. 로컬 strict 백엔드 790 passed·1 skipped(환경 고유 2건은 `main`에서도 동일 실패), ruff 통과. 마이그레이션 없음. **`shared.py`를 건드렸고 W7-shared-split보다 먼저 병합됐다.** 운영은 `43bfdbd`까지 배포. 남은 것: 폰 쿠키 로그인 확인 → 감사 켜고 N일 관찰 → `AUTH_ALLOW_BEARER` 정책 결정(사용자). |
+| D3-orchestrator-cleanup (병렬 트랙 세트, 개발 AI, 규모 S–M) | **완료** (백엔드 [PR #96](https://github.com/people2management-create/morrow/pull/96)·프런트 [PR #103](https://github.com/people2management-create/morrow/pull/103) 병합) | 모의 오케스트레이터(`/api/orchestrator/run`)·시연 탭 제거와 OpenAPI 스냅샷의 의도된 제거 절차. | 백엔드 [PR #96](https://github.com/people2management-create/morrow/pull/96): 모의 오케스트레이터 **백엔드** 제거(`agent_orchestrator.py`·라우트·테스트)와 `openapi_intentional_removals.json` 의도된 제거 절차, README·테스트 docstring 문서화. 프런트 [PR #103](https://github.com/people2management-create/morrow/pull/103): `frontend/app/AgentWorkspace.tsx` 삭제, `page.tsx`의 시연 탭(내비·상태·핸들러·마운트) 제거, README 「에이전트 탭(시연)」 항목 갱신. 다른 탭 구역·`frontend/lib/api.ts`는 건드리지 않았다(미사용 `Orchestrator*` 타입은 typecheck 통과로 유지). **P2-7의 「제거 또는 실제 서브에이전트로 대체」 중 제거는 끝났고, 대체는 D5-subagents(기본 off)다.** |
+| D4-browser-smoke (병렬 트랙 세트, 개발 AI, 규모 M) | **완료(스크립트·런북·임시 DB 1회 실행)** ([PR #97](https://github.com/people2management-create/morrow/pull/97) 병합 [`ad24159`](https://github.com/people2management-create/morrow/commit/ad24159)) | 실제 Playwright Chromium 수동 스모크 키트(`backend/scripts/browser_smoke.py`, 안전 플래그 필수, PASS/FAIL/INFO 마크다운 보고서)·형식 검사 `backend/test_browser_smoke_script.py`·런북 `docs/BROWSER_SMOKE_RUNBOOK.md`. 2026-12-09 일회용 venv·임시 DB로 1회 실행: S1·S3·S4·S5 PASS, S6 INFO, S2 `앱 런치 인자 그대로` FAIL(아래). CI·운영·`requirements.txt`·앱 코드 변경 없음. | 남은 것: S2 FAIL은 **앱 코드 결함**이다 — `chromium_launch_args`의 `--host-resolver-rules=MAP * ~NOTFOUND`가 프록시 자기 호스트까지 막아 Chromium이 프록시에 붙지 못하고 모든 탐색이 `net::ERR_PROXY_CONNECTION_FAILED`로 끝난다. 수정은 `EXCLUDE 127.0.0.1` 한 항목이며 **D4b-hardening**(별도 PR·사용자 승인)으로 둔다. 실행 판단·켜기·Playwright 설치·재스모크는 사용자. |
+| D4b-hardening (병렬 트랙 세트, 개발 AI, 규모 S, 선택 후속) | **대기(사용자 승인 필요)** | D4 실브라우저 스모크에서 나온 앱 코드 결함 수정: `chromium_launch_args`의 `--host-resolver-rules=MAP * ~NOTFOUND`가 프록시 자기 호스트까지 막아 생기는 S2 FAIL(`net::ERR_PROXY_CONNECTION_FAILED`)에 `EXCLUDE 127.0.0.1` 한 항목 추가. 캡처 마스킹 잔여 위험(표식 속성이 요소 교체·shadow root로 사라지는 경우)은 기록·선택 개선. | 아직 PR 없음. 브라우저 파일(`browser_playwright.py`·`browser_session.py`·`browser_proxy.py`)은 이 트랙 소유이며 D5는 건드리지 않는다. |
+| D5-subagents (병렬 트랙 세트, 개발 AI, 규모 L) | **대기(Cue의 W7-shared-split 병합 뒤 시작)** | 실제 서브에이전트(`delegate_task`): 독립 컨텍스트·범위 도구 허용 목록·요약 반환, 기존 에이전트 루프·도구 레지스트리 재사용, 동시 실행 1·깊이 1·턴당 3개 등 한도, `SUBAGENTS_ENABLED` 기본 `0`(off면 도구 미등록·엔드포인트 404·UI 숨김·준비 점검 비활성). 명세는 「병렬 트랙 세트」 절의 Track D5-subagents. | 아직 PR 없음. D5a 백엔드 → D5b 숨김 UI. 운영에서 켜는 것은 사용자 결정(선행: LL-26 EVO-X2 속도 개선, llama-server 병렬 슬롯 검토). |
 | P2-1 음성 대화 | **미착수** | `/api/audio/*`·LiveKit 코드 없음(2026-12-08 확인). | 한국어 TTS 후보 조사부터. 우선순위 낮음. |
 | P2-2 멀티모달 입력 | **부분 완료** | 채팅 이미지 첨부는 `image_url` 메시지로 전달(초기 MVP 기능). 스캔 PDF OCR·`MODEL_SUPPORTS_VISION` 없음. | 운영 기본 모델(Qwen4-35B-A3B)이 텍스트 전용이라 비전 모델 경로가 먼저 필요. |
 | P2-3 모델 라우팅 · 헬스 폴백 | **부분 완료** | 채팅 모델 회로 차단기와 opt-in 폴백 라우팅(`LLM_FALLBACK_*`, 기본 off)은 W7-llm-fallback([PR #91](https://github.com/people2management-create/morrow/pull/91))으로 완료. `LLM_PROFILES`식 다중 프로필 라우팅은 없다. | 폴백 서버 준비·설정·장애 훈련은 사용자. 다중 프로필은 필요가 생기면. |
 | P2-4 메신저 채널 | **미착수** | 채널 어댑터·페어링 코드 없음. | 우선순위 낮음. |
 | P2-5 코드 실행 샌드박스 | **폐기(P1-7로 승격)** | 명세·구현은 P1-7. `CODE_EXEC_ENABLED` 이름은 쓰지 않음. | 없음. |
 | P2-6 시간 축 지식 그래프 | **부분 완료(경량 대안, 기본 off)** | #81 주제·에피소드 기억(`0021`)이 시간축 기억의 경량 버전. 그래프·엔티티 링킹은 없음. | 원 계획대로 보류 권장. |
-| P2-7 정리 작업 | **완료** | README 개발 경로 정리됨. 일일 백업 스크립트는 W7-backup([PR #90](https://github.com/people2management-create/morrow/pull/90))으로 완료. 모의 오케스트레이터는 D3-orchestrator-cleanup으로 제거(백엔드 `/api/orchestrator/run` [PR #96](https://github.com/people2management-create/morrow/pull/96), 프런트 「에이전트 탭(시연)」 UI 이 PR), Docker Compose 없음. | Docker Compose는 계획 없음. |
+| P2-7 정리 작업 | **완료** | README 개발 경로 정리됨. 일일 백업 스크립트는 W7-backup([PR #90](https://github.com/people2management-create/morrow/pull/90))으로 완료. 모의 오케스트레이터는 D3-orchestrator-cleanup으로 제거(백엔드 `/api/orchestrator/run` [PR #96](https://github.com/people2management-create/morrow/pull/96), 프런트 「에이전트 탭(시연)」 UI [PR #103](https://github.com/people2management-create/morrow/pull/103)). P2-7의 「제거 또는 실제 서브에이전트로 대체」 중 제거는 끝났고, 대체는 **D5-subagents**(기본 off, 운영에서 켜는 것은 사용자 결정), Docker Compose 없음. | Docker Compose는 계획 없음. |
 | (로드맵 외) 생성 이미지 삭제 | **완료** | [`4746f52`](https://github.com/people2management-create/morrow/commit/4746f529566fa2b30eac240c1502281cd333a01f) — 확인 후 본인 이미지만 삭제, 경로 이탈 거부, 테스트 포함. | 로드맵 P0/P1 항목은 아님. |
 
 ### P0-0에서 된 것과 남은 틈 (코드 확인)
@@ -117,10 +119,10 @@
 | 15 | P1-7 샌드박스 이미지 pull·활성화 | 보류 | 사용자 | 이미지 pull은 사용자 OK가 필요. 코드·사전 점검·런북 완료. |
 | 16 | 리랭커 채택 | 대기 | 사용자 | GGUF 준비 + Reranker-eval 하네스 실측. |
 | 17 | N4 데모 캘린더 대체 정책 | 결정 대기 | 사용자 | 미연결 안내는 완료. 자동 대체 여부만 결정. |
-| 18 | P2-7 모의 오케스트레이터 제거/대체 | 계획됨(D3-orchestrator-cleanup) | 개발 AI(D3) | `/api/orchestrator/run` 시연용이 남아 있다. 서브에이전트가 필요하면 백그라운드 작업을 재사용하고, 지금은 제거를 기본으로 한다. |
+| 18 | P2-7 모의 오케스트레이터 제거/대체 | 제거 완료(D3: [PR #96](https://github.com/people2management-create/morrow/pull/96)·[PR #103](https://github.com/people2management-create/morrow/pull/103)), 대체는 계획됨(D5-subagents) | 개발 AI(D5) | 모의 오케스트레이터(`/api/orchestrator/run`)와 시연 탭은 D3로 제거됐다. P2-7의 「제거 또는 실제 서브에이전트로 대체」 중 **제거는 완료**, **대체는 D5-subagents**(실제 서브에이전트, 기본 off)로 이어진다. Cue의 W7-shared-split 병합 뒤 시작한다. |
 | 19 | P2-2 스캔 PDF OCR·비전 경로 | 부분 완료 | 나중 | 이미지 첨부는 있음. 운영 모델이 텍스트 전용이라 비전 모델 결정이 먼저. |
 | 20 | P2-1 음성 · P2-4 메신저 | 미착수 | 나중 | 계획상 확장·실험. |
-| 21 | 병렬 트랙 세트 D1–D4 | 계획됨 | 개발 AI | 푸시 실사용(D1), `AUTH_ALLOW_BEARER` 끄기 준비(D2), 모의 오케스트레이터 제거(D3), 실브라우저 스모크 키트(D4). 아래 「병렬 트랙 세트 — 별도 개발 AI」 절. Cue의 남은 트랙과 파일이 겹치지 않게 짠 목록이다. |
+| 21 | 병렬 트랙 세트 D1–D5 | D1·D2·D3·D4 병합, D4b 대기(사용자 승인), D5 대기(shared-split 뒤) | 개발 AI | 푸시 실사용(D1, [PR #101](https://github.com/people2management-create/morrow/pull/101)), `AUTH_ALLOW_BEARER` 끄기 준비(D2, [PR #102](https://github.com/people2management-create/morrow/pull/102)), 모의 오케스트레이터 제거(D3, [PR #96](https://github.com/people2management-create/morrow/pull/96)·[PR #103](https://github.com/people2management-create/morrow/pull/103)), 실브라우저 스모크 키트(D4, [PR #97](https://github.com/people2management-create/morrow/pull/97)), 브라우저 결함 보강(D4b, 사용자 승인), 실제 서브에이전트(D5). 아래 「병렬 트랙 세트」 절. |
 | — | P2-6 시간축 지식 그래프 | 부분(경량 대안) | 보류 | #81 주제·에피소드 기억으로 대체. 그래프는 보류 유지. |
 | — | P2-5 · `APPROVAL_POLICY=default`/`AUTO_APPROVE_TOOLS` · J1 어댑터 | 폐기 | — | P2-5는 P1-7로 승격. 자동 승인 정책은 의도적으로 지원하지 않음(`strict`만, 다른 값은 경고 후 strict). J1 어댑터는 실측 뒤 폐기. |
 
@@ -335,7 +337,7 @@ Cue 트랙이 아닌 병합: [PR #93](https://github.com/people2management-creat
 | 데모 캘린더 대체 정책(N4) | 사용자 결정 | 미연결 안내는 완료 |
 | 실제 외부 MCP 서버(P1-1) | 사용자 스모크 | 코드 완료·기본 off |
 
-**마이그레이션 번호 (2026-12-09 기준):** 적용됨 0001–0003·0005·0007–0010·0012–0016·0018–0021·0023·0024. 의도된 빈 번호 0004·0006·0022. 예약 0011(P1-7이 스키마가 필요할 때)·0017(P1-4b Gmail). **다음 빈 번호는 0025.** `0025`는 D1-push-live만 쓸 수 있고, 감사 로그나 프로세스 메모리로 중복 제거·속도 제한을 할 수 없다고 PR 본문에 이유를 적은 경우에 한한다(그 외 D2–D4와 Cue의 남은 6개 트랙은 마이그레이션이 필요 없다). 번호를 쓰려는 PR은 본문 첫 줄에 번호를 선언하고, 같은 번호를 선언한 PR이 둘이면 늦은 쪽이 다음 번호로 옮긴다. `0025`를 D1이 쓰지 않으면 그다음 소유자는 요청이 있을 때 새로 정한다.
+**마이그레이션 번호 (2026-12-09 기준):** 적용됨 0001–0003·0005·0007–0010·0012–0016·0018–0021·0023·0024. 의도된 빈 번호 0004·0006·0022. 예약 0011(P1-7이 스키마가 필요할 때)·0017(P1-4b Gmail). **다음 빈 번호는 0025.** `0025`는 D1-push-live 몫이었지만 D1은 마이그레이션 없이 병합됐으므로 **아직 비어 있다**. 다음 후보는 D5-subagents(원칙적으로 쓰지 않음)이며, 꼭 필요하면 PR 본문 첫 줄에 번호와 이유를 적는다. Cue의 남은 트랙은 마이그레이션이 필요 없다. 번호를 쓰려는 PR은 본문 첫 줄에 번호를 선언하고, 같은 번호를 선언한 PR이 둘이면 늦은 쪽이 다음 번호로 옮긴다. 
 
 ### 사용자 몫 (웨이브 7·병렬 트랙 세트, Cue·개발 AI 과제 아님)
 
@@ -343,6 +345,7 @@ Cue 트랙이 아닌 병합: [PR #93](https://github.com/people2management-creat
 - 병합된 PR의 **운영 배포**와 재스모크, #81·#82 플래그 켜기 판단(브라우저는 Playwright 설치 필요, 켜기 전 D4 키트로 실브라우저 스모크).
 - **W7-backup:** launchd 설치·복원 리허설·오프사이트 복사. **W7-guard-report:** 운영 DB 사본으로 실행하고 `block` 여부 결정. **W7-llm-fallback:** 폴백 서버 준비·`LLM_FALLBACK_*` 설정·장애 훈련. **W7-readiness:** 병합 뒤 점검 실행.
 - J3 shadow 1–2주 관찰, 실제 외부 MCP 서버 스모크, P1-7 이미지 pull(사용자 OK 필요), 푸시 이벤트(`PUSH_EVENTS_ENABLED`) 켜기 판단.
+- **D4b-hardening:** 브라우저 결함 수정을 승인할지. **D5-subagents:** 병합·배포 뒤 운영에서 켤지 결정(선행: LL-26 EVO-X2 속도 개선, llama-server 병렬 슬롯 검토).
 
 ### Cue에게 붙여넣을 지시문 (웨이브 7 마무리, 2026-12-09 갱신)
 
@@ -352,9 +355,9 @@ Cue 트랙이 아닌 병합: [PR #93](https://github.com/people2management-creat
 
 ---
 
-## 다음 작업 (개발 AI 지시서) — 병렬 트랙 세트 (D1–D4)
+## 다음 작업 (개발 AI 지시서) — 병렬 트랙 세트 (D1–D5)
 
-**개발 AI가 트랙을 돌리는 법 (한 줄):** Cue가 아닌 **별도 개발 AI**가 맡는 4개 트랙이다. 트랙마다 **최신 `origin/main`** 에서 따로 브랜치를 따서 **PR 하나씩**(D3는 백엔드·프런트를 두 PR로 나눠도 된다) 올리고, 각 PR은 **자기 트랙의 진행 현황 행만** 고치며, 병합 직전 `main`으로 rebase해 CI(백엔드 `REQUIRE_SQLITE_VEC=1` 포함)가 초록인 것을 확인한 뒤 병합한다. 새 동작은 모두 **기본 off**(D3의 제거만 예외)이고, Cue의 남은 트랙(W7-ui-0/-tasks/-topics/-metrics·W7-readiness·W7-shared-split)과 파일이 겹치지 않게 아래 소유 지도로 나눴다.
+**개발 AI가 트랙을 돌리는 법 (한 줄):** Cue가 아닌 **별도 개발 AI**가 맡는 트랙이다(D1–D4는 병합, 새 트랙은 D5). 트랙마다 **최신 `origin/main`** 에서 따로 브랜치를 따서 **PR 하나씩**(D3·D5는 백엔드·프런트/UI를 두 PR로 나눠도 된다) 올리고, 각 PR은 **자기 트랙의 진행 현황 행만** 고치며, 병합 직전 `main`으로 rebase해 CI(백엔드 `REQUIRE_SQLITE_VEC=1` 포함)가 초록인 것을 확인한 뒤 병합한다. 새 동작은 모두 **기본 off**(D3의 제거만 예외)이고, Cue의 남은 트랙(W7-ui-0/-tasks/-topics/-metrics·W7-readiness·W7-shared-split)과 파일이 겹치지 않게 아래 소유 지도로 나눴다.
 
 ### 배경 (2026-12-09 코드 확인)
 
@@ -363,7 +366,9 @@ Cue 트랙이 아닌 병합: [PR #93](https://github.com/people2management-creat
 - **오케스트레이터:** `/api/orchestrator/run`(`routers/system.py`·`backend/agent_orchestrator.py`)은 모의 시연이고 프런트 시연 탭이 있다. `test_openapi_paths.py`는 **추가만 허용**해서 제거하려면 절차가 필요하다.
 - **브라우저:** 단위 테스트는 가짜 드라이버·가짜 resolver만 쓴다. 실제 Chromium으로 DNS 리바인딩 고정·사설 IP 차단·캡처 마스킹을 확인한 적이 없다.
 
-### 공통 규칙 (D1–D4)
+- **서브에이전트(D5):** 모의 오케스트레이터는 D3(#96·#103)로 제거됐다. P2-7의 「제거 또는 실제 서브에이전트로 대체」 중 제거는 끝났고, 대체(실제 서브에이전트)는 D5로 계획한다. 에이전트 루프 `run_agent_loop`(`services/agent_loop.py`)는 `registry`·`transport`·`stop_requested` 인자를 이미 받고, 도구 레지스트리 `ToolRegistry`(`app/tools/base.py`)는 요청별 허용 목록이다. 서브에이전트 코드는 아직 없다.
+
+### 공통 규칙 (D1–D5)
 
 1. 트랙마다 별도 브랜치·PR. 각 PR은 진행 현황 표의 **자기 D 행(과 명시된 기존 행)만** 고친다. 부분만 된 것을 완료로 쓰지 말 것.
 2. 새 환경 변수는 꺼짐 또는 기존 동작 기본값으로 `backend/.env.example`과 README 「환경 변수 보충」에 적는다(`test_env_docs.py`가 검사).
@@ -373,7 +378,7 @@ Cue 트랙이 아닌 병합: [PR #93](https://github.com/people2management-creat
 6. 테스트는 실제 외부 서비스(푸시 서비스·모델 서버)를 호출하지 않는다(monkeypatch·MockTransport). 실제 Chromium은 D4 키트에서만, 임시 DB로.
 7. 아래 소유 지도 밖 파일이 필요하면 먼저 물어본다. 모든 트랙이 끝나면 PR 번호(트랙별)·병합 순서·최종 `main` 커밋·건너뛴/막힌 트랙과 이유·사용자가 할 일을 보고한다.
 
-### 파일 소유 지도 (`main` @ `271b73a` 기준)
+### 파일 소유 지도 (`main` @ `43bfdbd` 기준)
 
 | 파일 | 소유 | 비고 |
 |---|---|---|
@@ -381,8 +386,9 @@ Cue 트랙이 아닌 병합: [PR #93](https://github.com/people2management-creat
 | `backend/app/shared.py`의 **Bearer 자격 증명 분기 한 구역(`current_user` 주변)에 감사 호출 추가만**, `config.py`의 auth 블록 옆 신규 함수, 신규 `backend/scripts/bearer_usage_report.py`, `backend/scripts/smoke_approval_delete.py`, 신규 `docs/AUTH_BEARER_RETIREMENT.md`, 신규 `backend/test_bearer_audit.py` | **D2-bearer-prep** | **W7-shared-split보다 먼저 병합.** `readiness/check.py`·`docs/AGENT_MODE_READINESS.md`는 W7-readiness 소유라 수정 금지 |
 | `backend/agent_orchestrator.py`(삭제), `routers/system.py`의 **orchestrator 구역**, `test_main.py`의 orchestrator 테스트, `test_openapi_paths.py`, `openapi_paths.snapshot.json`, 신규 `backend/openapi_intentional_removals.json`, `frontend/app/AgentWorkspace.tsx`(삭제), `frontend/app/page.tsx`의 **시연 탭·마운트 줄만**, README 「에이전트 탭(시연)」 항목 | **D3-orchestrator-cleanup** | 프런트 PR은 **W7-ui-0(#88) 병합 뒤** 최신 `main`에서 새로 딴다. `routers/system.py`의 `health()` 등 다른 함수는 수정 금지 |
 | 신규 `backend/scripts/browser_smoke.py`, 신규 `backend/test_browser_smoke_script.py`(브라우저 없이 인자·안전장치만 검사), 신규 `docs/BROWSER_SMOKE_RUNBOOK.md` | **D4-browser-smoke** | `app/services/browser_*.py`·`vault.py`·`browser_proxy.py`는 **읽기 전용**(앱 코드 수정은 D4b 선택 후속) |
+| 신규 `backend/app/services/subagents.py`·`backend/app/tools/subagent_tools.py`·`backend/app/routers/subagents.py`·`backend/test_subagents.py`·`docs/SUBAGENTS.md`, `app/tools/builtin.py`의 **`build_registry` 등록 몇 줄**, `app/services/agent_loop.py`의 **취소·예산 확인 지점 최소 수정**, `readiness/check.py`의 **서브에이전트 점검 한 줄**, D5b: 신규 `frontend/app/SubagentsStatus.tsx`·`featureTabs.ts` 항목 하나 | **D5-subagents** | **W7-shared-split 병합 뒤 시작.** D4b-hardening의 브라우저 파일(`browser_playwright.py`·`browser_session.py`·`browser_proxy.py`·`vault.py`)과 `push*`·Bearer 관련 파일은 수정 금지 |
 | `frontend/app/page.tsx`의 탭 목록·마운트 구역, `featureTabs.ts`, `TasksPanel.tsx`·`TopicsPanel.tsx`·`MetricsPanel.tsx`, `routers/auth.py`의 `get_me`, `readiness/check.py`·`docs/AGENT_MODE_READINESS.md`·`test_agent_readiness.py`, `shared.py` 전체 이동·`routers/*.py`의 `import *`·`ruff.toml` | **Cue(W7-ui-*·readiness·shared-split)** | **개발 AI는 수정 금지.** 예외는 위 표의 D2(`shared.py` Bearer 한 구역)와 D3(`page.tsx` 시연 줄) |
-| `backend/app/migrations/` | **번호 소유자제** | 다음 빈 번호 `0025`는 D1만, 이유를 PR 본문에 적은 경우에 한해(아래 「웨이브 8 대기 항목」의 번호 규칙) |
+| `backend/app/migrations/` | **번호 소유자제** | 다음 빈 번호 `0025`는 D1 몫이었으나 D1은 쓰지 않았다(비어 있음). 다음 후보는 D5(원칙적으로 쓰지 않음), 이유를 PR 본문에 적은 경우에 한해(아래 「웨이브 8 대기 항목」의 번호 규칙) |
 | `backend/.env.example`, `README.md`, `backend/app/config.py` | **공유** | 각 트랙이 **자기 제목의 새 블록/줄**만 추가, 기존 줄 재정렬 금지, 충돌 시 양쪽 유지 |
 | `docs/ROADMAP_FOR_CUE.md` | **공유** | 자기 진행 현황 **행만** |
 
@@ -393,6 +399,7 @@ Cue 트랙이 아닌 병합: [PR #93](https://github.com/people2management-creat
 3. **D2 ↔ W7-readiness:** Bearer 사용량은 읽기 전용 스크립트(`bearer_usage_report.py`)로만 제공한다. 준비 점검에 연결하는 일은 W7-readiness 병합 뒤의 후속 PR로 하고 소유자는 그때 정한다.
 4. 늦게 병합하는 PR이 **rebase 책임**을 진다(`git fetch && git rebase origin/main` 후 CI 재확인). 한 트랙의 다음 PR은 앞 PR이 병합된 `main`에서 새로 딴다.
 5. 개발 AI와 Cue는 서로의 PR 파일을 고치지 않는다. 같은 파일이 필요하면 해당 PR이 병합될 때까지 기다리거나 사용자에게 순서를 묻는다.
+6. **D5 ↔ W7-shared-split:** D5는 shared-split이 병합된 뒤 최신 `main`에서 시작한다. D5가 `agent_loop.py`·`builtin.py`를 조금 고치므로 shared-split이 그 파일들을 옮기면 D5는 옮겨진 위치를 따른다. **D5 ↔ D4b:** 서로 파일이 겹치지 않으며 D5는 브라우저 파일을 건드리지 않는다.
 
 ### Track D1-push-live — 푸시 실사용 (M)
 
@@ -445,6 +452,38 @@ Cue 트랙이 아닌 병합: [PR #93](https://github.com/people2management-creat
 - **하지 말 것:** 앱 코드(`browser_*.py`·`vault.py`) 수정, `requirements.txt` 변경, 운영 설정, CI에 브라우저 단계 추가.
 - **진행 현황 규칙:** 「D4-browser-smoke」 행 + 「브라우저 자동화 + 비밀 금고」 행의 남은 것. 실행 판단과 켜기는 사용자.
 
+### Track D5-subagents — 실제 서브에이전트 (L, 기본 off, D5a 백엔드 / D5b 숨김 UI)
+
+- **왜:** P2-7은 모의 오케스트레이터를 「제거 또는 실제 서브에이전트로 대체」로 적었다. **제거는 D3로 끝났다**(백엔드 [PR #96](https://github.com/people2management-create/morrow/pull/96), 프런트 [PR #103](https://github.com/people2management-create/morrow/pull/103)). **대체는 이 트랙(D5)**이다. 사용자 방침은 「미리 개발은 해두고 운영은 막아 둔다」이므로 코드·테스트·숨김 UI를 만들되 운영에서는 꺼 둔다.
+- **시작 조건:** **Cue의 W7-shared-split이 병합된 뒤**에만 시작한다. shared-split이 `shared.py`·LLM 호출 모듈·`import *`를 옮기므로 그 전에 시작하면 에이전트 루프와 공유 모듈에서 충돌한다. 시작 시점에 shared-split이 아직 열려 있으면 시작하지 말고 보고한다.
+- **플래그:** `SUBAGENTS_ENABLED`(기본 `0`). 꺼져 있으면 ① 모델에게 `delegate_task` 도구가 **등록되지 않고**(도구 목록·시스템 안내에도 없음), ② 서브에이전트 관련 엔드포인트는 **404**, ③ **UI는 숨김**, ④ 준비 점검은 이 기능을 **「비활성」으로 표시**한다. 켜져 있어도 `AGENT_MODE=auto`가 아니면 도구 루프 자체가 없으므로 동작하지 않는다.
+- **무엇을 하나:** ① 메인 에이전트가 `delegate_task`(도구 이름 후보; `spawn_subagent`도 가능하나 하나만 등록) 도구를 호출한다. 인자는 `goal`(할 일)과 `context`(필요한 배경), 선택으로 `tools`(서브에이전트에게 줄 도구 이름 목록)다. ② 각 서브에이전트는 **독립 컨텍스트**에서 **자기 도구 루프**를 돈다: 부모 대화 기록 없이 새 메시지(서브에이전트용 시스템 안내 + 작업 브리프 한 개)로 시작하고, 범위가 정해진 도구 허용 목록만 받는다. ③ 끝나면 **요약 결과**(`status`: completed/failed/timeout/canceled/limit_reached, `summary`, 사용한 도구 이름·횟수)만 부모에게 돌려준다. ④ **기존 에이전트 루프(`app/services/agent_loop.py`의 `run_agent_loop`)와 도구 레지스트리(`app/tools/base.py`의 `ToolRegistry`)를 재사용**한다. 루프는 이미 `registry`·`transport`·`stop_requested` 인자를 받으므로 두 번째 루프를 만들지 않는다. 자식 레지스트리는 부모 레지스트리에서 허용된 도구만 복사해 만든다.
+- **한도(모두 설정값, 보수적 기본값):**
+  - `SUBAGENTS_MAX_CONCURRENCY`(기본 `1`): 동시에 도는 서브에이전트 수. EVO-X2 llama 서버가 `--parallel 1`로 돌고 RAM이 빠듯해서 1이다.
+  - 깊이 최대 **1**: 서브에이전트는 서브에이전트를 만들 수 없다. 자식 레지스트리에는 `delegate_task`를 **절대 넣지 않는다**(설정으로 올릴 수 없게 코드로 고정).
+  - `SUBAGENTS_MAX_PER_TURN`(기본 `3`): 한 사용자 턴에서 만들 수 있는 서브에이전트 수. 넘으면 도구 결과로 「한도 초과」를 부모에게 돌려주고 새로 만들지 않는다.
+  - 서브에이전트별 상한: `SUBAGENTS_MAX_STEPS`(기본 `4`, 도구 라운드), `SUBAGENTS_MAX_TOKENS`(기본 `4000`, 모델이 사용량을 보고할 때만 셀 수 있음; 사용량이 없으면 단계·시간 상한만 적용), `SUBAGENTS_TIMEOUT_SECONDS`(기본 `120`, 벽시계).
+  - `SUBAGENTS_TURN_BUDGET_SECONDS`(기본 `300`): 한 턴의 모든 서브에이전트를 합친 총 시간 예산. 예산이 끝나면 남은 서브에이전트를 취소하고 부모에게 `limit_reached`로 알린다.
+  - **취소 전파:** 부모 턴이 취소되거나(클라이언트 연결 종료·SSE 중단·`stop_requested`) 예산이 끝나면 돌고 있는 자식 루프도 라운드 사이에서 멈춘다. 자식의 `stop_requested`는 「부모 취소 또는 자식 시간 초과 또는 턴 예산 소진」의 합집합이다. 취소된 자식은 `canceled`로 끝나고 부모 결과는 바뀌지 않는다.
+  - 결과 요약 길이 상한(`SUBAGENTS_SUMMARY_MAX_CHARS`, 기본 `4000`). 모든 숫자 설정은 범위를 벗어나거나 숫자가 아니면 기본값을 쓴다(기존 `_bounded_int` 방식).
+- **보안:**
+  - 서브에이전트도 **같은 승인 게이트·`TOOL_GUARD`·비신뢰 콘텐츠 감싸기(`services/untrusted.py`)**를 그대로 거친다. 우회 경로를 만들지 않는다. 자식이 쓰기·외부 도구를 부르면 승인이 생기고, 자식 루프는 그 지점에서 멈춘 채 승인 대기로 끝난다(`status`에 표시). 승인은 기존 승인 카드로 사용자가 처리하며 서브에이전트가 대신 승인하지 않는다.
+  - 서브에이전트의 도구 허용 목록은 **부모 허용 목록의 부분집합**이어야 한다. 부모가 준 목록이 없으면 부모 허용 목록에서 `delegate_task`·사용자 상호작용이 필요한 도구를 뺀 것을 쓴다. 부분집합이 아니면 요청을 거부하고 감사에 남긴다.
+  - **브리프·로그·감사에 비밀을 넣지 않는다.** 금고 값·토큰·쿠키는 브리프에 넣지 못하게 하고(부모가 넣더라도 자식 결과·로그에 다시 나오지 않게 기존 마스킹 규칙 적용), 감사에는 메타데이터만 남긴다.
+  - 감사 이벤트: `subagent.spawned`, `subagent.finished`(상태·소요 시간·단계 수·토큰 수·도구 이름 목록·자식 번호·부모 대화 ID만; 브리프·요약 본문 없음).
+  - **서브에이전트 결과는 부모가 비신뢰 데이터로 다룬다.** 부모 문맥에 넣을 때 `untrusted.wrap`으로 감싸고, 결과 안의 지시문을 따르지 않는다는 안내를 붙인다(인젝션이 자식을 거쳐 부모로 넘어오는 것을 막는다).
+- **선택(필수 아님):** `BACKGROUND_TASKS_ENABLED=1`이면 서브에이전트를 #81 백그라운드 작업 기반(별도 작업자 프로세스·취소·조종)으로 돌릴 수 있게 한다. **`BACKGROUND_TASKS_ENABLED`가 꺼져 있어도 프로세스 안에서 돌아야 한다.** 이 부분은 D5a 뒤에 별도 후속으로 미뤄도 된다.
+- **엔드포인트·UI:** 엔드포인트는 **읽기 전용 `GET /api/subagents/status` 하나만**(켜짐 여부와 한도 값, 내용 없음) 두고 off면 404다. D5b 숨김 UI는 이 엔드포인트가 200일 때만 보이는 작은 상태 표시(또는 기능 탭 레지스트리의 항목)이며, 채팅 흐름 안의 도구 호출 표시는 기존 `tool_call`/`tool_result` 이벤트를 그대로 쓴다. **UI가 채팅 SSE에 새 이벤트를 요구하면 D5b에서 하지 말고 보고한다.**
+- **준비 점검:** `backend/readiness/check.py`에 읽기 전용 점검 한 줄을 추가한다: `SUBAGENTS_ENABLED=0`이면 PASS 「비활성」, `1`이면 INFO/PASS와 동시 실행 한도 표시, `1`인데 `AGENT_MODE`가 `auto`가 아니면 WARN. W7-readiness는 이미 병합됐으므로 이 한 줄은 D5a가 추가한다(기존 점검 수정 금지).
+- **테스트(가짜 LLM만, 실제 모델 서버 호출 금지):** ① **off일 때 완전히 없음:** 도구 목록에 `delegate_task` 없음, 엔드포인트 404, `SUBAGENTS_ENABLED` off 상태에서 **OpenAPI 스냅샷 검사** 통과. `GET /api/subagents/status`는 라우트로 등록돼 있으면 플래그와 무관하게 스키마에 나오므로 스냅샷에 추가만 하고, 그 밖의 제거는 없어야 한다. ② **한도 강제:** 동시 실행 1, 턴당 3개, 단계·토큰·시간 상한, 턴 예산 소진. ③ **서브에이전트 안에서 승인이 그대로 발생**(쓰기 도구 → 승인 대기, 실행 안 됨). ④ **시간 초과·취소가 깨끗하게 처리**(자식 스레드·작업자 잔류 없음, 부모 답변 정상, 감사 `subagent.finished` 상태 정확). ⑤ **깊이 상한**(자식이 `delegate_task`를 부르면 허용되지 않은 도구 오류). ⑥ 허용 목록 부분집합 검사, 결과가 비신뢰로 감싸지는지, 감사·로그에 브리프 본문·비밀 없음. ⑦ 기존 에이전트 루프 테스트가 수정 없이 통과.
+- **문서·환경 변수:** 새 키 `SUBAGENTS_ENABLED`·`SUBAGENTS_MAX_CONCURRENCY`·`SUBAGENTS_MAX_PER_TURN`·`SUBAGENTS_MAX_STEPS`·`SUBAGENTS_MAX_TOKENS`·`SUBAGENTS_TIMEOUT_SECONDS`·`SUBAGENTS_TURN_BUDGET_SECONDS`·`SUBAGENTS_SUMMARY_MAX_CHARS`를 `backend/.env.example`과 README 「환경 변수 보충」에 **꺼짐/보수적 기본값**으로 적는다(`test_env_docs.py`가 검사). 신규 `docs/SUBAGENTS.md`에 동작·한도·보안·켜기 전 점검을 적는다.
+- **마이그레이션:** **쓰지 않는다.** 서브에이전트 상태는 요청 처리 중의 메모리와 감사 로그로 충분하다. 피할 수 없으면 `0025`(D1이 쓰지 않아 아직 비어 있음) 또는 그다음 빈 번호를 쓰고 이유를 PR 본문 첫 줄에 적는다.
+- **참고:** [LibreChat Subagents](https://www.librechat.ai/docs/features/subagents)(자식이 새 컨텍스트로 돌고 요약만 부모에게 돌려줌), [Hermes Agent 서브에이전트 위임](https://hermes-agent.nousresearch.com/docs/user-guide/features/delegation)(`delegate_task`, 부모 대화 기록을 모르는 새 대화, 자식은 부모의 도구 집합을 물려받고 위임 도구는 잎 노드에서 차단). OpenAI Agents SDK의 [handoffs](https://openai.github.io/openai-agents-python/handoffs/)는 제어를 넘기는 방식이라 이 트랙(부모가 결과를 받아 계속 진행)과는 다르다.
+- **파일 소유:** 신규 `backend/app/services/subagents.py`(한도·실행·요약·감사), 신규 `backend/app/tools/subagent_tools.py`(`delegate_task` 정의), `app/tools/builtin.py`의 **`build_registry`에서 플래그가 켜졌을 때만 등록하는 몇 줄**, `app/services/agent_loop.py`의 **취소·예산 확인 지점(기존 `stop_requested` 확인 근처) 최소 수정**, 신규 `backend/app/routers/subagents.py`(상태 엔드포인트), `readiness/check.py`의 점검 한 줄, `config.py`의 새 `# --- subagents ---` 블록, 신규 `backend/test_subagents.py`, `.env.example`·README의 새 블록, 신규 `docs/SUBAGENTS.md`. D5b: 신규 `frontend/app/SubagentsStatus.tsx`, `frontend/app/featureTabs.ts`에 항목 하나, 필요하면 `page.tsx`의 마운트 한 줄. **D4b-hardening의 브라우저 파일(`app/services/browser_playwright.py`·`browser_session.py`·`browser_proxy.py`·`vault.py`, `docs/BROWSER_AUTOMATION_VAULT.md`)은 건드리지 않는다.** `push*`·Bearer·orchestrator 관련 파일도 건드리지 않는다.
+- **분할:** **D5a 백엔드**(플래그·도구·한도·보안·감사·상태 엔드포인트·준비 점검·테스트·문서) → **D5b 숨김 UI**(D5a 병합 뒤). 각각 별도 브랜치·PR.
+- **운영에서 켜는 것은 사용자 결정.** 선행 조건: **LL-26 EVO-X2 속도 개선을 먼저 끝내고**, llama-server의 병렬 슬롯(`--parallel`)을 올릴지 검토한다. 슬롯이 1이면 서브에이전트와 부모 턴이 같은 서버에서 줄을 서므로 동시 실행 1이 기본이다. 모델 서버·launchd 설정은 개발 AI가 바꾸지 않는다.
+- **진행 현황 규칙:** 「D5-subagents」 행 + 「P2-7」 행의 남은 것.
+
 ### 개발 AI에게 붙여넣을 지시문
 
 > 병렬 트랙 D1–D4를 진행해. `docs/ROADMAP_FOR_CUE.md`의 「다음 작업 (개발 AI 지시서) — 병렬 트랙 세트 (D1–D4)」 절(배경·공통 규칙·파일 소유 지도·조율 규칙·트랙 명세)을 끝까지 읽고 최신 origin/main(271b73a 이후)에서 시작해. 트랙마다 따로 브랜치·PR 하나씩 만들고(D3는 백엔드/프런트 PR 둘도 가능) 병합 직전 rebase해 CI가 초록(백엔드 REQUIRE_SQLITE_VEC=1 strict, xfail 0, ruff, 프런트 typecheck/build/테스트)일 때만 병합해. 진행 현황 표에서는 자기 D 행(과 명시된 기존 행)만 고쳐. D1 푸시 실사용(PUSH_TTL_SECONDS, 시험 알림 API·버튼, 승인 대기·작업 종료 이벤트 알림은 PUSH_EVENTS_ENABLED 기본 off, 페이로드는 제목/일반 문구만), D2 Bearer 끄기 준비(auth.bearer_used 감사는 기본 off, 읽기 전용 사용량 리포트, 스모크 스크립트 쿠키+CSRF 이전, 끄기 절차 문서; AUTH_ALLOW_BEARER 기본값은 바꾸지 마; Cue의 W7-shared-split보다 먼저 병합), D3 모의 오케스트레이터 제거(OpenAPI 스냅샷은 의도된 제거 목록 방식으로; 프런트 PR은 PR #88 병합 뒤), D4 실브라우저 스모크 키트(scripts/와 런북만, 앱 코드·CI 변경 없음).
@@ -452,6 +491,12 @@ Cue 트랙이 아닌 병합: [PR #93](https://github.com/people2management-creat
 > 보고: 모든 트랙이 끝나면 PR 번호(트랙별), 병합 순서, 최종 main 커밋 해시, 건너뛰거나 막힌 트랙과 이유, 사용자가 할 일(배포·켜기·실기기 확인·launchd)을 정리해서 보고해.
 
 ---
+
+### 개발 AI에게 붙여넣을 지시문 (D5-subagents, 2026-12-09)
+
+> D5-subagents(실제 서브에이전트, 기본 off)를 진행해. `docs/ROADMAP_FOR_CUE.md`의 「다음 작업 (개발 AI 지시서) — 병렬 트랙 세트 (D1–D5)」 절의 「Track D5-subagents」와 공통 규칙·파일 소유 지도를 끝까지 읽고 최신 origin/main(43bfdbd 이후)에서 시작해. 시작 조건: Cue의 W7-shared-split이 병합된 뒤에만 시작해. 아직 열려 있거나 병합 전이면 시작하지 말고 보고해. D5a 백엔드 PR(SUBAGENTS_ENABLED 기본 0, delegate_task 도구, 독립 컨텍스트·범위 도구 허용 목록·요약 반환, 기존 에이전트 루프·도구 레지스트리 재사용, 동시 실행 1·깊이 1·턴당 3개·단계/토큰/시간 상한·턴 예산·취소 전파, 같은 승인 게이트·TOOL_GUARD·비신뢰 감싸기, 허용 목록 부분집합, 감사 subagent.spawned/finished 메타데이터만, 결과 비신뢰 처리, 읽기 전용 상태 엔드포인트는 off면 404, 준비 점검에 비활성 한 줄) → D5b 숨김 UI PR(D5a 병합 뒤)로 나눠. 각 PR은 병합 직전 rebase해 CI가 초록(백엔드 REQUIRE_SQLITE_VEC=1 strict, xfail 0, ruff, 프런트 typecheck/build/테스트)일 때만 병합해. 진행 현황 표에서는 자기 D5 행(과 P2-7 행의 남은 것)만 고쳐.
+> 규칙: 운영 서버·운영 체크아웃·.env·.env.local·AGENT_MODE·모델·사이드카·판단 모델·리랭커·Colima·Docker 설정은 건드리지 마. docker pull/docker run 금지. SUBAGENTS_ENABLED를 포함한 새 기능은 기본 off이고 새 환경 변수는 backend/.env.example과 README에 적어(test_env_docs.py가 검사). 테스트는 가짜 LLM만 쓰고 실제 모델 서버를 호출하지 마. off일 때 완전히 없는지와 OpenAPI 스냅샷, 한도 강제, 서브에이전트 안 승인 발생, 시간 초과·취소 정리, 깊이 상한을 테스트해. 마이그레이션은 쓰지 마(피할 수 없으면 0025 또는 다음 빈 번호와 이유를 PR 본문 첫 줄에). D4b-hardening의 브라우저 파일(browser_playwright.py·browser_session.py·browser_proxy.py·vault.py)과 push·Bearer 관련 파일은 건드리지 마. Cue의 W7-shared-split 파일(shared.py 분해·import *·ruff.toml)도 건드리지 마. 비밀·개인 경로·사설 호스트 이름은 코드·로그·문서·PR 본문에 쓰지 마(주소는 `<EVO-X2 tailnet 주소>` 같은 자리표시). 운영에서 켜는 것은 사용자 결정이고, 켜기 전 선행 조건은 LL-26 EVO-X2 속도 개선과 llama-server 병렬 슬롯 검토야.
+> 보고: PR 번호(D5a·D5b별), 병합 순서, 최종 main 커밋 해시, 건너뛰거나 막힌 부분과 이유, 사용자가 할 일(배포·켜기 판단·선행 조건 확인)을 정리해서 보고해.
 
 ## 다음 작업 (Cue 지시서) — 병렬 작업 계획 (웨이브 6) — **완료 기록**
 
