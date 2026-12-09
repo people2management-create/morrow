@@ -18,6 +18,7 @@ from app.deps import current_user, owned_conversation
 from app.services.agent_loop import run_agent_loop
 from app.services.conversation_summary import load_context_summary, prepare_budgeted_context
 from app.services.llm import call_model, stream_model
+from app.services import vision
 from app.services.memory_search import record_memory_usage, recent_active_memories, search_memories
 from app.services.rag import search_documents
 from app.services.search import is_search_request, search_web
@@ -31,7 +32,7 @@ router = APIRouter()
 logger = logging.getLogger("morrow.chat")
 
 
-def _document_prompt_items(query: str, docs: list[sqlite3.Row], user_id: str, *, include_text: bool) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+def _document_prompt_items(query: str, docs: list[sqlite3.Row], user_id: str, *, include_text: bool) -> tuple[list[dict[str, Any]], list[Path], list[dict[str, Any]], list[str]]:
     items: list[dict[str, Any]] = []
     image_paths: list[Path] = []
     hits: list[dict[str, Any]] = []
@@ -68,7 +69,10 @@ def _document_prompt_items(query: str, docs: list[sqlite3.Row], user_id: str, *,
             })
         if not doc_hits:
             items.append({"source": None, "content": f"[{doc['file_name']}] 긴 문서에서 일치하는 색인 청크를 찾지 못했습니다. 문서를 재색인하거나 다른 검색어를 시도하세요."})
-    return items, image_paths, hits
+    selected_images, image_notices = vision.select_chat_images(image_paths)
+    for notice in image_notices:
+        items.append({"source": None, "content": notice})
+    return items, selected_images, hits, image_notices
 
 
 def _source_context(source: dict[str, Any]) -> str:
@@ -189,7 +193,7 @@ def prepare_chat(payload: ChatInput, user: dict[str, Any], *, legacy_search: boo
 
     search_results = search_web(extract_query(payload.content)) if legacy_search and is_search_request(payload.content) else []
     web_sources = [{"kind": "web", **result} for result in search_results]
-    doc_items, image_paths, document_hits = _document_prompt_items(payload.content, docs, str(user["id"]), include_text=legacy_search)
+    doc_items, image_paths, document_hits, image_notices = _document_prompt_items(payload.content, docs, str(user["id"]), include_text=legacy_search)
     doc_sources = [item["source"] for item in doc_items if item.get("source")]
     sources = [*web_sources, *doc_sources]
     for index, source in enumerate(sources, 1):
@@ -238,6 +242,7 @@ def prepare_chat(payload: ChatInput, user: dict[str, Any], *, legacy_search: boo
         )
     return {
         "conversation_id": conversation_id, "sources": sources, "docs": docs, "image_paths": image_paths,
+        "vision_notices": image_notices,
         "search_results": search_results, "document_hits": document_hits, "document_items": doc_items,
         "memory_context": memory_context, "topic_context": topic_context, "memory_ids": memory_ids,
         "raw_content": payload.content,
@@ -250,11 +255,12 @@ def prepare_legacy_fallback(ctx: dict[str, Any], payload: ChatInput) -> None:
     """Add legacy web and document context only when native tools fall back."""
     results = search_web(extract_query(payload.content)) if is_search_request(payload.content) else []
     web_sources = [{"kind": "web", **row} for row in results]
-    doc_items, image_paths, doc_hits = _document_prompt_items(payload.content, ctx["docs"], ctx["user_id"], include_text=True)
+    doc_items, image_paths, doc_hits, image_notices = _document_prompt_items(payload.content, ctx["docs"], ctx["user_id"], include_text=True)
     doc_sources = [item["source"] for item in doc_items if item.get("source")]
     ctx["search_results"] = results
     ctx["document_hits"] = doc_hits
     ctx["image_paths"] = image_paths
+    ctx["vision_notices"] = image_notices
     ctx["sources"] = [*web_sources, *doc_sources]
     for index, source in enumerate(ctx["sources"], 1):
         source["index"] = index
@@ -393,9 +399,12 @@ def send_chat(payload: ChatInput, user: dict[str, Any] = Depends(current_user)) 
         result = _agent_result(generated)
         if result is not None:
             sources = _merged_sources(ctx["sources"], result.get("sources", []))
-            return save_chat_answer(ctx["conversation_id"], user, result["answer"], sources, ctx["docs"], tool_events=result.get("tool_events", []), tool_records=result.get("tool_records", []), memory_ids=ctx["memory_ids"], user_message=ctx["raw_content"], source_message_id=ctx["source_message_id"])
+            answer = vision.append_notice(result["answer"], vision.notice_text(ctx.get("vision_notices", [])))
+            return save_chat_answer(ctx["conversation_id"], user, answer, sources, ctx["docs"], tool_events=result.get("tool_events", []), tool_records=result.get("tool_records", []), memory_ids=ctx["memory_ids"], user_message=ctx["raw_content"], source_message_id=ctx["source_message_id"])
         prepare_legacy_fallback(ctx, payload)
-    answer = call_model(ctx["messages"], ctx["image_paths"]) or fallback_answer(ctx["search_results"], ctx["docs"], ctx["image_paths"], ctx["document_hits"])
+    answer, image_retried = vision.call_model_with_fallback(ctx["messages"], ctx["image_paths"], model_call=call_model)
+    answer = answer or fallback_answer(ctx["search_results"], ctx["docs"], ctx["image_paths"], ctx["document_hits"])
+    answer = vision.append_notice(answer, vision.notice_text(ctx.get("vision_notices", []), retried_without_images=image_retried))
     return save_chat_answer(ctx["conversation_id"], user, answer, ctx["sources"], ctx["docs"], memory_ids=ctx["memory_ids"], user_message=ctx["raw_content"], source_message_id=ctx["source_message_id"])
 
 
@@ -409,6 +418,7 @@ def stream_chat(payload: ChatInput, user: dict[str, Any] = Depends(current_user)
         tool_events: list[dict[str, Any]] = []
         tool_records: list[dict[str, Any]] = []
         sources = list(ctx["sources"])
+        image_retried = False
         yield sse("meta", {
             "conversation_id": ctx["conversation_id"],
             "sources": sources,
@@ -450,12 +460,16 @@ def stream_chat(payload: ChatInput, user: dict[str, Any] = Depends(current_user)
                     prepare_legacy_fallback(ctx, payload)
                     sources = list(ctx["sources"])
                     streamer = getattr(sys.modules.get("main"), "stream_model", stream_model)
-                    for delta in streamer(ctx["messages"], ctx["image_paths"]):
+                    vision_stream = vision.stream_model_with_fallback(ctx["messages"], ctx["image_paths"], stream_fn=streamer)
+                    for delta in vision_stream:
                         parts.append(delta); yield sse("delta", {"text": delta})
+                    image_retried = vision_stream.retried_without_images
             else:
                 streamer = getattr(sys.modules.get("main"), "stream_model", stream_model)
-                for delta in streamer(ctx["messages"], ctx["image_paths"]):
+                vision_stream = vision.stream_model_with_fallback(ctx["messages"], ctx["image_paths"], stream_fn=streamer)
+                for delta in vision_stream:
                     parts.append(delta); yield sse("delta", {"text": delta})
+                image_retried = vision_stream.retried_without_images
         except GeneratorExit:
             if parts or tool_records:
                 answer = "".join(parts)
@@ -472,6 +486,10 @@ def stream_chat(payload: ChatInput, user: dict[str, Any] = Depends(current_user)
         answer = "".join(parts)
         if not answer:
             answer = fallback_answer(ctx["search_results"], ctx["docs"], ctx["image_paths"], ctx["document_hits"]); yield sse("delta", {"text": answer})
+        notice = vision.notice_text(ctx.get("vision_notices", []), retried_without_images=image_retried)
+        if notice:
+            answer = vision.append_notice(answer, notice)
+            yield sse("delta", {"text": f"\n\n{notice}"})
         yield sse("done", save_chat_answer(ctx["conversation_id"], user, answer, sources, ctx["docs"], tool_events=tool_events, tool_records=tool_records, memory_ids=ctx["memory_ids"], user_message=ctx["raw_content"], source_message_id=ctx["source_message_id"]))
 
     return StreamingResponse(events(), media_type="text/event-stream", headers=SSE_HEADERS)

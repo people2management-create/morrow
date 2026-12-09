@@ -1,5 +1,6 @@
 """Runtime configuration for the backend package."""
 
+import importlib.util
 import logging
 import math
 import os
@@ -1024,3 +1025,50 @@ def subagents_turn_budget_seconds() -> float:
 
 def subagents_summary_max_chars() -> int:
     return _bounded_int("SUBAGENTS_SUMMARY_MAX_CHARS", 4000, 100, 100_000)
+
+# --- Track D7-vision (opt-in image input and scanned-PDF OCR) ---
+def model_supports_vision() -> bool:
+    return os.getenv("MODEL_SUPPORTS_VISION", "0").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def vision_max_images() -> int:
+    return _bounded_int("VISION_MAX_IMAGES", 4, 1, 8)
+
+
+def vision_max_image_bytes() -> int:
+    return _bounded_int("VISION_MAX_IMAGE_BYTES", 5 * 1024 * 1024, 1024, 20 * 1024 * 1024)
+
+
+def doc_vision_ocr_enabled() -> bool:
+    return os.getenv("DOC_VISION_OCR_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def doc_vision_max_pages() -> int:
+    return _bounded_int("DOC_VISION_MAX_PAGES", 20, 1, 100)
+
+
+def doc_vision_max_pdf_bytes() -> int:
+    return _bounded_int("DOC_VISION_MAX_PDF_BYTES", 20 * 1024 * 1024, 1024, 100 * 1024 * 1024)
+
+
+def doc_vision_page_timeout_seconds() -> float:
+    return _bounded_float("DOC_VISION_PAGE_TIMEOUT_SECONDS", 60.0, 1.0, 300.0)
+
+
+def vision_readiness() -> tuple[str, str]:
+    """Return content-free readiness without probing a model server."""
+    supports_vision = model_supports_vision()
+    ocr_enabled = doc_vision_ocr_enabled()
+    if ocr_enabled and not supports_vision:
+        return "WARN", "DOC_VISION_OCR_ENABLED=1에는 MODEL_SUPPORTS_VISION=1이 필요합니다"
+    if not supports_vision:
+        return "PASS", "비전 입력 및 스캔 PDF OCR 비활성"
+    if not ocr_enabled:
+        return "PASS", "비전 입력 활성, 스캔 PDF OCR 비활성"
+    renderer_ready = (
+        importlib.util.find_spec("pypdfium2") is not None
+        and importlib.util.find_spec("PIL") is not None
+    )
+    if not renderer_ready:
+        return "WARN", "PDF 렌더러(pypdfium2 및 Pillow)를 찾지 못해 스캔 PDF OCR을 사용할 수 없습니다"
+    return "PASS", "비전 입력 및 스캔 PDF OCR 활성 설정 확인 (모델 서버는 별도 확인)"

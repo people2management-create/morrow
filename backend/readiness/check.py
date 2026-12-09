@@ -227,6 +227,7 @@ def _wave7_flag_checks(raw_mode: str) -> list[Check]:
         checks.append(Check("TOOL_GUARD_MODE", "WARN", "block 모드 — 근거 리포트 확인"))
     else:
         checks.append(Check("TOOL_GUARD_MODE", "PASS", "block 모드가 아님"))
+    checks.append(Check("vision", *config.vision_readiness()))
     return checks
 
 

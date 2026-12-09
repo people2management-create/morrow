@@ -543,6 +543,18 @@ sqlite3 data/backups/agent.manual-<시각>.sqlite3 "PRAGMA integrity_check;"
 | `SYSTEM_PROMPT_INCLUDE_DATE` / `APP_TIMEZONE` | `0` / `Asia/Seoul` | `1`이면 채팅 시스템 프롬프트 맨 앞에 `현재 시각: 2026-12-09(수) 14:05 KST(Asia/Seoul)` 한 줄을 넣습니다(`current_time` 도구도 같은 시간대 사용). 잘못된 시간대는 `Asia/Seoul`. 자세한 내용은 [docs/MODEL_ROLES.md](docs/MODEL_ROLES.md). |
 | `SUBAGENTS_ENABLED` | `0` | 실제 서브에이전트(`delegate_task`). `1`이면 도구와 `GET /api/subagents/status`가 열리고(도구 실행에는 `AGENT_MODE=auto` 필요), `0`이면 도구 미등록·상태 엔드포인트 404·UI 숨김·준비 점검 「비활성」입니다. 한도는 `SUBAGENTS_MAX_CONCURRENCY`(1)·`SUBAGENTS_MAX_PER_TURN`(3)·`SUBAGENTS_MAX_STEPS`(4, `AGENT_MAX_STEPS` 이하로 제한)·`SUBAGENTS_MAX_TOKENS`(4000, 사용량 보고 시)·`SUBAGENTS_TIMEOUT_SECONDS`(120, `AGENT_TOOL_TIMEOUT`-2 이하로 제한)·`SUBAGENTS_TURN_BUDGET_SECONDS`(300)·`SUBAGENTS_SUMMARY_MAX_CHARS`(4000). 깊이는 1로 고정입니다. [docs/SUBAGENTS.md](docs/SUBAGENTS.md) |
 
+### D7-vision — 비전 입력·스캔 PDF OCR (기본 off)
+
+| 변수 | 기본값 | 설명 |
+|---|---|---|
+| `MODEL_SUPPORTS_VISION` | `0` | `1`일 때 채팅 이미지 제한·비전 요청의 이미지 없는 재시도를 사용합니다. `0`이면 기존 이미지 전달 동작을 그대로 둡니다. |
+| `VISION_MAX_IMAGES` / `VISION_MAX_IMAGE_BYTES` | `4` / `5242880` | 이미지 장수(1–8, 전송 계층 상한 4장)와 파일별 크기(기본 5 MiB, 최대 20 MiB) 제한. |
+| `DOC_VISION_OCR_ENABLED` | `0` | `1`이면 `MODEL_SUPPORTS_VISION=1`일 때만 텍스트가 없거나 짧은 PDF 페이지를 렌더링해 OCR합니다. |
+| `DOC_VISION_MAX_PAGES` / `DOC_VISION_MAX_PDF_BYTES` | `20` / `20971520` | OCR 처리 페이지 수(1–100)와 PDF 크기(기본 20 MiB, 최대 100 MiB) 제한. |
+| `DOC_VISION_PAGE_TIMEOUT_SECONDS` | `60` | OCR 페이지별 요청 제한 시간(1–300초). OCR 텍스트는 비신뢰 입력으로 감싸 기존 문서 색인에 전달합니다. |
+
+PDF 렌더링에는 `pypdfium2`와 Pillow가 필요합니다. 렌더러가 없으면 OCR은 실행되지 않고 준비 점검에 안내됩니다. 모델 서버의 비전 기능 준비와 두 플래그를 켜는 일은 운영자가 결정합니다.
+
 프런트 환경 변수 `NEXT_PUBLIC_API_URL`·`API_PROXY_TARGET`은 위 「데이터 · CORS · 프런트」 표를 봅니다. `NEXT_PUBLIC_PWA_ENABLED`(기본 off, `1`일 때만 서비스 워커·푸시 구독 UI)는 빌드 시점에 고정됩니다.
 
 
