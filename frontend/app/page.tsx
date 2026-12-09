@@ -13,6 +13,7 @@ import TopicsPanel from "./TopicsPanel";
 import MetricsPanel from "./MetricsPanel";
 import ChannelsSettings from "./ChannelsSettings";
 import CalendarPanel from "./CalendarPanel";
+import SubagentsStatus from "./SubagentsStatus";
 import { FEATURE_TABS, clearFeatureTabAvailabilityCache, useFeatureTabAvailability } from "./featureTabs";
 import {
   api, fetchImage, streamApi, Approval, AuditItem, CalendarEvent, ClearEvent, Conversation, ConversationSearchResult, DocumentItem, formatBytes,
@@ -21,7 +22,7 @@ import {
 import { clearLegacySessionToken } from "@/lib/legacy-session";
 import MarkdownMessage from "@/lib/MarkdownMessage.mjs";
 
-type View = "chat" | "memory" | "calendar" | "code" | "images" | "schedules" | "settings" | "tasks" | "topics" | "metrics" | "channels";
+type View = "chat" | "memory" | "calendar" | "code" | "images" | "schedules" | "settings" | "tasks" | "topics" | "metrics" | "channels" | "subagents";
 
 function Icon({ name }: { name: string }) {
   const icons: Record<string, LucideIcon> = {
@@ -704,6 +705,7 @@ export default function Home() {
         {view === "topics" && featureTabAvailability.topics && <TopicsPanel />}
         {view === "metrics" && featureTabAvailability.metrics && <MetricsPanel role={user.role ?? "admin"} />}
         {view === "channels" && featureTabAvailability.channels && <ChannelsSettings />}
+        {view === "subagents" && featureTabAvailability.subagents && <SubagentsStatus />}
       </div>
       <nav className="mobile-tab-bar" aria-label="빠른 메뉴">
         {mobileTabs.map(item => <button type="button" key={item.id} className={`mobile-tab ${view === item.id ? "active" : ""}`} onClick={() => { setView(item.id); setMobileMenu(false); }}><Icon name={item.icon} /><span>{item.label}</span></button>)}
