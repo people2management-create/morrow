@@ -10,7 +10,50 @@ import httpx
 from cryptography.fernet import Fernet, InvalidToken
 from fastapi import HTTPException
 
+from app import config
 from app.database import get_db
+
+
+# --- gmail (D8): read-only scope only ---------------------------------------
+GOOGLE_CALENDAR_SCOPES: tuple[str, ...] = ("https://www.googleapis.com/auth/calendar.events.owned",)
+GOOGLE_GMAIL_READONLY_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
+
+
+def requested_google_scopes() -> list[str]:
+    """Scopes asked of Google: calendar always, Gmail read-only only when opted in."""
+    scopes = list(GOOGLE_CALENDAR_SCOPES)
+    if config.google_scopes_gmail():
+        scopes.append(GOOGLE_GMAIL_READONLY_SCOPE)
+    return scopes
+
+
+def granted_google_scopes(tokens: dict[str, Any] | None, scopes_json: str | None) -> set[str]:
+    """Scopes a stored grant actually carries.
+
+    The token response ``scope`` field is authoritative when present; the
+    ``integrations.scopes_json`` record is the fallback for older or refreshed
+    grants that do not repeat it. Unknown means not granted, so a connection
+    made before Gmail was enabled has to be reconnected.
+    """
+    granted: set[str] = set()
+    if isinstance(tokens, dict):
+        raw = tokens.get("scope")
+        if isinstance(raw, str):
+            granted.update(part for part in raw.split() if part)
+        elif isinstance(raw, (list, tuple)):
+            granted.update(str(part) for part in raw if part)
+    if scopes_json:
+        try:
+            recorded = json.loads(scopes_json)
+        except (TypeError, ValueError):
+            recorded = []
+        if isinstance(recorded, list):
+            granted.update(str(part) for part in recorded if part)
+    return granted
+
+
+def google_gmail_scope_granted(tokens: dict[str, Any] | None, scopes_json: str | None) -> bool:
+    return GOOGLE_GMAIL_READONLY_SCOPE in granted_google_scopes(tokens, scopes_json)
 
 
 def google_config_missing() -> list[str]:

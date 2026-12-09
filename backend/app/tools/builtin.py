@@ -813,6 +813,10 @@ def build_registry(user_id: str | None = None) -> ToolRegistry:
         from app.tools.mcp_tools import build_mcp_tools
         for tool in build_mcp_tools(user_id):
             registry.register(tool)
+    # Gmail read-only tools are opt-in (D8); with the flag off the tool list is unchanged.
+    if config.google_scopes_gmail():
+        from app.tools.gmail_tools import register_gmail_tools
+        register_gmail_tools(registry)
     # Browser tools append last so existing tool order stays stable; they are opt-in.
     from app.tools.browser_tools import register_browser_tools
     register_browser_tools(registry)

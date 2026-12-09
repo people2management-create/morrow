@@ -14,6 +14,8 @@ _TOOL_SOURCE_KINDS = {
     "read_document": "document",
     "search_documents": "document",
     "calendar_list_events": "calendar",
+    "search_gmail": "email",
+    "read_gmail_message": "email",
     "search_conversations": "conversation",
     "browser_open": "browser",
     "browser_snapshot": "browser",
@@ -90,7 +92,7 @@ def _safe_source(source: str) -> str:
     if not isinstance(source, str) or len(source) > 512:
         return "external"
     candidate = source.strip()
-    if candidate in {"conversation", "calendar", "subagent"}:
+    if candidate in {"conversation", "calendar", "email", "subagent"}:
         return candidate
     if candidate.startswith("web:"):
         host = candidate[4:].strip().lower().rstrip(".")

@@ -542,6 +542,7 @@ sqlite3 data/backups/agent.manual-<시각>.sqlite3 "PRAGMA integrity_check;"
 | `VERIFIER_TIMEOUT_SECONDS` | `3` | 검증 한 건의 시간 상한(0.5–60초). 범위 밖·숫자가 아니면 3을 씁니다. 예전 `verifier.py`의 하드코딩 3초를 대체합니다. |
 | `SYSTEM_PROMPT_INCLUDE_DATE` / `APP_TIMEZONE` | `0` / `Asia/Seoul` | `1`이면 채팅 시스템 프롬프트 맨 앞에 `현재 시각: 2026-12-09(수) 14:05 KST(Asia/Seoul)` 한 줄을 넣습니다(`current_time` 도구도 같은 시간대 사용). 잘못된 시간대는 `Asia/Seoul`. 자세한 내용은 [docs/MODEL_ROLES.md](docs/MODEL_ROLES.md). |
 | `SUBAGENTS_ENABLED` | `0` | 실제 서브에이전트(`delegate_task`). `1`이면 도구와 `GET /api/subagents/status`가 열리고(도구 실행에는 `AGENT_MODE=auto` 필요), `0`이면 도구 미등록·상태 엔드포인트 404·UI 숨김·준비 점검 「비활성」입니다. 한도는 `SUBAGENTS_MAX_CONCURRENCY`(1)·`SUBAGENTS_MAX_PER_TURN`(3)·`SUBAGENTS_MAX_STEPS`(4, `AGENT_MAX_STEPS` 이하로 제한)·`SUBAGENTS_MAX_TOKENS`(4000, 사용량 보고 시)·`SUBAGENTS_TIMEOUT_SECONDS`(120, `AGENT_TOOL_TIMEOUT`-2 이하로 제한)·`SUBAGENTS_TURN_BUDGET_SECONDS`(300)·`SUBAGENTS_SUMMARY_MAX_CHARS`(4000). 깊이는 1로 고정입니다. [docs/SUBAGENTS.md](docs/SUBAGENTS.md) |
+| `GOOGLE_SCOPES_GMAIL` / `GMAIL_MAX_BODY_CHARS` / `GMAIL_MAX_RESULTS` | `0` / `20000` / `10` | D8-gmail-read: `1`일 때만 Google 연결에 `gmail.readonly` **하나**를 더하고 `search_gmail`·`read_gmail_message`(읽기 전용)를 등록합니다. 기존 연결 사용자는 범위 동의를 위해 **다시 연결**해야 합니다. 본문 상한(500–100000자), 검색 결과 기본/상한(1–25, 도구는 요청당 최대 10). 보내기·수정·삭제 기능은 없고 메일 내용은 모두 비신뢰 감싸기로 전달됩니다. 절차·되돌리기는 [docs/GMAIL_READONLY.md](docs/GMAIL_READONLY.md). |
 
 ### D7-vision — 비전 입력·스캔 PDF OCR (기본 off)
 
