@@ -21,6 +21,7 @@ import {
 } from "@/lib/api";
 import { clearLegacySessionToken } from "@/lib/legacy-session";
 import MarkdownMessage from "@/lib/MarkdownMessage.mjs";
+import VoiceInput from "./VoiceInput";
 
 type View = "chat" | "memory" | "calendar" | "code" | "images" | "schedules" | "settings" | "tasks" | "topics" | "metrics" | "channels" | "subagents";
 
@@ -653,6 +654,7 @@ export default function Home() {
           <div className="composer-wrap"><div className="composer-hint"><span className="hint-dot" /> 외부 작업은 미리 확인하고 승인한 뒤에만 실행돼요.</div><form className="composer" onSubmit={sendMessage}>
             {selectedDocs.length > 0 && <div className="selected-files">{documents.filter(doc => selectedDocs.includes(doc.id)).map(doc => <span className="file-chip" key={doc.id}><span className="file-chip-dot" />{doc.file_name}<button type="button" onClick={() => setSelectedDocs(prev => prev.filter(id => id !== doc.id))} aria-label="첨부 해제"><Icon name="close" /></button></span>)}</div>}
             <textarea value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendMessage(); } }} placeholder="무엇이든 물어보세요…" rows={2} aria-label="메시지 입력" />
+            <VoiceInput onTranscription={text => setDraft(text)} textToRead={messages.filter(message => message.role === "assistant" && message.status !== "streaming").at(-1)?.content || ""} />
             <div className="composer-actions"><div className="compose-tools"><button type="button" className="tool-button" onClick={() => fileInput.current?.click()} title="파일 첨부"><Icon name="clip" /><span>파일 첨부</span></button><span className="composer-separator" /><span className="compose-note">Shift + Enter로 줄 바꿈</span></div><button className="send-button" disabled={!draft.trim() || sending} aria-label="메시지 보내기"><Icon name="send" /></button></div>
           </form><input ref={fileInput} className="hidden-input" type="file" multiple accept=".pdf,.txt,.md,.csv,.json,.docx,.png,.jpg,.jpeg,.webp,.gif" onChange={e => void uploadFiles(e.target.files)} /><div className="composer-disclaimer">AI 응답은 부정확할 수 있습니다. 중요한 내용은 출처를 확인해 주세요.</div></div>
         </section>}

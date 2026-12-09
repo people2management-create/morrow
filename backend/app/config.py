@@ -1091,3 +1091,56 @@ def gmail_max_body_chars() -> int:
 def gmail_max_results() -> int:
     """Default and ceiling for one search; the tool allows at most ten per request."""
     return _bounded_int("GMAIL_MAX_RESULTS", 10, 1, 25)
+
+
+# --- Track D9-voice (off by default) ---
+def voice_enabled() -> bool:
+    return os.getenv("VOICE_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def voice_max_upload_bytes() -> int:
+    return _bounded_int("VOICE_MAX_UPLOAD_BYTES", 10 * 1024 * 1024, 1024, 100 * 1024 * 1024)
+
+
+def voice_max_audio_seconds() -> int:
+    return _bounded_int("VOICE_MAX_AUDIO_SECONDS", 120, 1, 600)
+
+
+def stt_api_base() -> str | None:
+    value = os.getenv("STT_API_BASE", "").strip()
+    return value.rstrip("/") or None
+
+
+def stt_model() -> str:
+    return os.getenv("STT_MODEL", "whisper-1").strip() or "whisper-1"
+
+
+def stt_api_key() -> str | None:
+    value = os.getenv("STT_API_KEY", "").strip()
+    return value or None
+
+
+def stt_timeout_seconds() -> float:
+    return _bounded_float("STT_TIMEOUT_SECONDS", 60.0, 1.0, 300.0)
+
+
+def tts_api_base() -> str | None:
+    value = os.getenv("TTS_API_BASE", "").strip()
+    return value.rstrip("/") or None
+
+
+def tts_model() -> str:
+    return os.getenv("TTS_MODEL", "tts-1").strip() or "tts-1"
+
+
+def tts_voice() -> str:
+    return os.getenv("TTS_VOICE", "alloy").strip() or "alloy"
+
+
+def tts_api_key() -> str | None:
+    value = os.getenv("TTS_API_KEY", "").strip()
+    return value or None
+
+
+def tts_max_chars() -> int:
+    return _bounded_int("TTS_MAX_CHARS", 1000, 1, 10000)

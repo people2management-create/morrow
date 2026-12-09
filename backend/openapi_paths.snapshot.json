@@ -297,5 +297,14 @@
   ],
   "/api/vault/status": [
     "get"
+  ],
+  "/api/voice/speak": [
+    "post"
+  ],
+  "/api/voice/status": [
+    "get"
+  ],
+  "/api/voice/transcribe": [
+    "post"
   ]
 }

@@ -576,3 +576,18 @@ PDF 렌더링에는 `pypdfium2`와 Pillow가 필요합니다. 렌더러가 없�
 | `CHANNEL_PAIRING_CODE_TTL_SECONDS` | `600` | 페어링 코드 유효 시간(60–3600초). |
 | `CHANNEL_RATE_LIMIT_PER_MINUTE` | `10` | 연결된 사용자별 메시지 제한(분당 1–60건). |
 | `APP_PUBLIC_URL` | (없음) | 승인 링크를 위한 공개 웹 앱 기본 주소. 설정되지 않으면 승인 화면 링크를 만들 수 없습니다. |
+
+
+#### Track D9-voice: 푸시투토크 음성 입력·답변 읽어 주기 (기본 off)
+
+`VOICE_ENABLED=1`일 때만 로그인·CSRF 보호 음성 API와 음성 컨트롤을 사용할 수 있습니다. 프런트는 페이지당 한 번 `/api/voice/status`를 확인하며, 404나 오류이면 조용히 숨고 추가 음성 API를 호출하지 않습니다. `POST /api/voice/transcribe`는 OpenAI 호환 STT로 음성을 보내 전사 결과를 입력 초안에 채우며 **자동 전송하지 않습니다**. `POST /api/voice/speak`는 마지막 assistant 답변을 OpenAI 호환 TTS로 읽습니다. 오디오와 전사 텍스트는 저장하거나 기록하지 않습니다. STT/TTS 서버 준비와 기능 활성화는 운영자가 결정합니다. 한국어 STT는 사용자가 준비한 Qwen3-ASR 호환 서버(`<맥미니 STT 서버 주소>`), TTS 후보는 Supertonic-3입니다. 상세한 흐름과 개인정보 안내는 [docs/VOICE.md](docs/VOICE.md)를 참고하세요.
+
+| 변수 | 기본값 | 설명 |
+|---|---:|---|
+| `VOICE_ENABLED` | `0` | 전체 음성 기능 스위치. 비활성일 때 `/api/voice/*`는 404이고 컨트롤은 숨습니다. |
+| `STT_API_BASE` / `STT_MODEL` / `STT_API_KEY` | 없음 / `whisper-1` / 없음 | OpenAI 호환 `/audio/transcriptions`의 API 루트, 모델, 선택 API 키. 키는 서버 환경에만 둡니다. |
+| `STT_TIMEOUT_SECONDS` | `60` | STT 요청 제한(1–300초). |
+| `TTS_API_BASE` / `TTS_MODEL` / `TTS_VOICE` / `TTS_API_KEY` | 없음 / `tts-1` / `alloy` / 없음 | OpenAI 호환 `/audio/speech`의 API 루트, 모델·음성, 선택 API 키. |
+| `TTS_MAX_CHARS` | `1000` | TTS 요청 글자 상한(1–10000). |
+| `VOICE_MAX_UPLOAD_BYTES` | `10485760` | 오디오 파일 최대 바이트(10 MiB 기본값). |
+| `VOICE_MAX_AUDIO_SECONDS` | `120` | 컨테이너 메타데이터 또는 WebM Opus 블록 타임코드로 검증하는 최대 오디오 길이(초). |
