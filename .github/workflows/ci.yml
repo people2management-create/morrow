@@ -50,6 +50,9 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
         working-directory: frontend
+      - name: Test system health status
+        run: npm run test:system-health
+        working-directory: frontend
       - name: Test Markdown rendering
         run: npm run test:markdown-rendering
         working-directory: frontend
