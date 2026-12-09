@@ -1,8 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, ArrowUp, Brain, CalendarDays, Check, Code2, Image, LockKeyhole, MessageSquareText, Paperclip, Plus, Search, Settings2, Sparkles, X, type LucideIcon } from "lucide-react";
-import AgentWorkspace from "./AgentWorkspace";
+import { ArrowRight, ArrowUp, Brain, CalendarDays, Check, Code2, Image, LockKeyhole, MessageSquareText, Paperclip, Plus, Search, Settings2, X, type LucideIcon } from "lucide-react";
 import PwaRegister from "./PwaRegister";
 import SandboxApprovalPreview from "./SandboxApprovalPreview";
 import ContextCompaction from "./ContextCompaction";
@@ -15,19 +14,19 @@ import MetricsPanel from "./MetricsPanel";
 import { FEATURE_TABS, clearFeatureTabAvailabilityCache, useFeatureTabAvailability } from "./featureTabs";
 import {
   api, fetchImage, streamApi, Approval, AuditItem, CalendarEvent, ClearEvent, Conversation, ConversationSearchResult, DocumentItem, formatBytes,
-  formatDate, GeneratedImage, ImageModelInfo, ImageModelList, imageModelLabel, IMAGE_MODEL_STORAGE_KEY, Integration, Memory, Message, OrchestratorAgentId, OrchestratorRun, User,
+  formatDate, GeneratedImage, ImageModelInfo, ImageModelList, imageModelLabel, IMAGE_MODEL_STORAGE_KEY, Integration, Memory, Message, User,
 } from "@/lib/api";
 import { clearLegacySessionToken } from "@/lib/legacy-session";
 import MarkdownMessage from "@/lib/MarkdownMessage.mjs";
 
-type View = "chat" | "orchestrator" | "memory" | "calendar" | "code" | "images" | "schedules" | "settings" | "tasks" | "topics" | "metrics";
+type View = "chat" | "memory" | "calendar" | "code" | "images" | "schedules" | "settings" | "tasks" | "topics" | "metrics";
 
 function Icon({ name }: { name: string }) {
   const icons: Record<string, LucideIcon> = {
     chat: MessageSquareText, plus: Plus, search: Search, memory: Brain,
     calendar: CalendarDays, settings: Settings2, send: ArrowUp, clip: Paperclip,
     close: X, check: Check, arrow: ArrowRight, lock: LockKeyhole,
-    code: Code2, image: Image, agents: Sparkles,
+    code: Code2, image: Image,
   };
   const IconComponent = icons[name] || MessageSquareText;
   return <IconComponent className="icon" aria-hidden="true" strokeWidth={1.7} />;
@@ -207,10 +206,6 @@ export default function Home() {
   const [imageModels, setImageModels] = useState<ImageModelInfo[]>([]);
   const [imageModel, setImageModel] = useState("");
   const [imageElapsed, setImageElapsed] = useState(0);
-  const [orchestratorPrompt, setOrchestratorPrompt] = useState("");
-  const [orchestratorTargets, setOrchestratorTargets] = useState<OrchestratorAgentId[]>(["calendar", "code", "image"]);
-  const [orchestrationResult, setOrchestrationResult] = useState<OrchestratorRun | null>(null);
-  const [orchestratorBusy, setOrchestratorBusy] = useState(false);
   const [mobileMenu, setMobileMenu] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -582,27 +577,6 @@ export default function Home() {
     }
   }
 
-  async function runOrchestration(event: FormEvent) {
-    event.preventDefault();
-    if (!user || !orchestratorPrompt.trim() || !orchestratorTargets.length || orchestratorBusy) return;
-    setOrchestratorBusy(true); setError(""); setOrchestrationResult(null);
-    try {
-      const result = await api<OrchestratorRun>("/api/orchestrator/run", {
-        method: "POST",
-        body: JSON.stringify({ prompt: orchestratorPrompt.trim(), agent_ids: orchestratorTargets }),
-      });
-      setOrchestrationResult(result);
-      await refreshOther();
-    } catch (err) { setError(err instanceof Error ? err.message : "작업 위임을 완료하지 못했습니다."); }
-    finally { setOrchestratorBusy(false); }
-  }
-
-  function toggleOrchestratorTarget(agentId: OrchestratorAgentId) {
-    setOrchestratorTargets(current => current.includes(agentId)
-      ? current.filter(item => item !== agentId)
-      : [...current, agentId]);
-  }
-
   async function exportData() {
     if (!user) return;
     try {
@@ -626,7 +600,6 @@ export default function Home() {
     .map(item => ({ id: item.id as View, label: item.label, icon: item.icon }));
   const nav = [
     { id: "chat" as View, label: "대화", icon: "chat" },
-    { id: "orchestrator" as View, label: "에이전트", icon: "agents" },
     { id: "code" as View, label: "코딩", icon: "code" },
     { id: "images" as View, label: "그림 생성", icon: "image" },
     { id: "memory" as View, label: "기억", icon: "memory" },
@@ -637,7 +610,6 @@ export default function Home() {
   ];
   const mobileTabs = [
     { id: "chat" as View, label: "대화", icon: "chat" },
-    { id: "orchestrator" as View, label: "에이전트", icon: "agents" },
     { id: "calendar" as View, label: "일정", icon: "calendar" },
     { id: "schedules" as View, label: "예약·알림", icon: "calendar" },
     { id: "memory" as View, label: "기억", icon: "memory" },
@@ -736,15 +708,6 @@ export default function Home() {
           <div className="runtime-note"><span className="runtime-dot" />API {health?.status === "ok" ? "정상" : "확인 필요"}<span className="runtime-separator">·</span>{health?.is_mock ? `모의 제공자: ${health.provider_name || "로컬 모의 API"}` : health?.model_configured ? "모델 제공자 연결됨" : "데모 응답 모드"}<span className="runtime-separator">·</span>SQLite 로컬 저장</div>
         </section>}
         {view === "schedules" && <SchedulesPanel />}
-        {view === "orchestrator" && <AgentWorkspace
-          prompt={orchestratorPrompt}
-          targets={orchestratorTargets}
-          busy={orchestratorBusy}
-          result={orchestrationResult}
-          onPromptChange={setOrchestratorPrompt}
-          onToggleTarget={toggleOrchestratorTarget}
-          onRun={runOrchestration}
-        />}
         {view === "tasks" && featureTabAvailability.tasks && <TasksPanel />}
         {view === "topics" && featureTabAvailability.topics && <TopicsPanel />}
         {view === "metrics" && featureTabAvailability.metrics && <MetricsPanel role={user.role ?? "admin"} />}
