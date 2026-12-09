@@ -71,13 +71,14 @@ def test_metrics_endpoint_is_admin_only_health_is_boolean_and_aggregates(tmp_pat
         user_id = user["id"]
         conn.execute("UPDATE users SET role='admin' WHERE id=?", (user_id,))
         created_at = datetime.now(timezone.utc).isoformat()
-        for call_id, total_ms, ttft_ms, prompt_tokens, completion_tokens, status in (
-            ("search-ok", 100, 50, 4, 2, "ok"),
-            ("search-error", 200, 150, 6, 3, "error"),
+        for call_id, model, total_ms, ttft_ms, prompt_tokens, completion_tokens, status in (
+            ("search-ok", "chat-model", 100, 50, 4, 2, "ok"),
+            ("search-error", "search-model", 200, 150, 6, 3, "error"),
         ):
             conn.execute(
-                "INSERT INTO llm_calls(id,model,purpose,total_ms,ttft_ms,prompt_tokens,completion_tokens,status,created_at) VALUES(?,?,?,?,?,?,?,?,?)",
-                (call_id, "search", "search_provider:fake", total_ms, ttft_ms, prompt_tokens, completion_tokens, status, created_at),
+                "INSERT INTO llm_calls(id,model,purpose,total_ms,ttft_ms,prompt_tokens,completion_tokens,status,error,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
+                (call_id, model, "search_provider:fake", total_ms, ttft_ms, prompt_tokens, completion_tokens, status,
+                 "PRIVATE-ERROR-MUST-NOT-LEAK" if status == "error" else None, created_at),
             )
         for call_id, status in (("tool-ok", "ok"), ("tool-error", "error")):
             conn.execute(
@@ -98,6 +99,31 @@ def test_metrics_endpoint_is_admin_only_health_is_boolean_and_aggregates(tmp_pat
         "completion_tokens_total": 5,
     }
     assert payload["error_rate"] == 0.5
+    assert payload["models"] == {
+        "chat-model": {
+            "calls": 1,
+            "latency": {"p50_ms": 100.0, "p95_ms": 100.0},
+            "token_usage": {
+                "calls_with_usage": 1,
+                "prompt_tokens_total": 4,
+                "completion_tokens_total": 2,
+            },
+            "successes": 1,
+            "success_rate": 1.0,
+        },
+        "search-model": {
+            "calls": 1,
+            "latency": {"p50_ms": 200.0, "p95_ms": 200.0},
+            "token_usage": {
+                "calls_with_usage": 1,
+                "prompt_tokens_total": 6,
+                "completion_tokens_total": 3,
+            },
+            "successes": 0,
+            "success_rate": 0.0,
+        },
+    }
+    assert "PRIVATE-ERROR-MUST-NOT-LEAK" not in json.dumps(payload)
     assert payload["search_providers"]["fake"] == {
         "calls": 2,
         "latency": {"p50_ms": 100.0, "p95_ms": 200.0},

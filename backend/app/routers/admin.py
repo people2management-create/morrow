@@ -56,8 +56,10 @@ def metrics(
     ]
     errors = sum(1 for row in rows if row["status"] not in {"ok", "success"})
     distributions: dict[str, int] = {}
+    model_rows: dict[str, list] = {}
     provider_rows: dict[str, list] = {}
     for row in rows:
+        model_rows.setdefault(str(row["model"]), []).append(row)
         key = f"{row['model']}:{row['purpose']}"
         distributions[key] = distributions.get(key, 0) + 1
         if row["purpose"].startswith("search_provider:"):
@@ -72,6 +74,30 @@ def metrics(
             "calls": len(provider_calls),
             "latency": latency_summary(provider_latencies),
             "error_rate": provider_errors / len(provider_calls) if provider_calls else 0.0,
+        }
+
+    model_stats: dict[str, dict] = {}
+    for model_name, model_calls in sorted(model_rows.items()):
+        model_token_counts = [
+            (_metric_int(row["prompt_tokens"]), _metric_int(row["completion_tokens"]))
+            for row in model_calls
+        ]
+        successes = sum(1 for row in model_calls if row["status"] in {"ok", "success"})
+        model_stats[model_name] = {
+            "calls": len(model_calls),
+            "latency": latency_summary(
+                row["total_ms"] for row in model_calls if row["total_ms"] is not None
+            ),
+            "token_usage": {
+                "calls_with_usage": sum(
+                    1 for prompt, completion in model_token_counts
+                    if prompt is not None or completion is not None
+                ),
+                "prompt_tokens_total": sum(prompt or 0 for prompt, _completion in model_token_counts),
+                "completion_tokens_total": sum(completion or 0 for _prompt, completion in model_token_counts),
+            },
+            "successes": successes,
+            "success_rate": successes / len(model_calls) if model_calls else 0.0,
         }
 
     tool_stats: dict[str, dict] = {}
@@ -97,6 +123,7 @@ def metrics(
         },
         "error_rate": errors / len(rows) if rows else 0.0,
         "model_purpose": distributions,
+        "models": model_stats,
         "search_providers": provider_stats,
         "tools": tool_stats,
     }
