@@ -1,0 +1,7 @@
+[
+  {
+    "operation": "/api/orchestrator/run POST",
+    "pr": "PENDING",
+    "reason": "모의 오케스트레이터(시연용) API를 제거했다. 실제 도구 루프와 무관하고 프런트 시연 탭도 같은 트랙(D3-orchestrator-cleanup)에서 제거한다."
+  }
+]

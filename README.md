@@ -30,7 +30,7 @@
 - **도구 호출 에이전트 (`AGENT_MODE`)** — `off`(기본)는 기존 키워드 검색·채팅 경로입니다. `auto`이면 모델이 `web_search`, `read_document`, `search_documents`, `list_memories`, `search_memories`, `save_memory_proposal`, `search_conversations`, `calendar_list_events`, `calendar_find_free_slots`, `calendar_check_conflicts`, `calendar_propose_event`, `create_schedule`, `generate_image`, `current_time`과 위 플래그로 켜지는 도구를 고릅니다. 쓰기·외부·실행 도구는 승인 전에는 실행되지 않습니다(`APPROVAL_POLICY=strict`만 지원). SSE 이벤트에는 `step`·`index`가 붙습니다.
 - **관측** — 관리자용 `GET /api/admin/metrics`(기본 `METRICS_RANGE_DAYS=7`일), 도구 호출·승인·인젝션 의심 감사 로그. 프롬프트 본문은 저장하지 않습니다.
 - **코드 초안** — 서버 모델로 초안 생성(스트리밍). 초안 생성 자체는 코드를 실행하지 않습니다. 실행은 위 샌드박스를 켠 경우의 `run_code`만 해당합니다.
-- **에이전트 탭(시연)** — 캘린더·코딩·이미지 모의 작업자를 병렬로 돌리는 예전 오케스트레이터(`/api/orchestrator/run`)입니다. Google/유료 API를 호출하지 않고 외부 변경도 하지 않습니다. 실제 도구 루프와는 별개이며 제거·대체는 로드맵 P2-7에 남아 있습니다.
+- **에이전트 탭(시연) — 백엔드 제거 완료 (D3-orchestrator-cleanup)** — 캘린더·코딩·이미지 모의 작업자를 병렬로 돌리던 예전 오케스트레이터 API(`/api/orchestrator/run`)는 2026-12-09에 제거했습니다. 실제 도구 루프와는 원래 별개였고 외부 변경도 하지 않았습니다. 프런트의 시연 탭은 PR #88 병합 뒤 프런트 PR에서 함께 제거하며, 그때까지는 그 탭이 오류를 보여 줍니다.
 
 인증은 이메일 + PBKDF2-SHA256, opaque 세션(SQLite에 해시 저장, 14일)입니다. 웹 프런트는 HttpOnly 세션 쿠키 + CSRF 토큰을 쓰며(Track C2), 기존 Bearer 클라이언트 호환은 `AUTH_ALLOW_BEARER`(기본 `1`)로 유지합니다. 로그인 속도 제한·잠금, 가입 모드(`SIGNUP_MODE`), 초대, 관리자 CLI가 있습니다. 대화·기억·문서·일정·승인·생성 이미지는 계정별로 분리됩니다.
 
@@ -348,7 +348,9 @@ npm run build
 
 백엔드 테스트는 인증·계정 격리, 데모 캘린더 승인, Google OAuth 설정·범위(실계정 승인 시작 없음), 도구 루프(fake 모델), 마이그레이션, 문서 업로드·삭제, 이미지 자격 증명이 없을 때 미호출, 코드 실행 비활성화를 확인합니다. 실제 유료 API나 외부 검색 키를 쓰지 않습니다.
 
-테스트 파일은 `backend/test_*.py`(공용 픽스처 `backend/conftest.py`, `backend/test_support/`)입니다. GitHub Actions가 push와 pull request에서 Ruff, `pytest`, 프런트 typecheck·Markdown 렌더링 테스트·빌드를 실행합니다. `test_openapi_paths.py`는 API 경로가 사라지면, `test_env_docs.py`는 코드가 읽는 환경 변수가 `backend/.env.example`에 없거나 예시에 더 이상 읽지 않는 키가 남아 있으면 실패합니다.
+테스트 파일은 `backend/test_*.py`(공용 픽스처 `backend/conftest.py`, `backend/test_support/`)입니다. GitHub Actions가 push와 pull request에서 Ruff, `pytest`, 프런트 typecheck·Markdown 렌더링 테스트·빌드를 실행합니다. `test_openapi_paths.py`는 API 경로·메서드가 사라지면, `test_env_docs.py`는 코드가 읽는 환경 변수가 `backend/.env.example`에 없거나 예시에 더 이상 읽지 않는 키가 남아 있으면 실패합니다.
+
+OpenAPI 스냅샷은 **추가만 허용**합니다. API를 일부러 없앨 때는 `backend/openapi_intentional_removals.json`에 `operation`(예: `/api/orchestrator/run POST`), `pr`, `reason`을 한 줄 추가하고, `backend/`에서 `python3 test_openapi_paths.py --update`로 `openapi_paths.snapshot.json`을 다시 만든 뒤 PR 본문에 사유를 적습니다. 목록에 없는 제거는 실패하고, 목록에 있는데 앱이 아직 그 연산을 제공하는 경우도 실패합니다.
 
 ## 배포 시 참고
 
@@ -368,7 +370,7 @@ npm run build
 4. 일정 탭에서 데모 캘린더를 쓰거나, OAuth를 설정한 뒤 Google Calendar를 연결하고 일정을 제안합니다. 미리보기에서 승인한 경우에만 이벤트가 생성됩니다.
 5. 코딩 탭에서 언어와 요구사항을 입력해 초안을 만들고 편집·복사합니다. 별도 코드 실행 도구는 서버에서 샌드박스를 활성화한 경우에만 사용할 수 있습니다.
 6. 그림 생성 탭에서 모델을 고르고 이미지를 만듭니다. `IMAGE_API_KEY`가 필요합니다. 본인 그림만 확인 후 삭제할 수 있습니다. 클라우드 제공자면 요청당 요금이 발생할 수 있습니다.
-7. 채팅에서 `AGENT_MODE=auto`이면 도구 사용과 승인 카드가 대화에 나타납니다. 에이전트 탭의 모의 오케스트레이터는 시연용이며 외부 변경을 하지 않습니다.
+7. 채팅에서 `AGENT_MODE=auto`이면 도구 사용과 승인 카드가 대화에 나타납니다.
 8. 설정에서 JSON 데이터 내보내기, 로그아웃, 계정/데이터 삭제, 최근 활동을 이용할 수 있습니다. 내보내기에는 문서 텍스트와 메타데이터가 포함되며 원본 파일 바이너리는 포함하지 않습니다.
 
 ### P1-7: 코드 실행 샌드박스

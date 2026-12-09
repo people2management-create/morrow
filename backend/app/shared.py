@@ -30,7 +30,6 @@ from pydantic import BaseModel, EmailStr, Field
 from app.config import *
 from app.database import get_db, init_db
 from app.services import llm_fallback
-from agent_orchestrator import AGENT_CATALOG, run_orchestrator
 import search_providers
 
 logger = logging.getLogger("morrow.backend")
@@ -151,10 +150,6 @@ class ImageInput(BaseModel):
     prompt: str = Field(min_length=3, max_length=2000)
     size: str = Field(default="1024x1024", pattern="^(1024x1024|1536x1024|1024x1536)$")
     model: str | None = Field(default=None, max_length=100)
-
-class OrchestratorInput(BaseModel):
-    prompt: str = Field(min_length=1, max_length=8000)
-    agent_ids: list[str] = Field(default_factory=list, max_length=3)
 
 def password_hash(password: str, salt: bytes | None = None) -> str:
     salt = salt or secrets.token_bytes(16)
