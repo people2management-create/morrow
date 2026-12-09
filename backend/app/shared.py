@@ -194,7 +194,46 @@ def audit(conn: sqlite3.Connection, user_id: str, action: str, details: dict[str
         (secrets.token_hex(16), user_id, action, json.dumps(details or {}, ensure_ascii=False), iso_now()),
     )
 
-def current_user(credentials: HTTPAuthorizationCredentials | None = Depends(security)) -> dict[str, Any]:
+def _bearer_route_prefix(path: str) -> str:
+    """Route prefix for the audit: the first two path segments, never the query."""
+    segments = [segment for segment in path.split("/") if segment]
+    return "/" + "/".join(segments[:2]) if segments else "/"
+
+
+def _record_bearer_audit(request: Request, user_id: str) -> None:
+    """Record one auth.bearer_used row per user and User-Agent per hour.
+
+    Only the truncated User-Agent, the route prefix and the user ID are stored; the
+    token itself is never written anywhere. A failure here never affects the request.
+    """
+    if not auth_bearer_audit():
+        return
+    user_agent = (request.headers.get("user-agent") or "")[:120]
+    route = _bearer_route_prefix(request.url.path)
+    window_start = (utc_now() - timedelta(hours=1)).isoformat(timespec="seconds")
+    try:
+        with get_db() as conn:
+            duplicate = conn.execute(
+                "SELECT 1 FROM audit_log WHERE action='auth.bearer_used' AND user_id=? "
+                "AND json_extract(details_json,'$.user_agent')=? AND created_at>=? LIMIT 1",
+                (user_id, user_agent, window_start),
+            ).fetchone()
+            if duplicate:
+                return
+            audit(
+                conn,
+                user_id,
+                "auth.bearer_used",
+                {"user_agent": user_agent, "route": route, "user_id": user_id},
+            )
+    except Exception as exc:
+        logger.warning("bearer audit was skipped (%s)", type(exc).__name__)
+
+
+def current_user(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials | None = Depends(security),
+) -> dict[str, Any]:
     if not credentials or credentials.scheme.lower() not in {"cookie", "bearer"}:
         raise HTTPException(status_code=401, detail="로그인이 필요합니다.")
     if credentials.scheme.lower() == "bearer" and not auth_allow_bearer():
@@ -207,7 +246,10 @@ def current_user(credentials: HTTPAuthorizationCredentials | None = Depends(secu
         ).fetchone()
     if not row or datetime.fromisoformat(row["expires_at"]) <= utc_now():
         raise HTTPException(status_code=401, detail="세션이 만료됐습니다. 다시 로그인해 주세요.")
-    return dict(row)
+    user = dict(row)
+    if credentials.scheme.lower() == "bearer":
+        _record_bearer_audit(request, user["id"])
+    return user
 
 def require_calendar(conn: sqlite3.Connection, user_id: str, provider: str = "demo-calendar") -> None:
     if provider == "google-calendar":
