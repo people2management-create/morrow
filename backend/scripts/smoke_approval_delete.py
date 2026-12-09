@@ -1,9 +1,14 @@
 #!/usr/bin/env python3
 """Smoke-test deletion of a conversation carrying a pending demo-calendar approval.
 
+Authentication uses the cookie session plus the double-submit CSRF token
+(``morrow_csrf`` cookie value sent back as the ``X-CSRF-Token`` header), the same
+path the web frontend uses; no Bearer token is used.
+
 The default --dry-run mode starts an isolated in-process app with a temporary SQLite
-DB and a mocked model transport. Live mode is restricted to an explicitly confirmed
-loopback, non-production port and never prints the bearer token or response bodies.
+DB and a mocked model transport, with Bearer compatibility switched off. Live mode is
+restricted to an explicitly confirmed loopback, non-production port, logs in with the
+configured test account, and never prints credentials, tokens or response bodies.
 """
 from __future__ import annotations
 
@@ -22,6 +27,10 @@ import httpx
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
+
+SESSION_COOKIE_NAME = "morrow_session"
+CSRF_COOKIE_NAME = "morrow_csrf"
+CSRF_HEADER_NAME = "X-CSRF-Token"
 
 
 class SmokeError(RuntimeError):
@@ -46,6 +55,17 @@ def validate_base_url(value: str) -> str:
     if parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path not in {"", "/"}:
         raise SmokeError("주소에 사용자 정보, 경로, 쿼리 또는 fragment를 넣을 수 없습니다.")
     return f"http://{host}:{port}"
+
+
+def _csrf_headers(cookies) -> dict[str, str]:
+    """Build the double-submit CSRF header from the readable cookie value."""
+    value = cookies.get(CSRF_COOKIE_NAME) or ""
+    return {CSRF_HEADER_NAME: value} if value else {}
+
+
+def _require_cookie_session(cookies, label: str) -> None:
+    if not cookies.get(SESSION_COOKIE_NAME) or not cookies.get(CSRF_COOKIE_NAME):
+        raise SmokeError(f"{label}: 세션 쿠키와 CSRF 쿠키를 받지 못했습니다.")
 
 
 def _tool_completion(body: dict) -> dict:
@@ -119,7 +139,8 @@ def _run_isolated_dry_run() -> None:
             os.environ.update(
                 {
                     "SIGNUP_MODE": "open",
-                    "AUTH_ALLOW_BEARER": "1",
+                    # Bearer 호환을 끈 상태에서 쿠키+CSRF 경로만으로 동작하는지 확인한다.
+                    "AUTH_ALLOW_BEARER": "0",
                     "AGENT_MODE": "auto",
                     "OPENAI_API_BASE": "http://127.0.0.1/v1",
                     "OPENAI_API_KEY": "isolated-placeholder",
@@ -129,14 +150,19 @@ def _run_isolated_dry_run() -> None:
             agent_loop.MODEL_TRANSPORT = _fake_model_transport()
             api.init_db()
 
-            with TestClient(api.app) as client:
+            with TestClient(api.app, base_url="http://testserver") as client:
                 signup = client.post(
                     "/api/auth/signup",
                     json={"email": "approval-smoke@example.com", "password": "temporary-test-password"},
                 )
                 if signup.status_code != 200:
                     raise SmokeError(f"격리된 테스트 계정 생성 실패 (HTTP {signup.status_code}).")
-                headers = {"Authorization": f"Bearer {signup.json()['token']}"}
+                _require_cookie_session(client.cookies, "쿠키 로그인")
+                headers = _csrf_headers(client.cookies)
+
+                me = client.get("/api/me")
+                if me.status_code != 200:
+                    raise SmokeError(f"쿠키 세션 확인 실패 (HTTP {me.status_code}).")
                 connected = client.post("/api/integrations/demo-calendar/connect", headers=headers)
                 if connected.status_code != 200:
                     raise SmokeError(f"격리된 데모 캘린더 연결 실패 (HTTP {connected.status_code}).")
@@ -149,7 +175,7 @@ def _run_isolated_dry_run() -> None:
                 if chat.status_code != 200:
                     raise SmokeError(f"가짜 모델 채팅 실패 (HTTP {chat.status_code}).")
                 conversation_id = str(chat.json().get("conversation_id") or "")
-                approvals_response = client.get("/api/approvals", headers=headers)
+                approvals_response = client.get("/api/approvals")
                 if approvals_response.status_code != 200:
                     raise SmokeError(f"승인 목록 조회 실패 (HTTP {approvals_response.status_code}).")
                 approval = next(
@@ -169,7 +195,7 @@ def _run_isolated_dry_run() -> None:
                 deleted = client.delete(f"/api/conversations/{conversation_id}", headers=headers)
                 if deleted.status_code != 200:
                     raise SmokeError(f"대화 삭제 실패 (HTTP {deleted.status_code}).")
-                remaining = client.get("/api/approvals", headers=headers)
+                remaining = client.get("/api/approvals")
                 if remaining.status_code != 200:
                     raise SmokeError(f"삭제 후 승인 확인 실패 (HTTP {remaining.status_code}).")
                 if any(item.get("id") == approval["id"] for item in remaining.json()):
@@ -178,6 +204,7 @@ def _run_isolated_dry_run() -> None:
         print("| 확인 | 결과 |")
         print("|---|---|")
         print("| 실행 환경 | 격리된 임시 SQLite DB + 가짜 모델 |")
+        print("| 인증 방식 | 세션 쿠키 + CSRF (Bearer 허용 끔) |")
         print("| 데모 캘린더 승인 카드 | 생성됨 (pending) |")
         print("| 연결된 대화 삭제 | 통과 |")
         print("| pending 승인 정리 | 통과 |")
@@ -197,15 +224,34 @@ def _safe_status(response: httpx.Response, expected: set[int], label: str) -> No
         raise SmokeError(f"{label} 실패 (HTTP {response.status_code}); 응답 본문은 출력하지 않았습니다.")
 
 
-def _run_local_instance(base_url: str, token: str) -> None:
-    headers = {"Authorization": f"Bearer {token}"}
+def _login_with_cookie(client: httpx.Client, email: str, password: str) -> None:
+    """Log in and keep the HttpOnly session cookie plus the readable CSRF cookie."""
+    response = client.post("/api/auth/login", json={"email": email, "password": password})
+    if response.status_code != 200:
+        raise SmokeError(f"쿠키 로그인 실패 (HTTP {response.status_code}); 자격 증명은 출력하지 않았습니다.")
+    _require_cookie_session(client.cookies, "쿠키 로그인")
+    me = client.get("/api/me")
+    _safe_status(me, {200}, "쿠키 세션 확인")
+
+
+def _run_local_instance(
+    base_url: str,
+    email: str,
+    password: str,
+    transport: httpx.BaseTransport | None = None,
+) -> None:
     timeout = httpx.Timeout(120.0, connect=5.0)
     conversation_id: str | None = None
     approval_id: str | None = None
     already_deleted = False
 
     try:
-        with httpx.Client(base_url=base_url, headers=headers, timeout=timeout) as client:
+        with httpx.Client(
+            base_url=base_url, timeout=timeout, transport=transport, follow_redirects=False
+        ) as client:
+            _login_with_cookie(client, email, password)
+            csrf = _csrf_headers(client.cookies)
+
             integrations = client.get("/api/integrations")
             _safe_status(integrations, {200}, "통합 상태 확인")
             demo = next(
@@ -215,10 +261,11 @@ def _run_local_instance(base_url: str, token: str) -> None:
             if demo is None or not demo.get("is_demo"):
                 raise SmokeError("대상 인스턴스에서 데모 캘린더를 확인할 수 없습니다.")
 
-            connected = client.post("/api/integrations/demo-calendar/connect")
+            connected = client.post("/api/integrations/demo-calendar/connect", headers=csrf)
             _safe_status(connected, {200}, "데모 캘린더 연결")
             chat = client.post(
                 "/api/chat/send",
+                headers=csrf,
                 json={"content": "격리된 데모 캘린더에 합성 일정을 제안하고 승인 대기로 남겨 주세요."},
             )
             _safe_status(chat, {200}, "합성 승인 생성")
@@ -240,7 +287,7 @@ def _run_local_instance(base_url: str, token: str) -> None:
                 raise SmokeError("대화에 연결된 데모 캘린더 pending 승인이 없습니다. 테스트 모델을 확인하세요.")
             approval_id = str(approval.get("id") or "") or None
 
-            deleted = client.delete(f"/api/conversations/{conversation_id}")
+            deleted = client.delete(f"/api/conversations/{conversation_id}", headers=csrf)
             _safe_status(deleted, {200}, "대화 삭제")
             already_deleted = True
             remaining = client.get("/api/approvals")
@@ -252,14 +299,21 @@ def _run_local_instance(base_url: str, token: str) -> None:
     finally:
         if conversation_id and not already_deleted:
             try:
-                with httpx.Client(base_url=base_url, headers=headers, timeout=httpx.Timeout(5.0)) as cleanup:
-                    cleanup.delete(f"/api/conversations/{conversation_id}")
-            except httpx.HTTPError:
+                with httpx.Client(
+                    base_url=base_url, timeout=httpx.Timeout(5.0), transport=transport
+                ) as cleanup:
+                    _login_with_cookie(cleanup, email, password)
+                    cleanup.delete(
+                        f"/api/conversations/{conversation_id}",
+                        headers=_csrf_headers(cleanup.cookies),
+                    )
+            except (httpx.HTTPError, SmokeError):
                 pass
 
     print("| 확인 | 결과 |")
     print("|---|---|")
     print("| 실행 환경 | 확인된 로컬 임시 인스턴스 |")
+    print("| 인증 방식 | 세션 쿠키 + CSRF |")
     print("| 데모 캘린더 승인 카드 | 생성됨 (pending) |")
     print("| 연결된 대화 삭제 | 통과 |")
     print("| pending 승인 정리 | 통과 |")
@@ -275,9 +329,14 @@ def main() -> int:
         help="이 주소가 운영이 아닌 로컬 테스트 인스턴스임을 확인",
     )
     parser.add_argument(
-        "--token-env",
-        default="MORROW_SMOKE_TOKEN",
-        help="Bearer 토큰이 든 환경변수 이름 (기본값: MORROW_SMOKE_TOKEN)",
+        "--email-env",
+        default="MORROW_SMOKE_EMAIL",
+        help="테스트 계정 이메일이 든 환경변수 이름 (기본값: MORROW_SMOKE_EMAIL)",
+    )
+    parser.add_argument(
+        "--password-env",
+        default="MORROW_SMOKE_PASSWORD",
+        help="테스트 계정 비밀번호가 든 환경변수 이름 (기본값: MORROW_SMOKE_PASSWORD)",
     )
     args = parser.parse_args()
 
@@ -299,11 +358,14 @@ def main() -> int:
         parser.error("실제 임시 인스턴스 실행에는 --base-url이 필요합니다. 안전한 기본 실행은 --dry-run입니다.")
     if not args.allow_local_test_instance:
         parser.error("실행 전 --allow-local-test-instance를 지정해 비운영 임시 인스턴스임을 확인하세요.")
-    token = os.environ.get(args.token_env, "").strip()
-    if not token:
-        parser.error(f"환경변수 {args.token_env}에 테스트 계정 Bearer 토큰이 필요합니다.")
+    email = os.environ.get(args.email_env, "").strip()
+    password = os.environ.get(args.password_env, "")
+    if not email or not password:
+        parser.error(
+            f"환경변수 {args.email_env}(이메일)와 {args.password_env}(비밀번호)에 테스트 계정 자격 증명이 필요합니다."
+        )
 
-    _run_local_instance(base_url, token)
+    _run_local_instance(base_url, email, password)
     return 0
 
 

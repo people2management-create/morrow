@@ -381,6 +381,11 @@ def auth_allow_bearer() -> bool:
     return os.getenv("AUTH_ALLOW_BEARER", "1").strip().lower() not in {"0", "false", "no", "off"}
 
 
+def auth_bearer_audit() -> bool:
+    """Record successful Bearer requests (auth.bearer_used); off by default."""
+    return os.getenv("AUTH_BEARER_AUDIT", "0").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def auth_rate_limit_failures() -> int:
     return _bounded_int("AUTH_RATE_LIMIT_FAILURES", 5, 1, 1000)
 

@@ -511,6 +511,7 @@ sqlite3 data/backups/agent.manual-<시각>.sqlite3 "PRAGMA integrity_check;"
 | 변수 | 기본값 | 설명 |
 |---|---|---|
 | `AUTH_TRUSTED_ORIGINS` | (없음) | `CORS_ORIGINS` 외에 쿠키 인증 쓰기 요청에서 허용할 Origin(콤마 구분). |
+| `AUTH_BEARER_AUDIT` | `0` | `1`이면 Bearer 인증에 성공한 요청을 감사 `auth.bearer_used`로 기록합니다(User-Agent 앞 120자·라우트 접두·사용자 ID만, 토큰은 기록하지 않음, 같은 사용자·User-Agent는 시간당 1회). 사용량은 사본 DB에서 `python scripts/bearer_usage_report.py --db-copy <사본>`으로 읽으며 `AUTH_ALLOW_BEARER` 값은 바꾸지 않습니다. 자세한 절차는 [docs/AUTH_BEARER_RETIREMENT.md](docs/AUTH_BEARER_RETIREMENT.md). |
 | `AGENT_MAX_TOOLS_EXPOSED` | `12` | 요청마다 모델에 노출할 MCP 도구 수 상한(1–100). |
 | `MCP_ENABLED` / `MCP_STDIO_ALLOWED` | `0` / `0` | MCP 클라이언트, 관리자 등록 stdio 서버 허용. |
 | `MCP_ENCRYPTION_KEY` | (없음) | MCP 서버 비밀 저장용 Fernet 키. 없으면 비밀 저장 요청이 503. |
