@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import json
 import sqlite3
 import time
@@ -718,3 +719,99 @@ def test_r1_13_three_agent_streams_finish_without_sqlite_deadlock(monkeypatch, t
         results = [future.result(timeout=15) for future in futures]
     assert len(results) == 3
     assert model_calls == 6
+
+
+def test_w7_readiness_feature_flag_mismatches_are_warned_without_revealing_values(monkeypatch, tmp_path):
+    make_client(tmp_path, monkeypatch)
+    monkeypatch.setenv("BROWSER_ENABLED", "1")
+    monkeypatch.delenv("VAULT_ENCRYPTION_KEYS", raising=False)
+    monkeypatch.delenv("VAULT_ENCRYPTION_KEY", raising=False)
+    monkeypatch.setenv("BROWSER_ALLOW_PRIVATE_NETWORKS", "1")
+    fallback_address = "https://fallback.example.test/v1"
+    monkeypatch.setenv("LLM_FALLBACK_API_BASE", fallback_address)
+    monkeypatch.delenv("LLM_FALLBACK_MODEL", raising=False)
+    monkeypatch.setenv("BACKGROUND_TASKS_ENABLED", "1")
+    monkeypatch.setenv("AGENT_MODE", "off")
+    monkeypatch.setenv("MEMORY_EPISODE_AUTO_RECORD", "1")
+    monkeypatch.setenv("MEMORY_TOPICS_ENABLED", "0")
+    monkeypatch.setenv("TOOL_GUARD_MODE", "block")
+    monkeypatch.setenv("PREMIGRATION_BACKUP_KEEP", "not-an-integer")
+
+    rows = {item.name: item for item in readiness_check.run_checks()}
+    assert rows["vault encryption key"].status == "WARN"
+    assert rows["BROWSER_ALLOW_PRIVATE_NETWORKS"].status == "WARN"
+    assert rows["LLM fallback"].status == "WARN"
+    assert rows["BACKGROUND_TASKS_ENABLED"].status == "WARN"
+    assert rows["MEMORY_EPISODE_AUTO_RECORD"].status == "WARN"
+    assert rows["TOOL_GUARD_MODE"].status == "WARN"
+    assert "근거 리포트 확인" in rows["TOOL_GUARD_MODE"].detail
+    assert rows["PREMIGRATION_BACKUP_KEEP"].status == "WARN"
+    assert fallback_address not in json.dumps([item.__dict__ for item in rows.values()], ensure_ascii=False)
+
+
+def test_w7_readiness_fernet_keys_are_validated_without_disclosure(monkeypatch, tmp_path, capsys):
+    make_client(tmp_path, monkeypatch)
+    monkeypatch.setenv("BROWSER_ENABLED", "1")
+    valid_key = base64.urlsafe_b64encode(b"synthetic-fernet-key-material-32"[:32]).decode("ascii")
+    monkeypatch.setenv("VAULT_ENCRYPTION_KEYS", valid_key)
+    monkeypatch.delenv("VAULT_ENCRYPTION_KEY", raising=False)
+    valid = next(item for item in readiness_check.run_checks() if item.name == "vault encryption key")
+    assert valid.status == "PASS"
+    assert valid_key not in valid.detail
+
+    invalid_key = "synthetic-invalid-fernet-key"
+    monkeypatch.setenv("VAULT_ENCRYPTION_KEYS", f"{valid_key},{invalid_key}")
+    invalid = next(item for item in readiness_check.run_checks() if item.name == "vault encryption key")
+    assert invalid.status == "FAIL"
+    assert invalid_key not in invalid.detail
+    readiness_check.print_report([invalid])
+    assert invalid_key not in capsys.readouterr().out
+
+
+def test_w7_readiness_migration_wal_and_recent_backup_checks_are_read_only(monkeypatch, tmp_path):
+    monkeypatch.setenv("SQLITE_WAL_ENABLED", "1")
+    make_client(tmp_path, monkeypatch)
+    db_path = Path(config.DB_PATH)
+    with api.get_db() as conn:
+        conn.execute(
+            "INSERT INTO schema_migrations(version,name,applied_at) VALUES(?,?,?)",
+            (22, "0022_intentionally_empty.sql", "synthetic"),
+        )
+
+    backup_file = db_path.parent / "backups" / "daily" / "agent.daily-synthetic.sqlite3"
+    backup_file.parent.mkdir(parents=True)
+    backup_file.write_bytes(b"synthetic backup marker")
+
+    live_conn = sqlite3.connect(db_path)
+    try:
+        live_conn.execute("PRAGMA journal_mode=WAL")
+        live_conn.execute("CREATE TABLE IF NOT EXISTS readiness_wal_fixture (id INTEGER PRIMARY KEY)")
+        live_conn.execute("INSERT INTO readiness_wal_fixture DEFAULT VALUES")
+        live_conn.commit()
+        db_bytes_before = db_path.read_bytes()
+        rows = {item.name: item for item in readiness_check.run_checks()}
+        assert rows["database migrations"].status == "PASS"
+        assert rows["database migrations"].detail.startswith("최신 저장소 버전 24까지 적용됨")
+        assert rows["SQLite journal mode"].status == "PASS"
+        assert rows["SQLite WAL sidecar"].status == "PASS"
+        assert rows["database backups"].status == "PASS"
+        assert db_path.read_bytes() == db_bytes_before
+    finally:
+        live_conn.close()
+
+    with api.get_db() as conn:
+        conn.execute("DELETE FROM schema_migrations WHERE version=24")
+    migrations = next(item for item in readiness_check.run_checks() if item.name == "database migrations")
+    assert migrations.status == "FAIL"
+    assert "24" in migrations.detail
+
+
+def test_w7_readiness_missing_backup_is_informational_and_does_not_create_directories(monkeypatch, tmp_path):
+    make_client(tmp_path, monkeypatch)
+    backup_dir = Path(config.DB_PATH).parent / "backups"
+    assert not backup_dir.exists()
+
+    rows = {item.name: item for item in readiness_check.run_checks()}
+    assert rows["database backups"].status == "WARN"
+    assert "정보성" in rows["database backups"].detail
+    assert not backup_dir.exists()
