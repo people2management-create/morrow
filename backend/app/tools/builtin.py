@@ -889,10 +889,11 @@ def sanitize_tool_args(name: str, args: dict[str, Any]) -> dict[str, Any]:
     if name == "record_memory_episode":
         return {"title": str(args.get("title", ""))[:160], "started_at": str(args.get("started_at") or ""), "ended_at": str(args.get("ended_at") or ""), "topic": str(args.get("topic") or "")[:60]}
     if name == "delegate_task":
+        requested = args.get("tools")
         return {
             "goal": "redacted",
             "goal_chars": len(str(args.get("goal") or "")),
             "context": "redacted",
-            "tools": [str(value)[:64] for value in (args.get("tools") or [])][:20],
+            "tools": [str(value)[:64] for value in (requested if isinstance(requested, list) else [])][:20],
         }
     return {}
