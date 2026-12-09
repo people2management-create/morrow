@@ -44,7 +44,7 @@ def _validated_range(start_at: datetime, end_at: datetime) -> tuple[datetime, da
 
 
 def _resolve_provider(user_id: str, requested: str) -> str:
-    if requested not in {"auto", "google-calendar", "demo-calendar"}:
+    if requested not in {"auto", "google-calendar", "demo-calendar", "local"}:
         raise CalendarSlotsError("지원하지 않는 캘린더 제공자입니다.")
     with get_db() as conn:
         has_google = conn.execute(
@@ -57,11 +57,10 @@ def _resolve_provider(user_id: str, requested: str) -> str:
         has_demo = bool(demo and demo["connected"])
     provider = requested
     if provider == "auto":
-        provider = "google-calendar" if has_google else "demo-calendar" if has_demo else ""
-    if not provider:
-        raise CalendarSlotsError(
-            "연결된 캘린더가 없습니다. 먼저 Google Calendar 또는 데모 캘린더를 연결해 주세요."
-        )
+        # D12: morrow's own calendar always exists, so there is no unconnected state.
+        provider = "google-calendar" if has_google else "demo-calendar" if has_demo else "local"
+    if provider == "local":
+        return provider
     try:
         with get_db() as conn:
             require_calendar(conn, user_id, provider)
@@ -150,7 +149,8 @@ def _google_events(
     return sorted(events, key=lambda event: (event.starts_at, event.ends_at, event.id))
 
 
-def _demo_events(user_id: str, start_utc: datetime, end_utc: datetime) -> list[CalendarEvent]:
+def _local_events(user_id: str, start_utc: datetime, end_utc: datetime) -> list[CalendarEvent]:
+    """Read the user's own events (morrow's calendar; also the demo-calendar storage)."""
     start_value = start_utc.isoformat(timespec="minutes")
     end_value = end_utc.isoformat(timespec="minutes")
     with get_db() as conn:
@@ -187,7 +187,7 @@ def calendar_events_for_range(
     if resolved_provider == "google-calendar":
         events = _google_events(user_id, start_utc, end_utc, start_at.tzinfo)
     else:
-        events = _demo_events(user_id, start_utc, end_utc)
+        events = _local_events(user_id, start_utc, end_utc)
     return resolved_provider, events
 
 

@@ -22,7 +22,7 @@ class StrictInput(BaseModel):
 
 
 class CalendarRangeArgs(StrictInput):
-    provider: Literal["auto", "google-calendar", "demo-calendar"] = "auto"
+    provider: Literal["auto", "google-calendar", "demo-calendar", "local"] = "auto"
     start_at: datetime = Field(description="조회 시작 시각(시간대 포함 ISO 8601)")
     end_at: datetime = Field(description="조회 종료 시각(시간대 포함 ISO 8601)")
 
@@ -94,7 +94,7 @@ def build_calendar_tools() -> tuple[Tool, Tool]:
     return (
         Tool(
             "calendar_find_free_slots",
-            "연결된 Google 또는 데모 캘린더를 읽어 일정 길이에 맞는 빈 시간 후보를 찾습니다. 조회 범위 시작부터 30분 간격으로 최대 10개를 반환합니다. 일정은 조회만 하며 생성·수정하지 않습니다.",
+            "morrow 자체 캘린더와 연결된 Google 캘린더를 읽어 일정 길이에 맞는 빈 시간 후보를 찾습니다. provider는 auto, google-calendar, demo-calendar, local 중 선택하며 auto는 연결된 캘린더를 쓰고, 아무것도 연결돼 있지 않으면 자체 캘린더를 읽습니다. 조회 범위 시작부터 30분 간격으로 최대 10개를 반환합니다. 일정은 조회만 하며 생성·수정하지 않습니다.",
             _schema(CalendarFindFreeSlotsArgs),
             "read",
             _run_find_free_slots,
@@ -102,7 +102,7 @@ def build_calendar_tools() -> tuple[Tool, Tool]:
         ),
         Tool(
             "calendar_check_conflicts",
-            "연결된 Google 또는 데모 캘린더를 읽어 지정한 시작·종료 시각과 겹치는 일정을 확인합니다. 일정은 조회만 하며 생성·수정하지 않습니다.",
+            "morrow 자체 캘린더와 연결된 Google 캘린더를 읽어 지정한 시작·종료 시각과 겹치는 일정을 확인합니다. provider는 auto, google-calendar, demo-calendar, local 중 선택합니다. 일정은 조회만 하며 생성·수정하지 않습니다.",
             _schema(CalendarRangeArgs),
             "read",
             _run_check_conflicts,

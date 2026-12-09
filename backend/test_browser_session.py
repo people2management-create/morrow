@@ -5,6 +5,7 @@ import json
 import pytest
 from cryptography.fernet import Fernet
 
+from app import config
 from app.database import get_db, init_db
 from app.services import browser_session, vault
 from app.services.browser_session import (
@@ -201,6 +202,46 @@ def test_session_limit_per_user(manager):
         sessions.open("user-1", "https://example.com/login")
     # Another user is not affected by the first user's sessions.
     assert sessions.open("user-2", "https://example.com/login")["status"] == "active"
+
+
+def test_a_closed_session_frees_its_slot(manager):
+    sessions, _, _, _ = manager
+    opened = [sessions.open("user-1", "https://example.com/login") for _ in range(3)]
+    assert len(opened) == 3
+    sessions.close("user-1", opened[0]["session_id"])
+    reopened = sessions.open("user-1", "https://example.com/login")
+    assert reopened["status"] == "active"
+    assert len(sessions.list_sessions("user-1")) == 3
+    with pytest.raises(BrowserError):
+        sessions.open("user-1", "https://example.com/login")
+
+
+def test_the_session_cap_comes_from_the_configured_limit(manager, monkeypatch):
+    sessions, _, _, _ = manager
+    monkeypatch.setenv("BROWSER_MAX_SESSIONS_PER_USER", "1")
+    sessions.open("user-1", "https://example.com/login")
+    with pytest.raises(BrowserError):
+        sessions.open("user-1", "https://example.com/login")
+    # The cap is per user, so another user opens its own single session.
+    assert sessions.open("user-2", "https://example.com/login")["status"] == "active"
+
+
+def test_expired_sessions_do_not_count_toward_the_cap(manager, monkeypatch):
+    sessions, drivers, clock, _ = manager
+    monkeypatch.setenv("BROWSER_MAX_SESSIONS_PER_USER", "2")
+    sessions.open("user-1", "https://example.com/login")
+    sessions.open("user-1", "https://example.com/login")
+    with pytest.raises(BrowserError):
+        sessions.open("user-1", "https://example.com/login")
+    clock.advance(config.browser_session_ttl_seconds() + 1)
+    # Re-opening expires the idle sessions first, so two fresh slots are available again.
+    reopened = sessions.open("user-1", "https://example.com/login")
+    assert reopened["status"] == "active"
+    assert len(sessions.list_sessions("user-1")) == 1
+    with get_db() as conn:
+        statuses = [row["status"] for row in conn.execute("SELECT status FROM browser_sessions WHERE user_id='user-1'")]
+    assert statuses.count("expired") == 2
+    assert drivers[0].closed is True and drivers[1].closed is True
 
 
 def test_a_redirect_into_a_private_address_is_refused(manager):

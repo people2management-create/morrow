@@ -66,7 +66,7 @@ class SaveMemoryProposalArgs(StrictInput):
 
 
 class CalendarListEventsArgs(StrictInput):
-    provider: Literal["auto", "google-calendar", "demo-calendar"] = "auto"
+    provider: Literal["auto", "google-calendar", "demo-calendar", "local"] = "auto"
     start_at: datetime | None = Field(default=None, description="조회 시작 시각(시간대 포함 ISO 8601)")
     end_at: datetime | None = Field(default=None, description="조회 종료 시각(시간대 포함 ISO 8601)")
 
@@ -76,7 +76,7 @@ class CalendarProposeEventArgs(StrictInput):
     starts_at: datetime
     ends_at: datetime
     notes: str = Field(default="", max_length=2000)
-    provider: Literal["auto", "google-calendar", "demo-calendar"] = "auto"
+    provider: Literal["auto", "google-calendar", "demo-calendar", "local"] = "auto"
 
 
 class CreateScheduleArgs(StrictInput):
@@ -199,9 +199,9 @@ def _request_calendar_proposal(ctx: ToolContext, args: dict[str, Any]) -> ToolRe
         elif demo and demo["connected"]:
             provider = "demo-calendar"
         else:
-            message = "캘린더가 연결되어 있지 않습니다. 설정에서 캘린더를 연결한 뒤 다시 요청해 주세요."
-            summary = f"{message} 연결 가능한 제공자: Google Calendar, 데모 캘린더."
-            return _error(summary, content={"message": message, "needs_connection": True})
+            # D12: morrow's own calendar always exists, so a proposal never needs a
+            # Google or demo-calendar connection.
+            provider = "local"
 
     try:
         payload = CalendarProposalInput(
@@ -435,6 +435,82 @@ def _as_utc(value: datetime | None, default: datetime) -> datetime:
     return dt.astimezone(timezone.utc)
 
 
+# D12: Google pagination is bounded by pages and events so one tool call stays cheap.
+GOOGLE_CALENDAR_PAGE_SIZE = 50
+GOOGLE_CALENDAR_MAX_PAGES = 5
+GOOGLE_CALENDAR_MAX_EVENTS = GOOGLE_CALENDAR_PAGE_SIZE * GOOGLE_CALENDAR_MAX_PAGES
+
+
+def _google_calendar_rows(payload: Any) -> list[dict[str, Any]]:
+    items = payload.get("items") if isinstance(payload, dict) else None
+    events = []
+    for item in items if isinstance(items, list) else []:
+        if not isinstance(item, dict):
+            continue
+        start = item.get("start") if isinstance(item.get("start"), dict) else {}
+        end = item.get("end") if isinstance(item.get("end"), dict) else {}
+        start_value = start.get("dateTime") or start.get("date")
+        end_value = end.get("dateTime") or end.get("date")
+        if start_value and end_value:
+            events.append({
+                "id": str(item.get("id") or ""),
+                "source": "google",
+                "title": item.get("summary") or "제목 없는 일정",
+                "starts_at": start_value,
+                "ends_at": end_value,
+                "notes": item.get("description") or "",
+            })
+    return events
+
+
+def _fetch_google_calendar_events(
+    user_id: str, start: datetime, end: datetime
+) -> tuple[list[dict[str, Any]], bool]:
+    """Follow ``nextPageToken`` up to 5 pages / 250 events and report truncation."""
+    from app.routers import calendar as calendar_routes
+
+    events: list[dict[str, Any]] = []
+    page_token: str | None = None
+    for _page in range(GOOGLE_CALENDAR_MAX_PAGES):
+        params: dict[str, Any] = {
+            "timeMin": start.isoformat().replace("+00:00", "Z"),
+            "timeMax": end.isoformat().replace("+00:00", "Z"),
+            "singleEvents": "true",
+            "orderBy": "startTime",
+            "maxResults": GOOGLE_CALENDAR_PAGE_SIZE,
+        }
+        if page_token:
+            params["pageToken"] = page_token
+        response = calendar_routes.google_calendar_request(
+            user_id, "GET", "calendars/primary/events", params=params
+        )
+        response.raise_for_status()
+        payload = response.json()
+        events.extend(_google_calendar_rows(payload))
+        next_token = payload.get("nextPageToken") if isinstance(payload, dict) else None
+        page_token = next_token if isinstance(next_token, str) and next_token else None
+        if not page_token or len(events) >= GOOGLE_CALENDAR_MAX_EVENTS:
+            break
+    return events[:GOOGLE_CALENDAR_MAX_EVENTS], bool(page_token)
+
+
+def _local_calendar_rows(user_id: str, start: datetime, end: datetime, *, source: str) -> tuple[list[dict[str, Any]], bool]:
+    """Morrow's own events (the same ``calendar_events`` table as the demo calendar)."""
+    from app.services import local_calendar
+
+    events, truncated = local_calendar.list_events_for_tool(
+        user_id, start.isoformat(timespec="minutes"), end.isoformat(timespec="minutes")
+    )
+    return [{**event, "source": source} for event in events], truncated
+
+
+def _calendar_summary(count: int, truncated: bool, *, google_error: bool = False) -> str:
+    summary = f"{count}개 이상, 일부만 표시했습니다." if truncated else f"{count}개 일정을 조회했습니다."
+    if google_error:
+        summary += " Google 일정은 불러오지 못했습니다."
+    return summary
+
+
 def _run_calendar_list(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     from app.routers import calendar as calendar_routes
     from app.shared import require_calendar
@@ -453,57 +529,61 @@ def _run_calendar_list(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
     provider = str(args.get("provider", "auto"))
     with get_db() as conn:
         has_google = conn.execute("SELECT 1 FROM google_tokens WHERE user_id=?", (ctx.user_id,)).fetchone() is not None
-        demo = conn.execute("SELECT connected FROM integrations WHERE user_id=? AND provider='demo-calendar'", (ctx.user_id,)).fetchone()
-        has_demo = bool(demo and demo["connected"])
+
     if provider == "auto":
-        provider = "google-calendar" if has_google else "demo-calendar" if has_demo else ""
-    if not provider:
-        return _error("연결된 캘린더가 없습니다. Google Calendar를 연결하거나 데모 캘린더를 켜 주세요.")
+        # D12: morrow's own calendar is always readable; Google is overlaid when connected.
+        events, truncated = _local_calendar_rows(ctx.user_id, start, end, source="local")
+        google_status = "disconnected"
+        google_truncated = False
+        if has_google:
+            try:
+                google_events, google_truncated = _fetch_google_calendar_events(ctx.user_id, start, end)
+                google_status = "connected"
+            except (HTTPException, httpx.HTTPError, ValueError):
+                # Google never blocks the local calendar (D11 rule kept for the tool).
+                google_status = "error"
+                google_events = []
+            events = sorted(
+                [*events, *google_events],
+                key=lambda event: (str(event["starts_at"]), str(event["ends_at"]), str(event["id"])),
+            )
+        content = {
+            "provider": "auto",
+            "google_status": google_status,
+            "count": len(events),
+            "truncated": bool(truncated or google_truncated),
+            "events": events,
+        }
+        return _ok(
+            content,
+            _calendar_summary(len(events), content["truncated"], google_error=google_status == "error"),
+            untrusted=True,
+        )
 
     try:
         if provider == "google-calendar":
             with get_db() as conn:
                 require_calendar(conn, ctx.user_id, provider)
-            response = calendar_routes.google_calendar_request(
-                ctx.user_id,
-                "GET",
-                "calendars/primary/events",
-                params={
-                    "timeMin": start.isoformat().replace("+00:00", "Z"),
-                    "timeMax": end.isoformat().replace("+00:00", "Z"),
-                    "singleEvents": "true",
-                    "orderBy": "startTime",
-                    "maxResults": 50,
-                },
-            )
-            response.raise_for_status()
-            items = response.json().get("items", [])
-            events = []
-            for item in items:
-                start_value = item.get("start", {}).get("dateTime") or item.get("start", {}).get("date")
-                end_value = item.get("end", {}).get("dateTime") or item.get("end", {}).get("date")
-                if start_value and end_value:
-                    events.append({
-                        "id": item.get("id", ""),
-                        "title": item.get("summary") or "제목 없는 일정",
-                        "starts_at": start_value,
-                        "ends_at": end_value,
-                        "notes": item.get("description", ""),
-                    })
+            events, truncated = _fetch_google_calendar_events(ctx.user_id, start, end)
         elif provider == "demo-calendar":
             with get_db() as conn:
                 require_calendar(conn, ctx.user_id, provider)
-                events = [dict(row) for row in conn.execute(
-                    "SELECT id,title,starts_at,ends_at,notes FROM calendar_events "
-                    "WHERE user_id=? AND starts_at>=? AND starts_at<? ORDER BY starts_at LIMIT 50",
-                    (ctx.user_id, start.isoformat(timespec="minutes"), end.isoformat(timespec="minutes")),
-                ).fetchall()]
+            events, truncated = _local_calendar_rows(ctx.user_id, start, end, source="demo")
+        elif provider == "local":
+            # No demo- or Google-calendar connection is required (D11/D12).
+            events, truncated = _local_calendar_rows(ctx.user_id, start, end, source="local")
         else:
             return _error("지원하지 않는 캘린더 제공자입니다.")
     except (HTTPException, httpx.HTTPError, ValueError) as exc:
         detail = exc.detail if isinstance(exc, HTTPException) else "캘린더에 연결할 수 없습니다."
         return _error(str(detail))
-    return _ok(events, f"{len(events)}개 일정을 조회했습니다.", untrusted=True)
+    content = {
+        "provider": provider,
+        "count": len(events),
+        "truncated": bool(truncated),
+        "events": events,
+    }
+    return _ok(content, _calendar_summary(len(events), truncated), untrusted=True)
 
 
 def _run_current_time(_: ToolContext, __: dict[str, Any]) -> ToolResult:
@@ -718,12 +798,12 @@ def build_registry(user_id: str | None = None) -> ToolRegistry:
         ),
         Tool(
             "calendar_list_events",
-            "연결된 Google 또는 데모 캘린더에서 일정 구간을 조회합니다. provider는 auto, google-calendar, demo-calendar 중 선택합니다.",
+            "morrow 자체 캘린더와 연결된 Google 캘린더에서 일정 구간을 조회합니다. provider는 auto, google-calendar, demo-calendar, local 중 선택합니다. auto는 자체 캘린더 일정을 항상 읽고 Google이 연결돼 있으면 함께 겹쳐 보여 줍니다. 한 번에 90일까지, 결과가 많으면 일부만 표시합니다.",
             _schema(CalendarListEventsArgs), "read", _run_calendar_list, CalendarListEventsArgs,
         ),
         Tool(
             "calendar_propose_event",
-            "일정 생성을 제안합니다. provider는 auto, google-calendar, demo-calendar 중 선택합니다. auto는 연결된 Google Calendar를 우선하고, 없으면 연결된 데모 캘린더를 고릅니다. 승인 전에는 캘린더에 쓰지 않습니다.",
+            "일정 생성을 제안합니다. provider는 auto, google-calendar, demo-calendar, local 중 선택합니다. auto는 연결된 Google Calendar를 우선하고, 없으면 데모 캘린더, 그것도 없으면 morrow 자체 캘린더(local)로 제안합니다. 승인 전에는 캘린더에 쓰지 않습니다.",
             _schema(CalendarProposeEventArgs), "write", _approval_only, CalendarProposeEventArgs, _request_calendar_proposal,
         ),
         Tool(

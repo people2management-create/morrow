@@ -1,3 +1,9 @@
+"""D12: a calendar proposal no longer needs a Google or demo-calendar connection.
+
+morrow's own calendar (``calendar_events``) always exists, so the tool proposes there and
+the previous 「캘린더가 연결되어 있지 않습니다」 guidance is gone.
+"""
+
 from __future__ import annotations
 
 import json
@@ -11,9 +17,6 @@ from app import config
 from app.services import agent_loop
 from app.tools.base import ToolContext
 from app.tools.builtin import build_registry
-
-
-CONNECTION_MESSAGE = "캘린더가 연결되어 있지 않습니다. 설정에서 캘린더를 연결한 뒤 다시 요청해 주세요."
 
 
 def make_client(tmp_path, monkeypatch) -> TestClient:
@@ -73,7 +76,7 @@ def _mock_transport(handler):
     return httpx.MockTransport(dispatch)
 
 
-def test_unconnected_calendar_returns_structured_guidance_without_approval(tmp_path, monkeypatch):
+def test_unconnected_calendar_proposal_uses_the_own_calendar(tmp_path, monkeypatch):
     client = make_client(tmp_path, monkeypatch)
     headers, user_id = signup(client)
     tool = build_registry().get("calendar_propose_event")
@@ -81,12 +84,15 @@ def test_unconnected_calendar_returns_structured_guidance_without_approval(tmp_p
     result = tool.request_approval(ToolContext(user_id), proposal_args(tool))
 
     assert result is not None
-    assert result.ok is False
-    assert result.content == {"message": CONNECTION_MESSAGE, "needs_connection": True}
-    assert result.summary.startswith(CONNECTION_MESSAGE)
-    assert "Google Calendar" in result.summary and "데모 캘린더" in result.summary
-    assert result.approval_id is None
-    assert client.get("/api/approvals", headers=headers).json() == []
+    assert result.ok is True
+    assert result.approval_id
+    assert result.content["kind"] == "calendar.create"
+    assert "연결" not in result.summary
+    approvals = client.get("/api/approvals", headers=headers).json()
+    assert len(approvals) == 1
+    assert approvals[0]["id"] == result.approval_id
+    assert approvals[0]["payload"]["provider"] == "local"
+    assert approvals[0]["payload"]["destination"] == "morrow 자체 캘린더"
 
 
 @pytest.mark.parametrize("provider", ["demo-calendar", "google-calendar"])
@@ -115,7 +121,21 @@ def test_connected_calendar_still_creates_one_approval(tmp_path, monkeypatch, pr
     assert approvals[0]["payload"]["provider"] == provider
 
 
-def test_unconnected_tool_error_does_not_break_agent_loop(tmp_path, monkeypatch):
+def test_explicit_local_provider_is_accepted_by_the_tool(tmp_path, monkeypatch):
+    client = make_client(tmp_path, monkeypatch)
+    headers, user_id = signup(client)
+    tool = build_registry().get("calendar_propose_event")
+
+    result = tool.request_approval(
+        ToolContext(user_id), {**proposal_args(tool), "provider": "local"}
+    )
+
+    assert result is not None and result.ok is True
+    approvals = client.get("/api/approvals", headers=headers).json()
+    assert approvals[0]["payload"]["provider"] == "local"
+
+
+def test_unconnected_tool_call_keeps_the_agent_loop_healthy(tmp_path, monkeypatch):
     client = make_client(tmp_path, monkeypatch)
     headers, _ = signup(client)
     monkeypatch.setenv("AGENT_MODE", "auto")
@@ -138,7 +158,7 @@ def test_unconnected_tool_error_does_not_break_agent_loop(tmp_path, monkeypatch)
                     )
                 ]
             )
-        return _completion("The mocked assistant continues after a tool error.")
+        return _completion("The mocked assistant continues after a tool call.")
 
     monkeypatch.setattr(agent_loop, "MODEL_TRANSPORT", _mock_transport(handler))
     response = client.post(
@@ -150,12 +170,12 @@ def test_unconnected_tool_error_does_not_break_agent_loop(tmp_path, monkeypatch)
     assert response.status_code == 200, response.text
     assert len(requests) == 2
     tool_events = response.json()["message"]["tool_events"]
-    assert tool_events[0]["status"] == "error"
-    assert tool_events[0]["ok"] is False
-    assert response.json()["message"]["content"] == "The mocked assistant continues after a tool error."
-    assert client.get("/api/approvals", headers=headers).json() == []
+    assert tool_events[0]["status"] == "approval_pending"
+    assert tool_events[0]["ok"] is True
+    assert response.json()["message"]["content"] == "The mocked assistant continues after a tool call."
+    approvals = client.get("/api/approvals", headers=headers).json()
+    assert len(approvals) == 1
+    assert approvals[0]["kind"] == "calendar.create"
     tool_payload = json.loads(requests[1]["messages"][-1]["content"])
-    assert tool_payload == {
-        "ok": False,
-        "result": {"message": CONNECTION_MESSAGE, "needs_connection": True},
-    }
+    assert tool_payload["ok"] is True
+    assert tool_payload["result"]["kind"] == "calendar.create"
