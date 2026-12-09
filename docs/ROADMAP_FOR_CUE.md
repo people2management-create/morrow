@@ -159,7 +159,7 @@
 | W7-ui-topics | G2 | 완료(기본 off) | [PR #99](https://github.com/people2management-create/morrow/pull/99) |
 | W7-ui-metrics | G2 | 검토 중 | [PR #100](https://github.com/people2management-create/morrow/pull/100); admin.py/test_metrics.py 범위 확장(사용자 승인) |
 | W7-readiness | G2 | 진행 중(초안 PR #95; G1 및 coordinator 승인 대기) | [PR #95](https://github.com/people2management-create/morrow/pull/95) |
-| W7-shared-split | G3 | 검토 중 | [PR #105](https://github.com/people2management-create/morrow/pull/105) |
+| W7-shared-split | G3 | 완료 | [PR #105](https://github.com/people2management-create/morrow/pull/105) [`e4bd79a`](https://github.com/people2management-create/morrow/commit/e4bd79a) |
 
 Cue 트랙이 아닌 병합: [PR #93](https://github.com/people2management-create/morrow/pull/93) [`271b73a`](https://github.com/people2management-create/morrow/commit/271b73a)(Jina 검색 공급자·DuckDuckGo 폴백 전용·SearXNG 엔진/카테고리 전달·읽기 전용 `read_web_page` 도구; 운영은 `WEB_READ_ENABLED=1`, 운영 배포 완료).
 
