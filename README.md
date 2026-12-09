@@ -30,7 +30,7 @@
 - **도구 호출 에이전트 (`AGENT_MODE`)** — `off`(기본)는 기존 키워드 검색·채팅 경로입니다. `auto`이면 모델이 `web_search`, `read_document`, `search_documents`, `list_memories`, `search_memories`, `save_memory_proposal`, `search_conversations`, `calendar_list_events`, `calendar_find_free_slots`, `calendar_check_conflicts`, `calendar_propose_event`, `create_schedule`, `generate_image`, `current_time`과 위 플래그로 켜지는 도구를 고릅니다. 쓰기·외부·실행 도구는 승인 전에는 실행되지 않습니다(`APPROVAL_POLICY=strict`만 지원). SSE 이벤트에는 `step`·`index`가 붙습니다.
 - **관측** — 관리자용 `GET /api/admin/metrics`(기본 `METRICS_RANGE_DAYS=7`일), 도구 호출·승인·인젝션 의심 감사 로그. 프롬프트 본문은 저장하지 않습니다.
 - **코드 초안** — 서버 모델로 초안 생성(스트리밍). 초안 생성 자체는 코드를 실행하지 않습니다. 실행은 위 샌드박스를 켠 경우의 `run_code`만 해당합니다.
-- **에이전트 탭(시연) — 백엔드 제거 완료 (D3-orchestrator-cleanup)** — 캘린더·코딩·이미지 모의 작업자를 병렬로 돌리던 예전 오케스트레이터 API(`/api/orchestrator/run`)는 2026-12-09에 제거했습니다. 실제 도구 루프와는 원래 별개였고 외부 변경도 하지 않았습니다. 프런트의 시연 탭은 PR #88 병합 뒤 프런트 PR에서 함께 제거하며, 그때까지는 그 탭이 오류를 보여 줍니다.
+- **에이전트 탭(시연) — 백엔드 제거 완료 (D3-orchestrator-cleanup)** — 캘린더·코딩·이미지 모의 작업자를 병렬로 돌리던 예전 오케스트레이터 API(`/api/orchestrator/run`)는 2026-12-09에 제거했습니다. 실제 도구 루프와는 원래 별개였고 외부 변경도 하지 않았습니다. 프런트의 시연 탭은 #88 병합 뒤 다음 프런트 PR에서 함께 제거하며, 그때까지는 그 탭이 오류를 보여 줍니다.
 
 인증은 이메일 + PBKDF2-SHA256, opaque 세션(SQLite에 해시 저장, 14일)입니다. 웹 프런트는 HttpOnly 세션 쿠키 + CSRF 토큰을 쓰며(Track C2), 기존 Bearer 클라이언트 호환은 `AUTH_ALLOW_BEARER`(기본 `1`)로 유지합니다. 로그인 속도 제한·잠금, 가입 모드(`SIGNUP_MODE`), 초대, 관리자 CLI가 있습니다. 대화·기억·문서·일정·승인·생성 이미지는 계정별로 분리됩니다.
 
