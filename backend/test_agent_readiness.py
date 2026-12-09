@@ -791,7 +791,13 @@ def test_w7_readiness_migration_wal_and_recent_backup_checks_are_read_only(monke
         db_bytes_before = db_path.read_bytes()
         rows = {item.name: item for item in readiness_check.run_checks()}
         assert rows["database migrations"].status == "PASS"
-        assert rows["database migrations"].detail.startswith("최신 저장소 버전 24까지 적용됨")
+        migration_dir = Path(__file__).parent / "app" / "migrations"
+        latest_migration = max(
+            int(path.name[:4]) for path in migration_dir.glob("[0-9][0-9][0-9][0-9]_*.sql")
+        )
+        assert rows["database migrations"].detail.startswith(
+            f"최신 저장소 버전 {latest_migration}까지 적용됨"
+        )
         assert rows["SQLite journal mode"].status == "PASS"
         assert rows["SQLite WAL sidecar"].status == "PASS"
         assert rows["database backups"].status == "PASS"

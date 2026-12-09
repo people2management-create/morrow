@@ -827,3 +827,49 @@ def web_read_max_chars() -> int:
 
 def web_read_max_bytes() -> int:
     return _bounded_int("WEB_READ_MAX_BYTES", 2_000_000, 100_000, 10_000_000)
+
+
+# --- D10 messenger channels ---
+def channels_enabled() -> bool:
+    """External messaging channels are disabled unless explicitly enabled."""
+    return os.getenv("CHANNELS_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def telegram_mode() -> str:
+    value = os.getenv("TELEGRAM_MODE", "poll").strip().lower()
+    return value if value in {"poll", "webhook"} else "poll"
+
+
+def telegram_bot_token() -> str | None:
+    value = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    return value or None
+
+
+def telegram_webhook_secret() -> str | None:
+    value = os.getenv("TELEGRAM_WEBHOOK_SECRET", "").strip()
+    return value or None
+
+
+def channel_pairing_code_ttl_seconds() -> int:
+    return _bounded_int("CHANNEL_PAIRING_CODE_TTL_SECONDS", 600, 60, 3600)
+
+
+def channel_rate_limit_per_minute() -> int:
+    return _bounded_int("CHANNEL_RATE_LIMIT_PER_MINUTE", 10, 1, 60)
+
+
+def app_public_url() -> str | None:
+    value = os.getenv("APP_PUBLIC_URL", "").strip().rstrip("/")
+    return value or None
+
+
+def channels_readiness() -> tuple[str, str]:
+    if not channels_enabled():
+        return "PASS", "비활성 (기본 off)"
+    if not telegram_bot_token():
+        return "WARN", "활성이나 텔레그램 봇 토큰이 설정되지 않았습니다 (값은 표시하지 않음)"
+    if not app_public_url():
+        return "WARN", "웹 앱 주소가 설정되지 않아 승인 링크를 보낼 수 없습니다"
+    if telegram_mode() == "webhook" and not telegram_webhook_secret():
+        return "WARN", "webhook secret token이 설정되지 않았습니다 (값은 표시하지 않음)"
+    return "PASS", f"{telegram_mode()} 모드 설정됨 (비밀 값은 표시하지 않음)"
