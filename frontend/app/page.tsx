@@ -12,6 +12,7 @@ import TasksPanel from "./TasksPanel";
 import TopicsPanel from "./TopicsPanel";
 import MetricsPanel from "./MetricsPanel";
 import ChannelsSettings from "./ChannelsSettings";
+import CalendarPanel from "./CalendarPanel";
 import { FEATURE_TABS, clearFeatureTabAvailabilityCache, useFeatureTabAvailability } from "./featureTabs";
 import {
   api, fetchImage, streamApi, Approval, AuditItem, CalendarEvent, ClearEvent, Conversation, ConversationSearchResult, DocumentItem, formatBytes,
@@ -632,7 +633,7 @@ export default function Home() {
         {query.trim().length < 2 && !conversations.length && <div className="empty-sidebar">대화가 아직 없습니다.</div>}
       </div>
       <div className="sidebar-spacer" />
-      <div className="sidebar-connector"><div className="connector-icon"><Icon name="calendar" /></div><div><strong>Google Calendar</strong><span>{integration?.connected ? "연결됨" : integration?.configured ? "연결 필요" : "설정 필요"}</span></div><span className={`status-dot ${integration?.connected ? "online" : ""}`} /></div>
+      <div className="sidebar-connector"><div className="connector-icon"><Icon name="calendar" /></div><div><strong>내 캘린더</strong><span>Google: {integration?.connected ? "연결됨" : "미연결"}</span></div><span className={`status-dot ${integration?.connected ? "online" : ""}`} /></div>
       <button className="profile-row" onClick={() => setView("settings")}><div className="avatar">{user.email.slice(0, 1).toUpperCase()}</div><div className="profile-text"><strong>{user.email}</strong><span>개인 작업 공간</span></div><span className="profile-more">···</span></button>
     </aside>
     {mobileMenu && <button className="sidebar-scrim" onClick={() => setMobileMenu(false)} aria-label="메뉴 닫기" />}
@@ -686,17 +687,7 @@ export default function Home() {
           <div className="info-banner"><span className="info-mark">i</span><p><strong>사용자 통제</strong> 기억 기능을 끄면 저장된 기억이 삭제되지는 않지만 AI 답변에 사용되지 않습니다. 목록에서 개별 삭제할 수 있습니다.</p></div>
         </section>}
 
-        {view === "calendar" && <section className="page-panel">
-          <div className="page-heading"><div><div className="eyebrow">APPROVED ACTIONS</div><h1>일정</h1><p>Google 기본 캘린더를 읽고, 여기서 확인·승인한 일정만 생성합니다.</p></div><span className="page-icon calendar-icon"><Icon name="calendar" /></span></div>
-          <div className={`integration-banner ${integration?.connected ? "connected" : ""}`}><div className="integration-badge"><Icon name="calendar" /></div><div className="integration-copy"><div><strong>{integration?.name || "Google Calendar"}{!integration?.connected && <span className="demo-tag">{integration?.configured ? "연결 전" : "설정 필요"}</span>}</strong><p>{integration?.notice || "Google Cloud OAuth 설정을 완료하면 연결할 수 있습니다."}</p><small>권한 범위: Google Calendar 일정 조회·관리</small></div></div><button className={integration?.connected ? "secondary-btn" : "primary-btn"} disabled={!integration?.connected && !integration?.configured} onClick={() => void toggleCalendar()}>{integration?.connected ? "연결 해제" : integration?.configured ? "Google 연결" : "설정 필요"}</button></div>
-          {approvals.some(item => ["pending", "processing", "failed", "expired"].includes(item.status)) && <section aria-labelledby="pending-approvals-title"><div className="section-title-row pending-title"><div><h2 id="pending-approvals-title">승인 및 요청 상태</h2><span>대기 중인 요청은 여기서 승인하거나 거절하고, 처리 중·실패·만료 요청의 상태도 확인할 수 있습니다.</span></div></div>{approvals.filter(item => ["pending", "processing", "failed", "expired"].includes(item.status)).map(item => <ApprovalCard key={item.id} item={item} onDecision={(id, decision) => void handleApproval(id, decision)} />)}</section>}
-          {integration?.connected ? <>
-            <div className="section-title-row"><div><h2>새 일정 제안</h2><span>승인 전에는 캘린더가 바뀌지 않습니다.</span></div></div>
-            <form className="event-form" onSubmit={proposeEvent}><div className="form-grid"><label className="field-label">일정 이름<input required value={eventTitle} onChange={e => setEventTitle(e.target.value)} placeholder="예: 치과 정기 검진" /></label><label className="field-label">시작<input required type="datetime-local" value={eventStart} onChange={e => setEventStart(e.target.value)} /></label><label className="field-label">종료<input required type="datetime-local" value={eventEnd} onChange={e => setEventEnd(e.target.value)} /></label><label className="field-label">메모 (선택)<input value={eventNotes} onChange={e => setEventNotes(e.target.value)} placeholder="위치, 준비물 등" /></label></div><div className="form-footer"><span>시간대는 현재 기기 설정을 사용합니다.</span><button className="primary-btn" disabled={!eventTitle.trim() || !eventStart || !eventEnd}>미리보기 요청 <Icon name="arrow" /></button></div></form>
-            <div className="section-title-row"><div><h2>캘린더 일정</h2><span>{events.length}개</span></div></div>{events.length ? <div className="event-list">{events.map(item => <article className="event-item" key={item.id}><div className="event-date"><strong>{new Intl.DateTimeFormat("ko-KR", { day: "2-digit" }).format(new Date(item.starts_at))}</strong><span>{new Intl.DateTimeFormat("ko-KR", { month: "short" }).format(new Date(item.starts_at))}</span></div><div className="event-copy"><strong>{item.title}</strong><span>{formatDate(item.starts_at)} – {formatDate(item.ends_at, { hour: "2-digit", minute: "2-digit" })}</span>{item.notes && <small>{item.notes}</small>}</div><span className="event-verified"><Icon name="check" /> 확인됨</span></article>)}</div> : <div className="empty-state compact"><div className="empty-state-icon"><Icon name="calendar" /></div><strong>아직 등록된 일정이 없습니다</strong><span>위에서 일정을 제안한 후 승인하면 여기에 표시됩니다.</span></div>}
-          </> : <div className="connect-empty"><span className="connect-empty-icon"><Icon name="calendar" /></span><h2>{integration?.configured ? "Google Calendar를 연결하세요" : "Google OAuth 설정이 필요합니다"}</h2><p>{integration?.configured ? "연결을 누르면 Google 승인 화면으로 이동합니다. OAuth 범위와 계정은 Google에서 직접 확인할 수 있습니다." : "서버에 GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI, GOOGLE_TOKEN_ENCRYPTION_KEY를 설정한 뒤 연결할 수 있습니다."}</p><button className="primary-btn" disabled={!integration?.configured} onClick={() => void toggleCalendar()}>{integration?.configured ? "Google 연결" : "설정 필요"}</button></div>}
-          <div className="info-banner"><span className="info-mark">i</span><p><strong>외부 변경 승인</strong> Google 일정 생성은 이 화면에서 내용을 확인하고 명시적으로 승인한 뒤에만 진행됩니다. 연결 전에는 계정 승인이나 API 요청을 시작하지 않습니다.</p></div>
-        </section>}
+        {view === "calendar" && <CalendarPanel />}
 
         {view === "settings" && <section className="page-panel">
           <div className="page-heading"><div><div className="eyebrow">CONTROL & PRIVACY</div><h1>설정</h1><p>계정, 데이터, 연결 상태를 관리합니다.</p></div><span className="page-icon settings-icon"><Icon name="settings" /></span></div>
