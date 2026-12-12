@@ -14,6 +14,16 @@ from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parent
 ENV_EXAMPLE = BACKEND / ".env.example"
+README = BACKEND.parent / "README.md"
+LIVE_VOICE_DEFAULTS = {
+    "LIVE_VOICE_ENABLED": "0",
+    "LIVEKIT_URL": "",
+    "LIVEKIT_API_KEY": "",
+    "LIVEKIT_API_SECRET": "",
+    "DEEPGRAM_API_KEY": "",
+    "CARTESIA_API_KEY": "",
+    "CARTESIA_VOICE_ID": "",
+}
 
 # os.getenv("X"...), os.environ.get("X"...), os.environ["X"], and the config
 # helpers _bounded_int("X", ...) / _bounded_float("X", ...).
@@ -66,3 +76,18 @@ def test_env_example_has_no_stale_keys() -> None:
     assigned = set(_ASSIGNED.findall(ENV_EXAMPLE.read_text(encoding="utf-8")))
     stale = sorted(assigned - set(code_env_keys()))
     assert not stale, f"backend/.env.example lists keys no code reads: {stale}"
+
+
+def test_live_voice_settings_are_off_or_empty_and_documented() -> None:
+    env_text = ENV_EXAMPLE.read_text(encoding="utf-8")
+    readme_text = README.read_text(encoding="utf-8")
+    for key, expected_default in LIVE_VOICE_DEFAULTS.items():
+        line = next((item for item in env_text.splitlines() if item.startswith(f"{key}=")), None)
+        assert line is not None, f"backend/.env.example must list {key}"
+        actual_default = line.split("=", 1)[1].split("#", 1)[0].strip()
+        assert actual_default == expected_default, f"{key} must default to {expected_default!r}"
+
+        if expected_default:
+            assert f"| `{key}` | `{expected_default}` |" in readme_text
+        else:
+            assert f"| `{key}` | (빈 값) |" in readme_text

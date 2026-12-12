@@ -110,6 +110,7 @@ def test_status_is_authenticated_and_returns_configuration_flags_only(voice_cont
         "enabled": True,
         "stt_configured": True,
         "tts_configured": True,
+        "live_voice_enabled": False,
         "max_upload_bytes": 10 * 1024 * 1024,
         "max_audio_seconds": 120,
     }
