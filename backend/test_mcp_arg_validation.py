@@ -11,7 +11,7 @@ import pytest
 
 from app import config
 from app.database import get_db, init_db
-from app.services import mcp_manager
+from app.services import approvals, mcp_manager
 from app.tools import mcp_tools
 from app.tools.base import ToolContext
 
@@ -204,6 +204,38 @@ def test_strict_mode_blocks_a_read_only_call_before_the_client(fake_mcp, monkeyp
     assert accepted.ok is True
     assert accepted.untrusted is True
     assert calls == [{"server_id": "synthetic-mcp-server", "tool": "read_tool", "arguments": {"query": "synthetic"}}]
+
+
+def test_external_run_never_reaches_the_client_before_approval(fake_mcp):
+    """P1: a direct ``run`` of a non-read-only remote tool is blocked before the client."""
+    tools, calls = fake_mcp
+    tool = tools["mcp_validation__write_tool"]
+    assert tool.risk == "external"
+    assert tool.request_approval is not None
+
+    blocked = tool.run(ToolContext(USER_ID), {"query": "synthetic"})
+    assert blocked.ok is False
+    assert "승인" in blocked.summary
+    assert calls == []
+
+
+def test_approved_call_still_reaches_the_client(fake_mcp, monkeypatch):
+    """P1: the approval path (``mcp.call``) keeps performing the remote call."""
+    tools, calls = fake_mcp
+    # The fake client exposes a synthetic server that has no stored row to look up again.
+    monkeypatch.setattr(mcp_manager, "get_server", lambda user_id, server_id: _server())
+    pending = tools["mcp_validation__write_tool"].request_approval(
+        ToolContext(USER_ID), {"query": "synthetic"}
+    )
+    assert pending.approval_id
+    assert calls == []
+
+    result = approvals.approve_approval(pending.approval_id, {"id": USER_ID})
+    assert result["status"] == "approved"
+    assert result["result"] == "synthetic result"
+    assert calls == [
+        {"server_id": "synthetic-mcp-server", "tool": "write_tool", "arguments": {"query": "synthetic"}}
+    ]
 
 
 def test_schema_problem_codes_are_stable():

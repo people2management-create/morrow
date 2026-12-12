@@ -194,7 +194,7 @@ def test_sync_adapter_works_inside_an_already_running_event_loop(monkeypatch):
     assert len(tools) == 3
 
 
-def test_approval_executes_stdio_tool_and_tool_result_is_untrusted(tmp_path, monkeypatch):
+def test_approval_executes_stdio_tool_and_a_direct_run_is_blocked(tmp_path, monkeypatch):
     _setup(tmp_path, monkeypatch)
     monkeypatch.setenv("MCP_STDIO_ALLOWED", "1")
     monkeypatch.setenv("MCP_ENABLED", "1")
@@ -216,10 +216,41 @@ def test_approval_executes_stdio_tool_and_tool_result_is_untrusted(tmp_path, mon
     assert result["result"] == "approved synthetic response"
 
     called = echo_tool.run(context, {"text": "untrusted synthetic response"})
-    assert called.ok is True
-    assert called.content == "untrusted synthetic response"
-    assert called.untrusted is True
+    # P1: a non-read-only remote tool's own handler never reaches the server.
+    assert echo_tool.risk == "external"
+    assert called.ok is False
+    assert "승인" in called.summary
+    assert called.untrusted is False
     assert mcp_manager.get_server("u1", created["id"]).id == created["id"]
+
+
+def test_confirmed_read_only_mcp_tool_still_runs_directly(tmp_path, monkeypatch):
+    """P1: blocking the external ``run`` must leave annotated read-only tools alone."""
+    _setup(tmp_path, monkeypatch)
+    monkeypatch.setenv("MCP_STDIO_ALLOWED", "1")
+    monkeypatch.setenv("MCP_ENABLED", "1")
+    monkeypatch.setenv("MCP_CALL_TIMEOUT", "5")
+    server = _stdio_server(allowed_tools=("echo",))
+    mcp_manager.create_server(
+        "u1",
+        {
+            "name": server.name,
+            "transport": "stdio",
+            "command": server.command,
+            "allowed_tools": ["echo"],
+            "confirmed": True,
+        },
+        is_admin=True,
+    )
+    tools = build_mcp_tools("u1", mcp_manager.MCPClient())
+    echo_tool = next(tool for tool in tools if tool.name == "mcp_stub_server__echo")
+    assert echo_tool.risk == "read"
+    assert echo_tool.request_approval is None
+
+    result = echo_tool.run(ToolContext(user_id="u1"), {"text": "read-only synthetic response"})
+    assert result.ok is True
+    assert result.content == "read-only synthetic response"
+    assert result.untrusted is True
 
 
 def test_mcp_timeout_config_defaults_to_fifteen_seconds(monkeypatch):
