@@ -5,7 +5,8 @@
 > 목적: 오픈소스 AI 비서/에이전트 프로젝트와 비교해 morrow에서 **더 발전시켜야 할 기능**을 찾고, Cue가 그대로 구현할 수 있는 **작업 단위(Task)** 로 정리한다.
 > Cue는 이 문서를 읽고 **웨이브 7은 모두 완료**(최종 `64d0c70`, 「웨이브 7 진행 현황」)임을 확인한 뒤, **웨이브 8 = 「다음 작업 — 병렬 트랙 세트 (D1–D10, 개발 AI·Cue 분담)」 절에서 담당이 Cue인 D7-vision·D9-voice·D10-messenger-channel**을 **트랙마다 별도 브랜치·PR**로 병렬 진행한다. 각 PR은 진행 현황 표에서 **자기 트랙 행만** 고친다. 트랙을 섞지 말고, 「웨이브 8 대기 항목」(enforce 등)은 시작 조건이 충족될 때까지 시작하지 말 것. 아래 웨이브 6 절은 **완료 기록**이다(다시 구현하지 말 것). **운영 서버·`.env`·`.env.local`·`AGENT_MODE`·모델 바이너리·사이드카/판단 모델/리랭커/Colima/Docker 설정은 건드리지 말 것(`docker pull`/`docker run` 금지, enforce·가드 block 기본값 변경 금지).** 판단 모델 주소는 운영자가 설정한다(문서에서는 `<EVO-X2 tailnet 주소>`). 재스모크·실기기 확인·켜기·launchd 설치는 사용자 몫이다. **별도 개발 AI(D5·D6·D8)와 Cue(D7·D9·D10)는 같은 「병렬 트랙 세트 (D1–D10)」 절의 담당·파일 소유 지도를 따르고 서로의 소유 파일을 건드리지 않는다.**
 > 근거 표기: ✅ = 해당 저장소 README/공식 문서/디렉터리에서 직접 확인함 · ❓ = 확인하지 못했거나 문서가 모호함(구현 전에 직접 확인할 것) · ❌ = 없음.
-> **2026-12-12 재동기화(Wave 9 P3):** `main` @ [`0a604e5`](https://github.com/people2management-create/morrow/commit/0a604e5)([PR #124](https://github.com/people2management-create/morrow/pull/124) D12b 병합)를 기준으로 진행 현황 5행(D12b·P2-1·P2-2·P2-4·P0-0)과 「남은 구현」 8·11·13·18·19·20·21번을 `gh pr list --state merged`·`git log`로 확인한 실제 병합 상태에 맞췄다. 현재 `main`은 [`070bf0b`](https://github.com/people2management-create/morrow/commit/070bf0b)([PR #125](https://github.com/people2management-create/morrow/pull/125) 문서 갱신 병합).
+> **2026-12-12 재동기화(Wave 9 P3):** `main` @ [`0a604e5`](https://github.com/people2management-create/morrow/commit/0a604e5)([PR #124](https://github.com/people2management-create/morrow/pull/124) D12b 병합)를 기준으로 진행 현황 5행(D12b·P2-1·P2-2·P2-4·P0-0)과 「남은 구현」 8·11·13·18·19·20·21번을 `gh pr list --state merged`·`git log`로 확인한 실제 병합 상태에 맞췄다.
+> **2026-12-12 Wave 10 계획 수립:** `main` @ [`656b2e6`](https://github.com/people2management-create/morrow/commit/656b2e6)([PR #130](https://github.com/people2management-create/morrow/pull/130) P4 LiveKit 병합) 기준으로 아래 「Wave 10 계획」 절을 추가했다.
 > 모든 저장소 링크는 `…/tree/HEAD/…`(기본 브랜치) 형식이다. 스타 수·최근 푸시 시각은 2026-12-06 GitHub API 기준이다. 진행 현황은 2026-12-09 `main` @ `3a89bf8` 코드 대조(라우터·서비스·마이그레이션·환경 변수·테스트)와 P0-1 재스모크·P0-2 재스모크(`P0-2-rerun-20261207.md`)·P0-5 C1/C2 스모크(`P0-5-C1C2-20261207.md`)·웨이브 2 스모크(`wave2-20261207.md`)·웨이브 3 스모크(`wave3-20261208.md`)·웨이브 4 스모크(`wave4-20261208.md`)·J1 실측(`j1-20261208.md`)·웨이브 5 스모크(`wave5-20261208.md`) 보고서 기준이다.
 
 ---
@@ -100,6 +101,21 @@
 - ~~OpenAPI 경로 스냅샷·공용 `conftest.py` 없음~~ → **해결**(P0-0a #64: `test_openapi_paths.py`, `backend/conftest.py`).
 - ~~분리 입도: `deps.py` 없음·`shared.py` 478줄·라우터 8개가 `from app.shared import *`~~ → **해결**(W7-shared-split [PR #105](https://github.com/people2management-create/morrow/pull/105) [`e4bd79a`](https://github.com/people2management-create/morrow/commit/e4bd79a), 2026-12-09): LLM·검색·OAuth 헬퍼가 `app/services/{llm,search,google_oauth}.py`, 의존성이 `app/deps.py`로 갔고 라우터는 명시적 import를 쓴다. `shared.py`는 기존 이름을 재노출하는 **211줄 호환 모듈**로 남았고 `from app.shared import *`는 `backend/main.py` 한 곳(테스트의 `monkeypatch.setattr("app.shared.…")` 보존)뿐이다. **후속(선택):** 호환 모듈의 단계적 제거, Ruff 규칙 추가 확대(`F401`·`F811` 등).
 - ~~레거시 마이그레이션 테스트 픽스처는 `users` 테이블만 만든다~~ → **해결**(W7-legacy-fixture [PR #87](https://github.com/people2management-create/morrow/pull/87) [`14d5e7c`](https://github.com/people2management-create/morrow/commit/14d5e7c), 2026-12-09): **이미 전체 스키마가 있는** 구 DB(13개 테이블)가 `0001_initial_schema.sql`을 통과하며 행 보존·백업 무결성·재실행 멱등성·v1/v10 재개·FTS 3종 검색·외래 키를 검증한다.
+
+---
+
+## Wave 10 계획 (2026-12-12 수립, 기준 `main` @ `656b2e6`)
+
+- **공유 기준·규칙:** 공유 기준은 GitHub 저장소(`people2management-create/morrow`)와 이 문서(`docs/ROADMAP_FOR_CUE.md`)만 사용한다(로컬 경로·사설 호스트명·비밀값 기재 금지). 모든 신규 동작은 **기본 off**를 유지하고, 항목별 별도 브랜치·PR로 올리며, **PR 리뷰·병합 총괄은 피클이 경유**한다.
+
+| 순서 | 트랙 | 현재 상태 | 제안 담당 | 목표 및 범위 |
+|---|---|---|---|---|
+| 1 | **W10-1: P4 LiveKit 실시간 음성 운영 검증·안정화** | 코드 병합 완료([PR #130](https://github.com/people2management-create/morrow/pull/130), `VOICE_ENABLED=0`·`LIVE_VOICE_ENABLED=0`) | **운영자(사용자)** · **Cue**(런타임 수정 필요 시) | LiveKit Server 1.13.11 호환성, TLS/WSS·ICE/TURN 경로, 실기기 지연·단일 세션 제한 검증 뒤 활성화 여부 결정. 코드 보완이 필요하면 Cue가 별도 패치 PR 제출. |
+| 2 | **W10-2: P5(P2-3) 규칙 기반 다중 라우팅 설계·구현** | 미구현(`llm_fallback.py` 폴백·`D6` 역할 분리만 존재) | **Cue**(설계안 PR) → **개발 AI / Cue**(구현 PR) | Cue가 먼저 `LLM_PROFILES` 규칙 스키마·`chat.py`/`agent_loop.py`/`vision.py` 호환성·기본 off·응답 메타 모델 기록 설계안 PR을 올리고, 피클 리뷰 후 구현 PR 진행. |
+| 3 | **W10-3: 로컬 LLM(Gemma `:8090` → oMLX Qwen4) 연동** | 메인 Gemma·폴백 Qwen4 구조(수동 env) | **개발 AI**(연동·readiness·테스트) · **운영자**(서버·env) | W10-2 라우팅·`llm_fallback` 구조 위에서 로컬 Gemma(`:8090`) 주 경로와 oMLX Qwen4 폴백/역할 연동 경로를 정리하고, `readiness/check.py`·`.env.example`·모의 테스트를 보강(자리표시자 사용). |
+| 4 | **W10-4: 메모리 메커니즘 이식·고도화 (`#81` + `P0-4`)** | `P0-4` + `#81` 주제·에피소드 기억([PR #81](https://github.com/people2management-create/morrow/pull/81)·[PR #99](https://github.com/people2management-create/morrow/pull/99)) 기본 off | **개발 AI**(백엔드 훅·요약/회상) · **Cue**(필요 시 `TopicsPanel` 연동) · **운영자**(프로브) | morrow 자체 `#81`(주제·에피소드 기억)과 `conversation_summary.py`·`agent_loop.py` 회상/자동 기록 파이프라인을 연결·고도화(승인 저장·기본 off 유지)하고 `memory_distance_probe.py`/`memory_dedup_probe.py`로 임계값 확정. |
+
+- **병합·조율 규칙:** 각 PR은 `REQUIRE_SQLITE_VEC=1` strict pytest(xfail 0), `ruff check`, 프런트 typecheck·build·테스트 및 GitHub CI 4/4 통과 후 피클이 충돌 없는 순서(`W10-1/2 설계` → `W10-2 구현` → `W10-3` → `W10-4`)로 순차 병합한다.
 
 ---
 
