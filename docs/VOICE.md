@@ -10,6 +10,18 @@
 
 `POST` 요청은 현재 쿠키 세션의 CSRF 검증을 따릅니다. 프런트는 `morrow_csrf` 쿠키 값을 `X-CSRF-Token`에 넣습니다. 기존 호환 정책에 따라 명시적 Bearer 인증은 CSRF 예외입니다.
 
+## 2단계: LiveKit 실시간 음성 (기본 off)
+
+실시간 음성은 푸시투토크 경로와 분리되어 있으며, 파일 업로드로 대체하지 않습니다. `VOICE_ENABLED=1`, `LIVE_VOICE_ENABLED=1`, LiveKit 연결/서명 설정과 전용 워커의 Deepgram·Cartesia 설정이 모두 준비되어야 합니다. 어느 조건이든 빠지면 컨트롤은 숨고 `POST /api/voice/token`은 404로 닫힙니다. 이 저장소는 서버를 설치하거나 플래그를 켜지 않습니다.
+
+채팅 화면에서 **실시간 음성 시작**을 직접 눌러야 브라우저가 마이크 권한을 요청합니다. 브라우저는 same-origin 쿠키 세션과 CSRF 보호로 대화 ID만 토큰 API에 보내며, 백엔드는 대화 소유권을 확인하고 임의의 불투명 방/참가자 ID를 생성합니다. 반환 토큰은 해당 방에만 유효하고 최대 600초이며, 사용자의 마이크 게시와 워커 오디오 구독만 허용합니다. 카메라·화면 공유·데이터 게시·방 관리 권한은 주지 않습니다. LiveKit 표준 JWT의 `iss`에는 API key 식별자가 들어가며, API secret은 서버/워커 프로세스에만 남습니다([토큰 문서](https://docs.livekit.io/frontends/reference/tokens-grants/)).
+
+별도 `livekit-agents` 워커는 오디오 스트림에 Deepgram `nova-3` 한국어 STT와 턴 감지를 적용하고, 기존 Morrow 스트리밍 채팅 경로로 최종 사용자 발화를 처리한 뒤 Cartesia `sonic-3`로 답변 오디오를 합성해 방에 게시합니다. 기존 에이전트 모드·모델 선택·승인 절차는 바꾸지 않습니다. 워커는 대화 완료 뒤 내용 없는 갱신 신호만 브라우저에 보내 저장된 메시지와 승인 상태를 다시 불러오게 합니다.
+
+원본 오디오와 중간 전사문은 Morrow DB·파일·감사 기록·앱 로그에 저장하지 않습니다. LiveKit Agents 기록/telemetry 및 방 텍스트 출력은 끄고, transcript가 포함될 수 있는 `livekit.agents` DEBUG 로그는 사용하지 않습니다. 최종 전사문과 응답은 기존 채팅 저장 정책을 따릅니다. 사용자가 종료하거나 연결이 끊기거나 오류가 나면 마이크 트랙·방 연결·워커 세션을 정리하며, 최대 600초의 세션 만료 시에도 dispatch와 방을 서버 측에서 정리합니다.
+
+서버/워커 기본값과 비밀 경계는 저장소 루트 `README.md`와 `backend/.env.example`에 적혀 있습니다. `backend/requirements-livekit-worker.txt`는 선택 설치용 별도 의존성 목록입니다. 실제 LiveKit Server 1.13.11과 Agents 1.9.2의 호환성, 배포된 TLS/WSS·ICE/TURN 경로, 동시 세션 부하 및 실기기 지연은 운영 환경에서 검증되지 않았습니다. 이 확인과 기능 활성화는 운영자 결정이며, 그 전까지 기본 off를 유지합니다.
+
 ## 서버 설정
 
 `STT_API_BASE`와 `TTS_API_BASE`에는 OpenAI 호환 API의 루트를 설정합니다(예: `/v1`까지). 앱은 각 루트 뒤에 `/audio/transcriptions` 또는 `/audio/speech`를 붙입니다. 기본 한국어 STT 예시는 운영자가 Qwen3-ASR 기반 호환 서버를 준비해 `<맥미니 STT 서버 주소>` 형태로 주소를 지정하는 것입니다. 한국어 TTS 후보는 Supertonic-3이며, 실제 품질·지연은 운영자가 측정해야 합니다. 이 저장소에는 서버 설치·실행 명령이나 비밀 값이 포함되지 않습니다.

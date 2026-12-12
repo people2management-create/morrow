@@ -4,12 +4,13 @@ from __future__ import annotations
 import math
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from app import config
-from app.deps import current_user
+from app.deps import current_user, security
+from app.services import live_voice as live_voice_service
 from app.services import voice as voice_service
 
 _ALLOWED_AUDIO_TYPES = {
@@ -28,6 +29,17 @@ def _require_voice_enabled() -> None:
         raise HTTPException(status_code=404, detail="음성 기능을 찾을 수 없습니다.")
 
 
+def _require_live_voice_enabled() -> None:
+    if not live_voice_service.live_voice_ready():
+        raise HTTPException(status_code=404, detail="실시간 음성 기능을 찾을 수 없습니다.")
+
+
+def _cookie_session_user(request: Request, credentials=Depends(security)) -> dict[str, Any]:
+    if not credentials or credentials.scheme.lower() != "cookie":
+        raise HTTPException(status_code=401, detail="쿠키 세션 로그인이 필요합니다.")
+    return current_user(request, credentials)
+
+
 router = APIRouter(
     prefix="/api/voice",
     tags=["voice"],
@@ -39,6 +51,11 @@ class SpeakInput(BaseModel):
     text: str
 
 
+class LiveVoiceTokenInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    conversation_id: str = Field(min_length=1, max_length=128)
+
+
 @router.get("/status")
 def status(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
     del user
@@ -46,9 +63,21 @@ def status(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
         "enabled": True,
         "stt_configured": bool(config.stt_api_base()),
         "tts_configured": bool(config.tts_api_base()),
+        "live_voice_enabled": live_voice_service.live_voice_ready(),
         "max_upload_bytes": config.voice_max_upload_bytes(),
         "max_audio_seconds": config.voice_max_audio_seconds(),
     }
+
+
+@router.post("/token", dependencies=[Depends(_require_live_voice_enabled)])
+async def live_voice_token(
+    payload: LiveVoiceTokenInput,
+    response: Response,
+    user: dict[str, Any] = Depends(_cookie_session_user),
+) -> dict[str, Any]:
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+    return await live_voice_service.create_live_voice_session(user, payload.conversation_id)
 
 
 @router.post("/transcribe")

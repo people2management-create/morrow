@@ -304,6 +304,9 @@
   "/api/voice/status": [
     "get"
   ],
+  "/api/voice/token": [
+    "post"
+  ],
   "/api/voice/transcribe": [
     "post"
   ]

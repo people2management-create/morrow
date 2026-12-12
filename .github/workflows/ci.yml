@@ -53,6 +53,9 @@ jobs:
       - name: Test system health status
         run: npm run test:system-health
         working-directory: frontend
+      - name: Test LiveKit voice lifecycle
+        run: npm run test:live-voice
+        working-directory: frontend
       - name: Test Markdown rendering
         run: npm run test:markdown-rendering
         working-directory: frontend

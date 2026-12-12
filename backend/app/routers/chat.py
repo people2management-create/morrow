@@ -410,6 +410,20 @@ def send_chat(payload: ChatInput, user: dict[str, Any] = Depends(current_user)) 
 
 @router.post("/api/chat/stream")
 def stream_chat(payload: ChatInput, user: dict[str, Any] = Depends(current_user)) -> StreamingResponse:
+    return _stream_chat_response(payload, user)
+
+
+def stream_chat_for_live_voice(payload: ChatInput, user: dict[str, Any]) -> StreamingResponse:
+    """Reuse the normal chat/approval path without logging exception text or transcripts."""
+    return _stream_chat_response(payload, user, privacy_safe_logs=True)
+
+
+def _stream_chat_response(
+    payload: ChatInput,
+    user: dict[str, Any],
+    *,
+    privacy_safe_logs: bool = False,
+) -> StreamingResponse:
     agent_enabled = config.agent_mode() == "auto" and model_configured()
     ctx = prepare_chat(payload, user, legacy_search=not agent_enabled)
 
@@ -480,7 +494,10 @@ def stream_chat(payload: ChatInput, user: dict[str, Any] = Depends(current_user)
                         _persist_tool_records(conn, user["id"], ctx["conversation_id"], None, tool_records)
             raise
         except Exception as exc:
-            logger.warning("streaming chat failed: %s: %s", type(exc).__name__, exc)
+            if privacy_safe_logs:
+                logger.warning("live voice chat stream failed (%s)", type(exc).__name__)
+            else:
+                logger.warning("streaming chat failed: %s: %s", type(exc).__name__, exc)
             if parts:
                 parts.append("\n\n(응답이 중간에 중단되었습니다.)"); yield sse("delta", {"text": parts[-1]})
         answer = "".join(parts)

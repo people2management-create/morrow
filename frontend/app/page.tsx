@@ -15,6 +15,7 @@ import ChannelsSettings from "./ChannelsSettings";
 import CalendarPanel from "./CalendarPanel";
 import SubagentsStatus from "./SubagentsStatus";
 import { FEATURE_TABS, clearFeatureTabAvailabilityCache, useFeatureTabAvailability } from "./featureTabs";
+import LiveVoice from "./LiveVoice";
 import {
   api, fetchImage, streamApi, Approval, AuditItem, CalendarEvent, ClearEvent, Conversation, ConversationSearchResult, DocumentItem, formatBytes,
   formatDate, GeneratedImage, ImageModelInfo, ImageModelList, imageModelLabel, IMAGE_MODEL_STORAGE_KEY, Integration, Memory, Message, User,
@@ -270,6 +271,13 @@ export default function Home() {
       setDocuments(docs); setMemories(memo); setProposedMemories(proposed); setAudit(auditItems); setHealth(status);
     } catch (err) { setError(err instanceof Error ? err.message : "데이터를 불러오지 못했습니다."); }
   }, [user]);
+
+  const refreshAfterLiveVoice = useCallback(async () => {
+    if (!user || !activeId) return;
+    try { setMessages(await api<Message[]>(`/api/conversations/${activeId}/messages`)); }
+    catch (err) { setError(err instanceof Error ? err.message : "음성 대화 기록을 불러오지 못했습니다."); }
+    await Promise.all([refreshConversations(), refreshCalendar(), refreshOther()]);
+  }, [activeId, user, refreshConversations, refreshCalendar, refreshOther]);
 
   useEffect(() => {
     if (!user) return;
@@ -656,6 +664,7 @@ export default function Home() {
             {selectedDocs.length > 0 && <div className="selected-files">{documents.filter(doc => selectedDocs.includes(doc.id)).map(doc => <span className="file-chip" key={doc.id}><span className="file-chip-dot" />{doc.file_name}<button type="button" onClick={() => setSelectedDocs(prev => prev.filter(id => id !== doc.id))} aria-label="첨부 해제"><Icon name="close" /></button></span>)}</div>}
             <textarea value={draft} onChange={e => setDraft(e.target.value)} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void sendMessage(); } }} placeholder="무엇이든 물어보세요…" rows={2} aria-label="메시지 입력" />
             <VoiceInput onTranscription={text => setDraft(text)} textToRead={messages.filter(message => message.role === "assistant" && message.status !== "streaming").at(-1)?.content || ""} />
+            <LiveVoice conversationId={activeId} onConversationUpdated={refreshAfterLiveVoice} />
             <div className="composer-actions"><div className="compose-tools"><button type="button" className="tool-button" onClick={() => fileInput.current?.click()} title="파일 첨부"><Icon name="clip" /><span>파일 첨부</span></button><span className="composer-separator" /><span className="compose-note">Shift + Enter로 줄 바꿈</span></div><button className="send-button" disabled={!draft.trim() || sending} aria-label="메시지 보내기"><Icon name="send" /></button></div>
           </form><input ref={fileInput} className="hidden-input" type="file" multiple accept=".pdf,.txt,.md,.csv,.json,.docx,.png,.jpg,.jpeg,.webp,.gif" onChange={e => void uploadFiles(e.target.files)} /><div className="composer-disclaimer">AI 응답은 부정확할 수 있습니다. 중요한 내용은 출처를 확인해 주세요.</div></div>
         </section>}

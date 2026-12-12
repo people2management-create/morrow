@@ -592,3 +592,19 @@ PDF 렌더링에는 `pypdfium2`와 Pillow가 필요합니다. 렌더러가 없�
 | `TTS_MAX_CHARS` | `1000` | TTS 요청 글자 상한(1–10000). |
 | `VOICE_MAX_UPLOAD_BYTES` | `10485760` | 오디오 파일 최대 바이트(10 MiB 기본값). |
 | `VOICE_MAX_AUDIO_SECONDS` | `120` | 컨테이너 메타데이터 또는 WebM Opus 블록 타임코드로 검증하는 최대 오디오 길이(초). |
+
+#### Wave 9 P4: LiveKit 실시간 음성 (기본 off)
+
+실시간 음성은 기존 푸시투토크와 별도입니다. `VOICE_ENABLED=1`과 `LIVE_VOICE_ENABLED=1`, LiveKit 서버 및 스트리밍 STT/TTS 설정이 모두 있어야 채팅 화면에 시작 버튼이 나타납니다. 버튼을 직접 눌렀을 때만 마이크 권한을 요청하며, 브라우저는 HTTPS 앱에서 신뢰된 `wss://` 주소로 WebRTC 연결합니다. 사용자 토큰은 해당 세션의 마이크 게시·오디오 구독만 허용하고 최대 10분 유효합니다. LiveKit 표준 JWT의 `iss`에는 API key 식별자가 포함되며, API secret과 서버 설정은 백엔드/전용 워커에만 둡니다. 자격증명은 로그·DB·파일에 기록하지 않습니다. 전용 워커 의존성은 `backend/requirements-livekit-worker.txt`에 분리되어 있습니다.
+
+| 변수 | 기본값 | 설명 |
+|---|---:|---|
+| `LIVE_VOICE_ENABLED` | `0` | 실시간 음성 kill switch. `VOICE_ENABLED=1`도 함께 필요합니다. |
+| `LIVEKIT_URL` | (빈 값) | 브라우저가 접속할 신뢰된 TLS/WSS LiveKit 주소. |
+| `LIVEKIT_API_KEY` | (빈 값) | 서버 전용 토큰 발급·워커 디스패치 키. |
+| `LIVEKIT_API_SECRET` | (빈 값) | 서버 전용 토큰 서명 비밀. 브라우저로 보내지 않습니다. |
+| `DEEPGRAM_API_KEY` | (빈 값) | 별도 워커의 스트리밍 STT 키(한국어 Nova-3). |
+| `CARTESIA_API_KEY` | (빈 값) | 별도 워커의 스트리밍 TTS 키(Sonic-3). |
+| `CARTESIA_VOICE_ID` | (빈 값) | 운영자가 선택하는 TTS 음성 ID. |
+
+LiveKit 참가자 토큰은 API secret으로 서명되며, 표준 JWT의 `iss` 값으로 API key 식별자를 담습니다([LiveKit 토큰 문서](https://docs.livekit.io/frontends/reference/tokens-grants/)). 이 식별자는 제한된 참가자 토큰에만 나타나고, API secret은 서버 측에 남습니다. 활성화 전에는 서버 버전·TLS/WSS·ICE/TURN 연결 경로를 운영 환경에서 별도로 확인해야 합니다.

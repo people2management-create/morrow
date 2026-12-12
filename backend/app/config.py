@@ -7,6 +7,7 @@ import os
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 APP_DIR = Path(__file__).resolve().parents[1]
@@ -1155,3 +1156,54 @@ def tts_api_key() -> str | None:
 
 def tts_max_chars() -> int:
     return _bounded_int("TTS_MAX_CHARS", 1000, 1, 10000)
+
+
+# --- Wave 9 P4 LiveKit voice (off by default) ---
+def live_voice_enabled() -> bool:
+    return os.getenv("LIVE_VOICE_ENABLED", "0").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def livekit_url() -> str | None:
+    value = os.getenv("LIVEKIT_URL", "").strip()
+    if not value:
+        return None
+    try:
+        parsed = urlsplit(value)
+    except ValueError:
+        return None
+    if (
+        parsed.scheme.lower() != "wss"
+        or not parsed.hostname
+        or parsed.username
+        or parsed.password
+        or parsed.query
+        or parsed.fragment
+        or parsed.path not in {"", "/"}
+    ):
+        return None
+    return value.rstrip("/")
+
+
+def livekit_api_key() -> str | None:
+    value = os.getenv("LIVEKIT_API_KEY", "").strip()
+    return value or None
+
+
+def livekit_api_secret() -> str | None:
+    value = os.getenv("LIVEKIT_API_SECRET", "").strip()
+    return value or None
+
+
+def deepgram_api_key() -> str | None:
+    value = os.getenv("DEEPGRAM_API_KEY", "").strip()
+    return value or None
+
+
+def cartesia_api_key() -> str | None:
+    value = os.getenv("CARTESIA_API_KEY", "").strip()
+    return value or None
+
+
+def cartesia_voice_id() -> str | None:
+    value = os.getenv("CARTESIA_VOICE_ID", "").strip()
+    return value or None
