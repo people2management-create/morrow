@@ -24,14 +24,12 @@ NAME_RULE = re.compile(r"[a-z][a-z0-9_]{1,63}")
 
 # Handlers that refuse to do anything until the user approves. A risky tool's ``run`` must
 # be one of these (or an equivalent blocked handler) so a direct call cannot act.
-APPROVAL_ONLY_HANDLERS = (builtin._approval_only, browser_tools._blocked, sandbox._blocked)
-
-# One documented exemption (reported with D12): an external MCP tool's ``run`` really calls
-# the remote server. The agent loop never reaches it, because every risk other than "read"
-# goes through ``request_approval``; the approval handler (``mcp.call``) performs the call.
-# Changing that would alter the MCP contract in ``test_mcp_integration.py``, so it stays a
-# recorded gap rather than a silent pass. Any other risky tool lands in ``violations``.
-EXEMPT_EXTERNAL_PREFIX = "mcp_"
+APPROVAL_ONLY_HANDLERS = (
+    builtin._approval_only,
+    browser_tools._blocked,
+    sandbox._blocked,
+    mcp_tools._blocked_external_run,
+)
 
 ALL_FLAGS = {
     "WEB_READ_ENABLED": "1",
@@ -140,8 +138,6 @@ def test_risky_tools_cannot_run_before_approval(full_registry):
         tool = full_registry.get(name)
         if tool.risk not in RISKY:
             continue
-        if tool.risk == "external" and name.startswith(EXEMPT_EXTERNAL_PREFIX):
-            continue
         if tool.run not in APPROVAL_ONLY_HANDLERS:
             unprotected.append((name, f"{tool.run.__module__}.{tool.run.__name__}"))
             continue
@@ -149,14 +145,21 @@ def test_risky_tools_cannot_run_before_approval(full_registry):
     assert unprotected == []
 
 
-def test_the_only_external_run_exemption_is_the_mcp_gap(full_registry):
-    """Keep the documented gap visible: it must not silently grow."""
-    exempt = {
-        name
-        for name in full_registry.names()
-        if full_registry.get(name).risk == "external" and name.startswith(EXEMPT_EXTERNAL_PREFIX)
-    }
-    assert exempt == {"mcp_invariant__write"}
+def test_external_mcp_tools_block_a_direct_run(full_registry):
+    """P1: the D12 exemption is gone; an external MCP tool's ``run`` cannot call out."""
+    write_tool = full_registry.get("mcp_invariant__write")
+    assert write_tool.risk == "external"
+    assert write_tool.run is mcp_tools._blocked_external_run
+    assert write_tool.request_approval is not None
+
+    blocked = write_tool.run(ToolContext(USER_ID), {})
+    assert blocked.ok is False
+    assert "승인" in blocked.summary
+
+    # Annotated read-only MCP tools keep running directly without an approval card.
+    read_tool = full_registry.get("mcp_invariant__read_only")
+    assert read_tool.risk == "read"
+    assert read_tool.request_approval is None
 
 
 def test_read_only_tools_do_not_require_approval(full_registry):

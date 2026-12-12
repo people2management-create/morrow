@@ -93,6 +93,17 @@ def _run(ctx: ToolContext, args: dict[str, Any], server: mcp_manager.MCPServer, 
         return ToolResult(False, {"error": "MCP 도구를 호출하지 못했습니다."}, "MCP 도구 호출에 실패했습니다.")
     return ToolResult(True, result, "MCP 도구 결과를 받았습니다.", untrusted=True)
 
+def _blocked_external_run(ctx: ToolContext, args: dict[str, Any]) -> ToolResult:
+    """Refuse a direct ``run`` of an external MCP tool.
+
+    A remote tool that is not annotated read-only is reached only through the approval
+    card: the agent loop hands ``request_approval`` to the user and ``mcp.call`` performs
+    the remote call once approved. Its ``run`` handler therefore never calls the server,
+    so a direct handler call cannot turn into an unapproved remote call.
+    """
+    message = "외부 MCP 도구는 사용자 승인을 거친 뒤 mcp.call 경로로만 실행됩니다."
+    return ToolResult(False, {"error": message}, message)
+
 def _approval(ctx: ToolContext, args: dict[str, Any], server: mcp_manager.MCPServer, remote_name: str, remote: dict[str, Any] | None = None) -> ToolResult:
     rejected = _check_arguments(ctx, args, server, remote_name, remote or {})
     if rejected is not None:
@@ -106,7 +117,14 @@ def build_mcp_tools(user_id: str, client: mcp_manager.MCPClient | None = None) -
     for item in mcp_manager.exposed_tools(user_id, client):
         server, remote, name = item["server"], item["remote"], item["name"]
         read_only = bool(remote.get("annotations", {}).get("readOnlyHint")) and server.confirmed
-        handler = lambda ctx, args, s=server, n=str(remote["name"]), r=remote: _run(ctx, args, s, n, r)
-        approval = None if read_only else (lambda ctx, args, s=server, n=str(remote["name"]), r=remote: _approval(ctx, args, s, n, r))
-        result.append(Tool(name, str(remote.get("description") or "외부 MCP 도구"), _schema(remote), "read" if read_only else "external", handler, MCPArgs, approval))
+        if read_only:
+            handler = lambda ctx, args, s=server, n=str(remote["name"]), r=remote: _run(ctx, args, s, n, r)
+            risk = "read"
+            approval = None
+        else:
+            # Only the approved ``mcp.call`` path may reach the remote server (P1).
+            handler = _blocked_external_run
+            risk = "external"
+            approval = lambda ctx, args, s=server, n=str(remote["name"]), r=remote: _approval(ctx, args, s, n, r)
+        result.append(Tool(name, str(remote.get("description") or "외부 MCP 도구"), _schema(remote), risk, handler, MCPArgs, approval))
     return result
